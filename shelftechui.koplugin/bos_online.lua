@@ -282,6 +282,7 @@ function M.rowItems(which)
             for _j, p in ipairs(row.items or {}) do
                 if p.key and not seen[p.key] then
                     seen[p.key] = true
+                    p.why = p.why or id
                     table.insert(out, p)
                 end
             end
@@ -591,6 +592,14 @@ end
 
 
 -- ---------------------------------------------------------------- want to read (A5)
+
+--- Where a pick came from, in a few words (the one list of recommendations
+--- -- FOR YOU, the store's search page -- says it the same way everywhere).
+local WHY = { hardcover = _("Picked on Hardcover"), series = _("Next in your series"),
+    authors = _("By an author you finish"), genres = _("In genres you read") }
+function M.whyText(p)
+    return p and WHY[p.why] or nil
+end
 
 function M.wantList() return Store.get("want_list") or {} end
 

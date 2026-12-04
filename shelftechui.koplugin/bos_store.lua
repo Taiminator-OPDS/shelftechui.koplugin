@@ -797,7 +797,7 @@ function Store:view() return self.stack[#self.stack] end
 function Store:hit(rect, fn, hold) table.insert(self.hits, { rect = rect, fn = fn, hold = hold }) end
 
 function Store:redraw(mode, region)
-    if self.closed then return end
+    if self.closed or self.hidden then return end
     if region then
         UIManager:setDirty(self, function() return mode or "ui", region end)
     else
@@ -1067,6 +1067,7 @@ function Store:onTyped()
         self.typing_timer = function()
             self.typing_timer = nil
             self:runSearch(v, q)
+            self:searchHardcover(v, q)
         end
         UIManager:scheduleIn(0.7, self.typing_timer)
     end
@@ -1081,6 +1082,20 @@ function Store:onTyped()
         self:refreshCovers()
     end
     UIManager:scheduleIn(0.25, self.mine_timer)
+end
+
+--- One search: Hardcover's books for what's typed too (when you're signed
+--- in there), a group of their own between yours and the store's.
+function Store:searchHardcover(v, q)
+    local okH, HC = pcall(require, "bos_hardcover")
+    if not (okH and HC.signedIn() and HC.connected()) then return end
+    v.hc_q = q
+    HC.search(q, function(list)
+        if self.closed or v.hc_q ~= q then return end
+        v.hc_books = list or {}
+        HC.fetchCovers(v.hc_books, function() if self:view() == v then self:refreshCovers() end end, 3)
+        if self:view() == v then self:refreshCovers() end
+    end)
 end
 
 -- Starts (or restarts) the search for view `v`. Called by onTyped after the
@@ -1168,13 +1183,29 @@ local function sameBook(b, title, author)
     return last == nil or norm(b.author):find(last, 1, true) ~= nil
 end
 
+local function destination(book, acq)
+    local bd = bookdrop()
+    if bd and bd.destinationFor then
+        local ok, path = pcall(bd.destinationFor, bd, book, acq)
+        if ok then return path end
+    end
+end
+
+local function exists(path)
+    return path and require("libs/libkoreader-lfs").attributes(path, "mode") == "file"
+end
+
 function Store:openBook(book)
     self:hideKeyboard()
-    -- a recommendation that's on the device already: your copy's own page
-    if book.owned then
-        local ok = pcall(function() if not require("bos_bookdetail").show(book.owned) then error("no window") end end)
+    -- a book that's on the device already: your copy's own page
+    local Detail = require("bos_bookdetail")
+    local fp = book.owned or Detail.status(book.pick or book).fp
+    if fp then
+        local ok = pcall(function() if not Detail.show(fp) then error("no window") end end)
         if ok then return end
     end
+    -- the book window (bos_bookdetail.window), over the store; what's asked
+    -- of the libraries and Hardcover fills it in as it comes
     local v = { kind = "book", book = book, jobs = {}, page = 1 }
     if book.pick then
         -- a recommendation: what Open Library knows shows now; the
@@ -1182,17 +1213,135 @@ function Store:openBook(book)
         v.pick = book.pick
         v.book = { title = book.title, author = book.author, year = book.year, cover_path = book.cover_path, source = "" }
         v.state = "looking"
-        self:push(v)
+        self:bookWindow(v)
         self:lookFor(v)
         self:askHardcover(v)
         return
     end
     v.state = "details"
-    self:push(v)
+    self:bookWindow(v)
     self:askHardcover(v)
     local bd = bookdrop()
     if bd and bd.rememberBook then pcall(bd.rememberBook, bd, book) end
     self:hydrate(v, book)
+end
+
+--- The store on screen (it may have been made only for a book's window,
+--- opened from home): for what has to show in it.
+function Store:surface()
+    if not self.hidden then return end
+    self.hidden = nil
+    if M.current and M.current ~= self and not M.current.closed then M.current:close() end
+    M.current = self
+    UIManager:show(self)
+end
+
+function Store:bookWindow(v)
+    local spec = self:bookSpec(v)
+    spec.on_close = function()
+        v.win = nil
+        Search.cancel(v.session)
+        for _i, j in ipairs(v.jobs) do j.cancelled = true end
+        if v.choose_timer then UIManager:unschedule(v.choose_timer) v.choose_timer = nil end
+        -- (made only for this window: it goes with it)
+        if self.hidden then self.closed = true end
+    end
+    v.win = require("bos_bookdetail").window(spec)
+    self._win = v.win
+end
+
+--- What's known of the book changed: its window says so.
+function Store:bookChanged(v)
+    if self.closed and not self.hidden then return end
+    if v.win then v.win:set(self:bookSpec(v)) end
+end
+
+--- The book window's words and pills, from what's known so far.
+function Store:bookSpec(v)
+    local Detail = require("bos_bookdetail")
+    local Online = require("bos_online")
+    local b, hc = v.book, v.hc
+    local function closeThen(fn)
+        return function()
+            if v.win then v.win:close() end
+            UIManager:nextTick(fn)
+        end
+    end
+    -- what it is: yours already? where it's from, its year; Hardcover's stars
+    local line = sourceLine(b)
+    if b.year and not line:find(tostring(b.year), 1, true) then line = (line ~= "" and (line .. " · ") or "") .. tostring(b.year) end
+    local _st, mine = Detail.status(v.pick or b)
+    local why = v.pick and Online.whyText(v.pick)
+    local bits = {}
+    for _i, t in ipairs{ mine or "", why or "", line } do if t ~= "" then bits[#bits + 1] = t end end
+    if hc and hc.rating and hc.rating > 0 then
+        bits[#bits + 1] = "\u{2605} " .. (string.format("%.1f", hc.rating):gsub("%.0$", ""))
+    end
+    -- About, and what Hardcover's readers say
+    local desc = b.description
+    local note = (v.state == "details" or v.state == "looking") and _("Getting the description…")
+        or (v.state == "error" and (v.error or "")) or _("No description.")
+    local tabs = { { id = "description", label = _("About"),
+        html = Detail.html((desc and desc ~= "") and desc or note, b.language) } }
+    if hc then
+        tabs[#tabs + 1] = { id = "reviews", label = _("Reviews"), html = Detail.htmlList(hc.reviews, _("No reviews without spoilers yet.")) }
+        if #hc.quotes > 0 then tabs[#tabs + 1] = { id = "quotes", label = _("Quotes"), html = Detail.htmlList(hc.quotes, "", true) } end
+    end
+    -- the pills: get it (or read it), want it, the rest
+    local pills = {}
+    local acq = b.acquisitions and b.acquisitions[1]
+    local path = acq and destination(b, acq)
+    if v.state == "ready" and acq then
+        if exists(path) then
+            pills[#pills + 1] = { label = _("Read now"), on_tap = closeThen(function() self:read(path) end) }
+        else
+            local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
+            pills[#pills + 1] = { label = _("Get") .. " · " .. (acq.format or (acq.extension or ""):upper()) .. size,
+                on_tap = function() self:download(v, acq) end }
+        end
+    else
+        local label = (v.state == "looking" and _("Looking in the libraries…"))
+            or (v.state == "details" and _("Getting the book…"))
+            or (v.state == "missing" and _("Not found"))
+            or (v.state == "offline" and _("Wi-Fi is off"))
+            or (v.state == "ready" and v.noformat and _("Only in formats you've switched off"))
+            or (v.state == "ready" and _("No file to download"))
+            or _("Couldn't get the book")
+        pills[#pills + 1] = { label = label, dim = true, on_tap = function()
+            if v.state == "offline" or v.state == "error" then
+                if v.pick then v.state = "looking" self:lookFor(v) else self:hydrate(v, v.book) end
+                self:bookChanged(v)
+            elseif v.state == "missing" then
+                closeThen(function() self:surface() self:openSearch(b.title or "") end)()
+            end
+        end }
+    end
+    local want_item = v.pick or { key = "store:" .. tostring(b.id or b.title), title = b.title, author = b.author, online = true }
+    pills[#pills + 1] = { label = Online.isWanted(want_item) and _("\u{2713} Want") or _("+ Want"), on_tap = function()
+        Online.toggleWant(want_item)
+        self:bookChanged(v)
+    end }
+    if v.state == "ready" and b.acquisitions and #b.acquisitions > 1 then
+        pills[#pills + 1] = { label = _("Formats") .. " \u{25BE}", on_tap = function() self:otherFormats(v) end }
+    end
+    local others = 0
+    if v.pick then
+        for _i, m in ipairs(v.matches or {}) do if m ~= v.found then others = others + 1 end end
+    end
+    if others > 0 then
+        pills[#pills + 1] = { label = T(_("Other matches · %1"), others),
+            on_tap = closeThen(function() self:surface() self:otherMatches(v) end) }
+    end
+    if hc then
+        pills[#pills + 1] = { label = "Hardcover", on_tap = closeThen(function() require("bos_hardcover_ui").openBook(hc) end) }
+    end
+    if b.author and b.author ~= "" then
+        local author = (b.author:gsub("%s*[,;&].*$", ""))
+        pills[#pills + 1] = { label = T(_("More by %1"), author),
+            on_tap = closeThen(function() self:surface() self:openSearch(author) end) }
+    end
+    return { book = { title = b.title, author = b.author, cover_path = b.cover_path },
+        line = table.concat(bits, "  \u{00B7}  "), tabs = tabs, pills = pills }
 end
 
 --- What Hardcover's readers make of the book (when you're signed in
@@ -1205,7 +1354,7 @@ function Store:askHardcover(v)
         HC.book(id, function(full)
             if not full or self.closed then return end
             v.hc = full
-            if self:view() == v then self:redraw("ui") end
+            self:bookChanged(v)
         end)
     end
     if v.pick and v.pick.hc then return got(v.pick.hc) end
@@ -1241,7 +1390,7 @@ function Store:hydrate(v, book)
             v.state = "error"
             v.error = tostring((ok and err) or hydrated or err or "")
         end
-        if self:view() == v then self:redraw("ui") end
+        self:bookChanged(v)
     end, 35)
     table.insert(v.jobs, job)
 end
@@ -1270,7 +1419,7 @@ function Store:lookFor(v)
         if self.closed or not ok then return end
         if desc and not v.book.description then v.book.description = desc end
         if cover and not v.book.cover_path then v.book.cover_path = cover end
-        if self:view() == v then self:redraw("ui") end
+        self:bookChanged(v)
     end, 25))
     -- every library is asked; of the copies that are the same book (title
     -- and author), the one that takes the least room is opened. Once one is
@@ -1300,7 +1449,7 @@ function Store:lookFor(v)
         v.book = b
         v.book.description = b.description or keep_desc
         self:hydrate(v, b)
-        if self:view() == v then self:redraw("ui") end
+        self:bookChanged(v)
     end
     v.matches = {}
     -- asked by the title and the author together ("Dracula Stoker": a
@@ -1349,7 +1498,7 @@ function Store:lookFor(v)
                     UIManager:scheduleIn(6, v.choose_timer)
                 end
             end
-            if self:view() == v then self:redraw("ui") end
+            self:bookChanged(v)
         end, true)
     end
     run(1)
@@ -1379,18 +1528,6 @@ function Store:otherMatches(v)
     self:redraw("ui")
 end
 
-local function destination(book, acq)
-    local bd = bookdrop()
-    if bd and bd.destinationFor then
-        local ok, path = pcall(bd.destinationFor, bd, book, acq)
-        if ok then return path end
-    end
-end
-
-local function exists(path)
-    return path and require("libs/libkoreader-lfs").attributes(path, "mode") == "file"
-end
-
 function Store:download(v, acq)
     local bd = bookdrop()
     if not (bd and bd.downloadBook) then return end
@@ -1398,7 +1535,7 @@ function Store:download(v, acq)
     bd.on_downloaded = function(path)
         bd.on_downloaded = nil
         if self.closed then return false end
-        if self:view() == v then self:redraw("ui") end
+        self:bookChanged(v)
         local ConfirmBox = require("ui/widget/confirmbox")
         UIManager:show(ConfirmBox:new{
             text = T(_("%1 is on your device.\n\nRead it now?"), book.title),
@@ -1469,6 +1606,7 @@ function Store:allMine(v)
 end
 
 function Store:read(path)
+    if self._win then self._win:close() self._win = nil end
     self:close()
     UIManager:nextTick(function()
         local ok, err = pcall(function() require("bos_shelf").open(path) end)
@@ -1476,7 +1614,7 @@ function Store:read(path)
     end)
 end
 
-function Store:otherFormats(v, anchor)
+function Store:otherFormats(v)
     local items = {}
     for i, acq in ipairs(v.book.acquisitions or {}) do
         local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
@@ -1485,7 +1623,8 @@ function Store:otherFormats(v, anchor)
             if exists(path) then self:read(path) else self:download(v, acq) end
         end })
     end
-    UI.openList(items, anchor, function() end)
+    UI.openList(items, Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3),
+        w = S(260), h = S(1) }, function() end)
 end
 
 -- ---------------------------------------------------------------- painting
@@ -1499,7 +1638,7 @@ function Store:paintTo(bb, x, y)
     local bottom = self:bodyBottom()
     if v.kind == "home" then self:paintHome(bb, v, bottom)
     elseif v.kind == "results" then self:paintResults(bb, v, bottom)
-    elseif v.kind == "book" then self:paintBook(bb, v, bottom) end
+    end
 end
 
 function Store:paintBar(bb)
@@ -1569,15 +1708,14 @@ function Store:settings()
         table.insert(items, { text = _("Manga"), callback = function() bd:openManga() end })
     end
     -- the store's settings -- libraries (add, remove, order), formats,
-    -- language, recommendations -- are Settings' (Connect → Store)
-    table.insert(items, { text = _("Store settings…"), callback = function()
+    -- language, recommendations -- are Settings' (Connect → Store); then
+    -- home and Hardcover (UI.appMenu: the same menu in each)
+    UI.appMenu("store", items, { text = _("Store settings…"), callback = function()
         pcall(function()
             require("bos_settings_store").set("settings_open_at", "stui_connect")
             require("bos_settings").open()
         end)
-    end })
-    -- (under its key, at the right, where it was tapped)
-    UI.openList(items, self.cog_rect, function() end)
+    end }, function() self:close() end, self.cog_rect)
 end
 
 --- The footer: ‹ page / pages ›. Returns its height.
@@ -1609,7 +1747,7 @@ function Store:turn(d)
         return
     end
     v.page = want
-    self:redraw(v.kind == "book" and "ui" or "partial")
+    self:redraw("partial")
 end
 
 -- the storefront ---------------------------------------------------------
@@ -1727,7 +1865,7 @@ function Store:paintSuggestions(bb, x, y, w, bottom)
     local list = self.suggest
     if #list == 0 then return false end
     local gap = S(14)
-    local head, label_h = S(26), S(24)
+    local head, label_h = S(26), S(42)
     local room = bottom - y - head
     -- four, five or six across: whichever fills the room best (bigger
     -- covers when it's a tie)
@@ -1759,6 +1897,9 @@ function Store:paintSuggestions(bb, x, y, w, bottom)
         local cy = y + math.floor((k - 1) / cols) * rh
         drawCover(bb, b, cx, cy, cw, ch)
         Page.wrap(bb, b.title or "", tface(10, true), cx, cy + ch + S(6), cw, 1, S(16))
+        -- (and where it came from: the one list says so everywhere)
+        local why = Online.whyText(b.pick)
+        if why then Look.label(bb, why, cx, cy + ch + S(24), cw, S(16), 8, { color = Look.GRAY, keep_case = true }) end
         self:hit(Geom:new{ x = cx - S(4), y = cy - S(4), w = cw + S(8), h = rh - S(2) }, function() self:openBook(b) end)
     end
     -- their covers, fetched once if they aren't on file
@@ -1847,6 +1988,37 @@ function Store:paintResults(bb, v, bottom)
         y = y + n * mh + S(4)
         bb:paintRect(x, y, w, Look.LINE, Look.INK)
         y = y + S(14)
+    end
+    -- on Hardcover: its books that match (one search: yours, Hardcover's,
+    -- the store's)
+    local hcb = v.typed and (v.page or 1) == 1 and v.hc_books or {}
+    if #hcb > 0 then
+        local HC = require("bos_hardcover")
+        local n = math.min(#hcb, typing and 1 or 2)
+        local mh = S(66)
+        Look.label(bb, "Hardcover", x, y - S(4), w, S(18), 9, {})
+        y = y + S(18)
+        local mcw, mch = S(36), S(54)
+        for k = 1, n do
+            local b = hcb[k]
+            local ry = y + (k - 1) * mh
+            local cp = HC.coverPath(b)
+            if cp then drawCover(bb, { cover_path = cp, title = b.title }, x, ry, mcw, mch)
+            else Look.box(bb, x, ry, mcw, mch, {}) end
+            local tx = x + mcw + S(18)
+            local tw = w - (tx - x) - S(20)
+            Page.wrap(bb, b.title or "", tface(14, true), tx, ry + S(2), tw, 1, S(22))
+            if b.author then Page.wrap(bb, b.author, Look.serif(12, false, true), tx, ry + S(26), tw, 1, S(18)) end
+            local _st, words = require("bos_bookdetail").status(b)
+            local facts = words or ((b.rating and b.rating > 0) and ("\u{2605} " .. string.format("%.1f", b.rating)) or "")
+            Look.label(bb, facts, tx, ry + mch - S(10), tw, S(16), 9, { color = Look.GRAY, keep_case = true })
+            self:hit(Geom:new{ x = 0, y = ry - S(4), w = W, h = mh }, function() require("bos_hardcover_ui").openBook(b) end)
+        end
+        y = y + n * mh + S(4)
+        bb:paintRect(x, y, w, Look.LINE, Look.INK)
+        y = y + S(14)
+    end
+    if (#mine > 0 and (v.page or 1) == 1) or #hcb > 0 then
         Look.label(bb, _("In the store"), x, y - S(4), w, S(18), 9, {})
         y = y + S(18)
     end
@@ -1911,7 +2083,9 @@ function Store:paintResults(bb, v, bottom)
         if b.author and b.author ~= "" then
             Page.wrap(bb, b.author, Look.serif(13, false, true), tx, ry + th + S(2), tw, 1, S(20))
         end
-        Look.label(bb, sourceLine(b), tx, ry + ch - S(20), tw, S(18), 9, { color = Look.GRAY })
+        -- (yours already: said first, as everywhere: bos_bookdetail.status)
+        local _st, words = require("bos_bookdetail").status(b)
+        Look.label(bb, words and (words .. " · " .. sourceLine(b)) or sourceLine(b), tx, ry + ch - S(20), tw, S(18), 9, { color = Look.GRAY })
         Look.label(bb, "\u{203A}", x + w - S(20), ry, S(20), ch, 16, { align = "right", color = Look.GRAY })
         if k < per and v.books[first + k + 1] then
             local ly = ry + rh - S(8)
@@ -1974,212 +2148,11 @@ function Store:chooseSort(v, anchor)
             end
         end }
     end
-    UI.openList(items, anchor, function() end)
+    UI.openList(items, Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3),
+        w = S(260), h = S(1) }, function() end)
 end
 
 -- a book's page ----------------------------------------------------------
-
-function Store:paintBook(bb, v, bottom)
-    local W, pad = self.dimen.w, self.pad
-    local x, w = pad, W - 2 * pad
-    local y = self.body_y
-    local b = v.book
-    local cw = math.floor(w * 0.34)
-    local ch = math.floor(cw * 1.5)
-    -- its pages: the book; the rest of a long description; what Hardcover's
-    -- readers say
-    local hc = v.hc
-    local hc_says = hc and (#hc.reviews > 0 or #hc.quotes > 0)
-    local plist = { "main" }
-    if v.long then plist[#plist + 1] = "about" end
-    if hc_says then plist[#plist + 1] = "hc" end
-    v.pages = #plist
-    v.page = math.max(1, math.min(v.page or 1, #plist))
-    local function pageOf(name) for i, n in ipairs(plist) do if n == name then return i end end end
-    local function stars(r) return "\u{2605} " .. (string.format("%.1f", r):gsub("%.0$", "")) end
-    if plist[v.page] == "about" then
-        -- the rest of the description
-        Look.heading(bb, _("About this book"), x, y, w, S(26))
-        Page.wrap(bb, b.description or "", Look.serif(14), x, y + S(38), w, math.floor((bottom - y - S(110)) / S(23)), S(23))
-        self:paintFooter(bb, v, #plist, bottom)
-        return
-    end
-    if plist[v.page] == "hc" then
-        -- reviews (none with spoilers), then the quotes readers liked most
-        local right = hc.rating and hc.rating > 0 and (stars(hc.rating) .. " · " .. T(_("%1 ratings"), hc.ratings)) or nil
-        Look.heading(bb, _("On Hardcover"), x, y, w, S(26), right)
-        local yy = y + S(40)
-        local room_end = bottom - S(118)
-        local function block(text, face, by_line)
-            local lh = S(22)
-            local max = math.floor((room_end - yy - S(26)) / lh)
-            if max < 2 then return false end
-            local hgt = Page.wrap(bb, text, face, x + S(14), yy, w - S(14), math.min(max, 7), lh)
-            bb:paintRect(x, yy + S(3), S(3), hgt - S(2), Look.INK)
-            Look.label(bb, by_line, x + S(14), yy + hgt + S(3), w - S(14), S(18), 9, { color = Look.GRAY })
-            yy = yy + hgt + S(34)
-            return true
-        end
-        for _i, r in ipairs(hc.reviews) do
-            local who = r.who and (r.who.name or r.who.username) or ""
-            local by_line = (r.rating and (stars(r.rating) .. "  ·  ") or "") .. who
-            if (r.likes or 0) > 0 then by_line = by_line .. "  ·  " .. T(r.likes == 1 and _("%1 like") or _("%1 likes"), r.likes) end
-            if not block(r.text, Look.serif(14), by_line) then break end
-        end
-        if #hc.quotes > 0 and room_end - yy > S(110) then
-            Look.label(bb, _("Quotes readers liked"), x, yy - S(6), w, S(18), 9, {})
-            yy = yy + S(20)
-            for _i, qt in ipairs(hc.quotes) do
-                local who = qt.who and (qt.who.name or qt.who.username) or ""
-                local by_line = who .. ((qt.likes or 0) > 0 and ("  ·  " .. T(qt.likes == 1 and _("%1 like") or _("%1 likes"), qt.likes)) or "")
-                if not block(qt.text, Look.serif(14, false, true), by_line) then break end
-            end
-        end
-        self:paintFooter(bb, v, #plist, bottom)
-        -- your shelf and rating for it, and all of it: Hardcover's own page
-        local ow = S(210)
-        local ro = Look.button(bb, x + w - ow - Look.SHADOW_SMALL, bottom - S(106), ow, S(40), _("Open in Hardcover"), { size = 11 })
-        self:hit(ro, function() require("bos_hardcover_ui").openBook(hc) end)
-        return
-    end
-    drawCover(bb, b, x, y, cw, ch)
-    local tx = x + cw + S(22)
-    local tw = w - (tx - x)
-    local ty = y
-    ty = ty + Page.wrap(bb, b.title or "", tface(21, true), tx, ty, tw, 3, S(30)) + S(4)
-    if b.author and b.author ~= "" then
-        local ah = Page.wrap(bb, b.author, Look.serif(15, false, true), tx, ty, tw, 2, S(23))
-        local author = b.author
-        self:hit(Geom:new{ x = tx, y = ty - S(4), w = tw, h = ah + S(8) }, function()
-            self:openSearch((author:gsub("%s*[,;&].*$", "")))
-        end)
-        ty = ty + ah + S(8)
-    end
-    local line = sourceLine(b)
-    if b.year and not line:find(tostring(b.year), 1, true) then line = (line ~= "" and (line .. " · ") or "") .. tostring(b.year) end
-    if line ~= "" then
-        Look.label(bb, line, tx, ty, tw, S(18), 9, { color = Look.GRAY })
-        ty = ty + S(24)
-    end
-    if b.language and b.language ~= "" then
-        Look.label(bb, tostring(b.language), tx, ty, tw, S(18), 9, { color = Look.GRAY })
-        ty = ty + S(24)
-    end
-    -- the key
-    local ky = y + ch - S(52) - S(56)
-    -- (a book from Hardcover or a pick: the other copies and books like it,
-    -- a row of their own under the keys)
-    local others = 0
-    if v.pick then
-        for _i, m in ipairs(v.matches or {}) do if m ~= v.found then others = others + 1 end end
-    end
-    if others > 0 then ky = ky - S(52) end
-    -- Hardcover's readers: ★ 4.3 · 1.3k ratings · 2 reviews ›
-    if hc and hc.rating and hc.rating > 0 and ty + S(22) <= ky - S(4) then
-        local n = hc.ratings >= 1000 and (string.format("%.1fk", hc.ratings / 1000):gsub("%.0k", "k")) or tostring(hc.ratings)
-        local text = stars(hc.rating) .. "  ·  " .. T(_("%1 ratings on Hardcover"), n)
-        if #hc.reviews > 0 then text = text .. "  ·  " .. T(#hc.reviews == 1 and _("%1 review") or _("%1 reviews"), #hc.reviews) end
-        text = text .. "  \u{203A}"
-        Look.label(bb, text, tx, ty, tw, S(20), 10, {})
-        self:hit(Geom:new{ x = tx, y = ty - S(6), w = tw, h = S(32) }, function()
-            if pageOf("hc") then v.page = pageOf("hc") self:redraw("ui")
-            else require("bos_hardcover_ui").openBook(hc) end
-        end)
-    end
-    local kh = S(50)
-    local acq = b.acquisitions and b.acquisitions[1]
-    local path = acq and destination(b, acq)
-    local bw2 = tw - Look.SHADOW_SMALL
-    if v.state == "ready" and acq then
-        if exists(path) then
-            local r = Look.button(bb, tx, ky, bw2, kh, _("Read now"), { size = 14, on = true })
-            self:hit(r, function() self:read(path) end)
-        else
-            local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
-            local r = Look.button(bb, tx, ky, bw2, kh, _("Download") .. " · " .. (acq.format or (acq.extension or ""):upper()) .. size,
-                { size = 13, on = true })
-            self:hit(r, function() self:download(v, acq) end)
-        end
-    else
-        local label = (v.state == "looking" and _("Looking in the libraries…"))
-            or (v.state == "details" and _("Getting the book…"))
-            or (v.state == "missing" and _("Not in your libraries"))
-            or (v.state == "offline" and _("Wi-Fi is off"))
-            or (v.state == "ready" and v.noformat and _("Only in formats you've switched off"))
-            or (v.state == "ready" and _("No file to download"))
-            or _("Couldn't get the book")
-        Look.button(bb, tx, ky, bw2, kh, label, { size = 12, enabled = false })
-    end
-    -- under it: other formats / search / want
-    local sy = ky + kh + S(14)
-    local sh = S(40)
-    local sgap = S(12)
-    local half = math.floor((bw2 - sgap) / 2)
-    local Online = require("bos_online")
-    local want_item = v.pick or { key = "store:" .. tostring(b.id or b.title), title = b.title, author = b.author, online = true }
-    local wl = Online.isWanted(want_item) and _("\u{2713} Want") or _("+ Want")
-    -- (the book on Hardcover: its rating line, above, opens it there)
-    local rw = Look.button(bb, tx, sy, half - Look.SHADOW_SMALL, sh, wl, { size = 11 })
-    self:hit(rw, function()
-        Online.toggleWant(want_item)
-        self:redraw("ui", rw)
-    end)
-    if v.state == "ready" and b.acquisitions and #b.acquisitions > 1 then
-        local r = Look.button(bb, tx + half + sgap, sy, half, sh, _("Formats") .. " \u{25BE}", { size = 11 })
-        self:hit(r, function() self:otherFormats(v, r) end)
-    elseif v.state == "missing" or v.state == "error" or v.state == "offline" then
-        local r = Look.button(bb, tx + half + sgap, sy, half, sh, v.state == "offline" and _("Try again") or _("Search"), { size = 11 })
-        self:hit(r, function()
-            if v.state == "offline" or v.state == "error" then
-                if v.pick then v.state = "looking" self:lookFor(v) else self:hydrate(v, v.book) end
-                self:redraw("ui")
-            else
-                self:openSearch(b.title or "")
-            end
-        end)
-    end
-    if others > 0 then
-        local r = Look.button(bb, tx, sy + sh + S(12), bw2, sh, T(_("Other matches · %1"), others), { size = 11 })
-        self:hit(r, function() self:otherMatches(v) end)
-    end
-    -- about
-    local ay = y + ch + Look.SHADOW_SMALL + S(22)
-    Look.heading(bb, _("About this book"), x, ay, w, S(26))
-    ay = ay + S(36)
-    local foot = S(70)
-    local lines = math.max(1, math.floor((bottom - ay - foot) / S(23)))
-    local desc = b.description
-    if type(desc) == "string" and desc ~= "" then
-        desc = desc:gsub("<[^>]+>", ""):gsub("&amp;", "&"):gsub("&quot;", '"'):gsub("&#39;", "'"):gsub("&nbsp;", " ")
-        b.description = desc
-        local full = Page.wrap(nil, desc, Look.serif(14), 0, 0, w, nil, S(23))
-        Page.wrap(bb, desc, Look.serif(14), x, ay, w, lines, S(23))
-        local long = full > lines * S(23)
-        if long ~= (v.long or false) then
-            -- (known only once it's measured: the pages are counted again)
-            v.long = long
-            UIManager:nextTick(function() if not self.closed and self:view() == v then self:redraw("ui") end end)
-        end
-        if long then
-            local r = Look.button(bb, x, bottom - S(56), S(170), S(40), _("Read more"), { size = 11 })
-            self:hit(r, function() v.long = true v.page = 2 self:redraw("ui") end)
-        elseif hc_says then
-            local r = Look.button(bb, x, bottom - S(56), S(170), S(40), _("Reviews"), { size = 11 })
-            self:hit(r, function() v.page = pageOf("hc") or 1 self:redraw("ui") end)
-        end
-    else
-        local note = (v.state == "details" or v.state == "looking") and _("Getting the description…")
-            or (v.state == "error" and (v.error or "")) or _("No description.")
-        Page.wrap(bb, note, Look.serif(14, false, true), x, ay, w, 4, S(23), Look.GRAY)
-    end
-    if b.author and b.author ~= "" then
-        local label = T(_("More by %1"), (b.author:gsub("%s*[,;&].*$", "")))
-        local mw = math.min(w - S(190), Look.textWidth(Look.case(label), 11) + S(28))
-        local r = Look.button(bb, x + w - mw - Look.SHADOW_SMALL, bottom - S(56), mw, S(40), label, { size = 11 })
-        local author = b.author
-        self:hit(r, function() self:openSearch((author:gsub("%s*[,;&].*$", ""))) end)
-    end
-end
 
 -- ---------------------------------------------------------------- gestures
 
@@ -2407,6 +2380,14 @@ function M.open(opts)
         return
     end
     local s = M.current
+    if opts.book and (not s or s.closed) then
+        -- a book's window from elsewhere (home, Hardcover): a store behind
+        -- it, not shown unless the window asks for it (Other matches…)
+        s = Store:new{}
+        s.hidden = true
+        s:openBook(opts.book)
+        return s
+    end
     if not s or s.closed then
         s = Store:new{ from_search = opts.search and true or nil }
         M.current = s

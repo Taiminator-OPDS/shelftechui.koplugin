@@ -179,7 +179,8 @@ function TabBar:init()
     -- as well, when there's not enough space, so they never wrap"). The
     -- wrapping below stays as a last resort, so a tab can never be clipped.
     local size = self.font_size or 13
-    do
+    -- (pills keep their size and wrap to a second row instead)
+    if not self.pills then
         local avail   = self.width - 2 * self.left_inset
         local n       = #self.tabs
         local min_pad = Space.px(6)
@@ -220,7 +221,7 @@ function TabBar:init()
         self._labels[i] = tw
         local sz = tw:getSize()
         local w  = sz.w + 2 * self.pad_h
-        if x > self.left_inset and (x + w) > self.width then
+        if x > self.left_inset and (x + w) > self.width - self.left_inset then
             row = row + 1            -- wrap
             x = self.left_inset
         end
@@ -1001,8 +1002,14 @@ function ReviewsModal:_paintBanner(banner)
         if modal._banner_bb == nil then
             modal._banner_bb = false
             pcall(function()
-                local Repo = require("lib/bookshelf_book_repository")
-                local src = Repo.getCoverBB(banner.filepath)
+                -- (a book of yours: its cover; another: the cover's file)
+                -- (either way it's freed by the scaling below)
+                local src
+                if banner.filepath then
+                    src = require("lib/bookshelf_book_repository").getCoverBB(banner.filepath)
+                elseif banner.cover_path then
+                    src = require("ui/renderimage"):renderImageFile(banner.cover_path, false)
+                end
                 if not src then return end
                 local sw, sh = src:getWidth(), src:getHeight()
                 -- scaled to cover the header: the wider of the two fits

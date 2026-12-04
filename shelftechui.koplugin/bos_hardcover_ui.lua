@@ -646,7 +646,6 @@ function App:more(rect)
     local items = {}
     if HC.signedIn() then
         table.insert(items, { text = _("Refresh"), callback = function() self:load(self.tab, true) self:refresh("ui") end })
-        table.insert(items, { text = _("Hardcover settings"), callback = function() M.settings() end })
         table.insert(items, { text = _("Sign out"), callback = function()
             HC.signOut()
             self.data, self.err, self.loading, self.goal, self.goal_asked = {}, {}, {}, nil, nil
@@ -654,10 +653,10 @@ function App:more(rect)
             self:startSignIn()
             self:refresh("ui")
         end })
-    else
-        table.insert(items, { text = _("Hardcover settings"), callback = function() M.settings() end })
     end
-    UI.openList(items, rect)
+    -- (then its settings, home and the store: UI.appMenu, as the store's ☰)
+    UI.appMenu("hardcover", items, { text = _("Hardcover settings…"), callback = function() M.settings() end },
+        function() self:onClose() end, rect)
 end
 
 function App:body(bb, y, w)
@@ -835,6 +834,12 @@ end
 --- What goes under a cover: how far along (Reading), your stars (Read),
 --- readers' stars (the rest).
 local function underCover(b)
+    -- on this device: how far you are here (the same as the shelf says)
+    local st = require("bos_bookdetail").status(b)
+    if st.fp then
+        return (st.finished and _("Finished")) or (st.pct and st.pct > 0 and T(_("%1%"), math.floor(st.pct * 100 + 0.5)))
+            or _("On this device")
+    end
     if b.mine and b.mine.status == 2 and b.mine.pages and (b.mine.edition_pages or b.pages) then
         local total = b.mine.edition_pages or b.pages
         return T(_("%1%"), math.floor(100 * b.mine.pages / math.max(1, total)))
@@ -1271,251 +1276,6 @@ end
 --- What a book's body draws; shared by the book page and the book
 --- window's tab. `o`: { book (as known so far), full (once fetched), err,
 --- section, pg, compact }.
-local function drawBook(host, bb, x, y, w, bottom, o)
-    local b = o.full or o.book
-    local hit = function(r, fn) host:hit(r, fn) end
-    -- the cover, and beside it what the book is
-    local cw = o.compact and S(92) or S(128)
-    local ch = math.floor(cw * 1.5)
-    drawCover(bb, b, x, y, cw, ch)
-    local tx = x + cw + S(18)
-    local tw = w - cw - S(18)
-    local ty = y
-    ty = ty + Page.wrap(bb, b.title or "", Look.serif(o.compact and 18 or 21, true), tx, ty, tw, 3, o.compact and S(25) or S(29)) + S(2)
-    if b.author then ty = ty + Page.wrap(bb, b.author, Look.serif(14, false, true), tx, ty, tw, 1, S(22), Look.GRAY) end
-    local facts = {}
-    if b.year then facts[#facts + 1] = tostring(b.year) end
-    if b.pages then facts[#facts + 1] = T(_("%1 pages"), b.pages) end
-    if #facts > 0 then Look.label(bb, table.concat(facts, "  ·  "), tx, ty + S(2), tw, S(20), 10, { color = Look.GRAY }) ty = ty + S(24) end
-    if b.rating and b.rating > 0 then
-        Look.label(bb, T(_("%1  ·  %2 ratings  ·  %3 readers"), ratingText(b), count(b.ratings), count(b.readers)), tx, ty, tw, S(20), 10)
-    end
-    y = y + ch + Look.SHADOW_SMALL + S(14)
-
-    -- your shelf for it: [WANT TO READ] [READING] [READ]
-    local mine = b.mine
-    local cells = {
-        { key = 1, text = STATUS_NAME[1] }, { key = 2, text = STATUS_NAME[2] }, { key = 3, text = STATUS_NAME[3] },
-    }
-    local by = Look.segments(bb, x, y, w - Look.SHADOW_SMALL, S(40), cells, mine and mine.status or nil,
-        { size = 11, shadow = Look.SHADOW_SMALL, pressed = o.setting })
-    for key, r in pairs(by) do
-        hit(r, function()
-            if (mine and mine.status == key) or o.setting then return end
-            o.setting = key
-            host:redraw()
-            HC.setStatus(b.id, key, function(entry, why)
-                o.setting = nil
-                if entry then
-                    b.mine = b.mine or {}
-                    b.mine.id, b.mine.status = entry.id, entry.status
-                    if o.book ~= b then o.book.mine = b.mine end
-                    notify(T(_("Hardcover: %1"), STATUS_NAME[key]))
-                    if o.on_change then o.on_change(b) end
-                else
-                    notify(why or _("Hardcover didn't take that."))
-                end
-                host:redraw()
-            end)
-        end)
-    end
-    y = y + S(40) + Look.SHADOW_SMALL + S(10)
-    -- your stars (once it's on a shelf)
-    if mine and mine.id then
-        Look.label(bb, _("Your rating"), x, y, S(120), S(30), 10, { color = Look.GRAY })
-        local _r, sw = Page.stars(bb, x + S(120), y + S(4), S(22), mine.rating or 0)
-        local all = Geom:new{ x = x, y = y - S(4), w = S(120) + sw + S(10), h = S(38) }
-        hit(all, function()
-            M.rateDialog(b.title or "", mine.rating, function(v)
-                HC.rate(mine.id, v, b.id, function(entry, why)
-                    if entry then mine.rating = entry.rating notify(_("Hardcover: rating saved")) else notify(why or _("Hardcover didn't take that.")) end
-                    host:redraw()
-                end)
-            end)
-        end)
-        if mine.rating then
-            Look.label(bb, (string.format("%.1f", mine.rating):gsub("%.0$", "")), x + S(120) + sw + S(12), y, S(60), S(30), 11)
-        end
-        -- [REMOVE]: off your shelves altogether (added by mistake)
-        local rw = S(96)
-        local rr = Look.button(bb, x + w - rw - Look.SHADOW_SMALL, y - S(1), rw, S(30), o.removing and _("…") or _("Remove"), { size = 10 })
-        hit(rr, function()
-            if o.removing then return end
-            local ButtonDialog = require("ui/widget/buttondialog")
-            local dlg
-            dlg = ButtonDialog:new{
-                title = T(_("Take “%1” off your Hardcover shelves?\nYour rating, dates and progress for it there go too. The book on this device isn't touched."), b.title or ""),
-                title_align = "center",
-                buttons = { { { text = _("Cancel"), callback = function() UIManager:close(dlg) end },
-                    { text = _("Remove"), callback = function()
-                        UIManager:close(dlg)
-                        o.removing = true
-                        host:redraw()
-                        HC.removeBook(mine.id, b.id, function(ok, why)
-                            o.removing = nil
-                            if ok then
-                                b.mine = nil
-                                if o.book ~= b then o.book.mine = nil end
-                                notify(_("Hardcover: removed from your shelves"))
-                                if o.on_change then o.on_change(b) end
-                            else
-                                notify(why or _("Hardcover didn't take that."))
-                            end
-                            host:redraw()
-                        end)
-                    end } } } }
-            UIManager:show(dlg)
-        end)
-        y = y + S(40)
-    end
-    -- the readers you follow who have it: "Ana 42%  ·  Tomás ★ 5" (a tap on
-    -- a name opens their page)
-    local also = HC.friendsWith(b.title, b.id)
-    if also and #also > 0 then
-        local lx = x + Look.label(bb, _("Friends"), x, y, S(120), S(26), 10, { color = Look.GRAY }) + S(12)
-        for k = 1, math.min(#also, 3) do
-            local e = also[k]
-            local text = (e.who.name or e.who.username or "?") .. "  "
-                .. (e.status == 2 and (e.percent and T(_("%1%"), e.percent) or _("reading")) or (e.rating and stars(e.rating) or _("read")))
-            local tw2 = Look.textWidth(text, 10) + S(16)
-            if lx + tw2 > x + w then break end
-            Look.box(bb, lx, y + S(1), tw2, S(24), { border = math.max(1, S(1)) })
-            Look.label(bb, text, lx, y + S(1), tw2, S(24), 10, { align = "center", keep_case = true })
-            hit(Geom:new{ x = lx - S(3), y = y - S(5), w = tw2 + S(6), h = S(36) }, function() M.openProfile(e.who) end)
-            lx = lx + tw2 + S(8)
-        end
-        y = y + S(34)
-    end
-    if o.err then
-        Page.wrap(bb, o.err, Look.serif(15, false, true), x, y + S(6), w, 3, S(23), Look.GRAY)
-        return
-    end
-    if not o.full then
-        Look.label(bb, _("Loading…"), x, y + S(6), w, S(24), 11, { color = Look.GRAY })
-        return
-    end
-
-    -- ABOUT · QUOTES · REVIEWS
-    local full = o.full
-    local secs = { { key = "about", text = _("About") },
-        { key = "quotes", text = #full.quotes > 0 and T(_("Quotes %1"), #full.quotes) or _("Quotes") },
-        { key = "reviews", text = #full.reviews > 0 and T(_("Reviews %1"), #full.reviews) or _("Reviews") } }
-    o.section = o.section or "about"
-    local chips = Page.chips(bb, secs, x, y, w, 10, { [o.section] = true })
-    for i, r in ipairs(chips) do
-        hit(Geom:new{ x = r.x - S(3), y = r.y - S(6), w = r.w + S(6), h = r.h + S(12) }, function()
-            o.section, o.pg = secs[i].key, 1
-            host:redraw()
-        end)
-    end
-    y = y + S(26) + S(14)
-    local foot = S(48)
-    local room = bottom - y - foot
-    o.pg = o.pg or 1
-    local pages = 1
-    if o.section == "about" then
-        -- its genres and moods (as readers tagged it): a tap shows more books
-        -- with it, in the app
-        local tags = {}
-        for k, g in ipairs(full.genres or {}) do if k <= 4 then tags[#tags + 1] = { text = g, key = "genre", name = g } end end
-        for k, m in ipairs(full.moods or {}) do if k <= 3 then tags[#tags + 1] = { text = m, key = "mood", name = m } end end
-        if #tags > 0 then
-            -- (one line: as many as fit)
-            local rects = Page.chips(nil, tags, x, y, w, 9)
-            local keep = {}
-            for i, r in ipairs(rects) do if r.y == y then keep[#keep + 1] = tags[i] end end
-            rects = Page.chips(bb, keep, x, y, w, 9)
-            for i, r in ipairs(rects) do
-                local t = keep[i]
-                hit(Geom:new{ x = r.x - S(3), y = r.y - S(6), w = r.w + S(6), h = r.h + S(12) }, function()
-                    -- (the book's own page closes: the app is under it)
-                    if host.draw and host.onClose then pcall(function() host:onClose() end) end
-                    M.browseTag(t.key, t.name)
-                end)
-            end
-            y = y + S(26) + S(12)
-            room = bottom - y - foot
-        end
-        local text = (full.description and full.description ~= "") and full.description or _("Hardcover has no description for this book.")
-        text = text:gsub("<[^>]+>", ""):gsub("\r", "")
-        -- by the page: as many lines as fit, then the next page
-        local lh = S(24)
-        local lines = math.max(3, math.floor(room / lh))
-        local TextBoxWidget = require("ui/widget/textboxwidget")
-        local tb = TextBoxWidget:new{ text = text, face = Look.serif(15), width = w, height = lines * lh, line_height = 0.3, alignment = "left" }
-        pcall(function()
-            pages = math.max(1, tb.virtual_line_num and math.ceil(#(tb.vertical_string_list or {}) / math.max(1, tb.lines_per_page or lines)) or 1)
-            for _i = 2, math.min(o.pg, pages) do tb:scrollDown() end
-        end)
-        o.pg = math.min(o.pg, pages)
-        tb:paintTo(bb, x, y)
-        tb:free()
-    else
-        local items = o.section == "quotes" and full.quotes or full.reviews
-        if #items == 0 then
-            Page.wrap(bb, o.section == "quotes" and _("No one has shared a quote from this book yet. Yours can be the first: highlight a passage while reading and choose Hardcover.")
-                or _("No reviews without spoilers yet."), Look.serif(15, false, true), x, y, w, 4, S(23), Look.GRAY)
-        else
-            -- as many as fit on a page, each whole
-            local face = o.section == "quotes" and Look.serif(15, false, true) or Look.serif(14)
-            local lh = S(23)
-            local max_lines = math.max(3, math.floor((room - S(30)) / lh))
-            local starts, yy, i = { 1 }, 0, 1
-            while i <= #items do
-                local h = math.min(Page.wrap(nil, items[i].text, face, 0, 0, w - S(16), nil, nil), max_lines * lh) + S(34)
-                if yy > 0 and yy + h > room then starts[#starts + 1] = i yy = 0 else yy = yy + h i = i + 1 end
-            end
-            pages = #starts
-            o.pg = math.min(o.pg, pages)
-            local from, to = starts[o.pg], (starts[o.pg + 1] or (#items + 1)) - 1
-            for k = from, to do
-                local it = items[k]
-                local full_h = Page.wrap(nil, it.text, face, 0, 0, w - S(16), nil, nil)
-                local cut = full_h > max_lines * lh
-                bb:paintRect(x, y + S(3), S(3), math.min(full_h, max_lines * lh) - S(2), BLACK)
-                local h = Page.wrap(bb, it.text, face, x + S(16), y, w - S(16), max_lines, lh)
-                local by_line = (it.who and (it.who.name or it.who.username) or "")
-                if it.rating then by_line = "\u{2605} " .. string.format("%.1f", it.rating):gsub("%.0$", "") .. "  ·  " .. by_line end
-                if (it.likes or 0) > 0 then by_line = by_line .. "  ·  " .. T(it.likes == 1 and _("%1 like") or _("%1 likes"), it.likes) end
-                -- a long one is cut to fit: "Read all ›" says so (a tap on
-                -- any of them shows it whole)
-                local more_w = 0
-                if cut then
-                    local more = _("Read all") .. " \u{203A}"
-                    more_w = Look.textWidth(more, 10) + S(8)
-                    Look.label(bb, more, x + w - more_w, y + h + S(4), more_w, S(18), 10, { align = "right", keep_case = true })
-                end
-                Look.label(bb, by_line, x + S(16), y + h + S(4), w - S(16) - more_w, S(18), 9, { color = Look.GRAY })
-                hit(Geom:new{ x = x, y = y - S(4), w = w, h = h + S(30) }, function() M.showWhole(it, o.section == "quotes", b) end)
-                y = y + h + S(34)
-            end
-        end
-    end
-    o.pages = pages
-    local fy = bottom - S(40)
-    local kw = S(56)
-    if pages > 1 then
-        local rp = Look.button(bb, x, fy, kw, S(36), "\u{2039}", { size = 15, enabled = o.pg > 1 })
-        if o.pg > 1 then hit(rp, function() o.pg = o.pg - 1 host:redraw() end) end
-        local rn = Look.button(bb, x + kw + S(70), fy, kw, S(36), "\u{203A}", { size = 15, enabled = o.pg < pages })
-        if o.pg < pages then hit(rn, function() o.pg = o.pg + 1 host:redraw() end) end
-        Look.label(bb, T(_("%1 / %2"), o.pg, pages), x + kw, fy, S(70) + Look.SHADOW_SMALL, S(36), 11, { align = "center" })
-    end
-    -- the way to the book itself
-    if not o.no_store then
-        local sw = S(190)
-        local rs = Look.button(bb, x + w - sw - Look.SHADOW_SMALL, fy, sw, S(36), _("Find in the store"), { size = 12, on = true })
-        hit(rs, function()
-            -- (the store looks for it in your libraries, by title and author)
-            local okS, err = pcall(function()
-                require("bos_store").open{ book = { title = b.title, author = b.author, year = b.year, cover_path = HC.coverPath(b),
-                    pick = { title = b.title, author = b.author, year = b.year, description = b.description or false } } }
-            end)
-            if not okS then logger.warn("ShelfTechUI: Hardcover to the store:", err) end
-        end)
-    end
-end
-
 --- A review or quote of a book, whole: in KOReader's text viewer, its
 --- author (and rating, likes) as the title.
 function M.showWhole(it, is_quote, b)
@@ -1548,40 +1308,135 @@ local function fetchBook(o, redraw)
     end)
 end
 
---- A book's page on Hardcover; `linked_to`: a file of yours that is this
---- book (putting it on a shelf there keeps the link up to date).
+--- A book on Hardcover, in the book window (bos_bookdetail.window): your
+--- shelf for it and your stars as pills, then About, Quotes and Reviews;
+--- `linked_to`: a file of yours that is this book (putting it on a shelf
+--- there keeps the link up to date).
 function M.openBook(book, linked_to)
+    local Detail = require("bos_bookdetail")
     local o = { book = book }
-    local page
-    page = Page:new{ caption = _("Hardcover"),
-        draw = function(self, bb, y, w)
-            drawBook(self, bb, self.pad, y, w, Screen:getHeight() - S(12), o)
-        end,
-        on_swipe = function(self, dir)
-            if dir == "west" and (o.pg or 1) < (o.pages or 1) then o.pg = o.pg + 1 self:refresh("ui")
-            elseif dir == "east" then
-                if (o.pg or 1) > 1 then o.pg = o.pg - 1 self:refresh("ui") else self:onClose() end
+    local h
+    local function update() if h and not h.closed then h:set(o.spec()) end end
+    local function setStatus(b, key)
+        HC.setStatus(b.id, key, function(entry, why)
+            if entry then
+                b.mine = b.mine or {}
+                b.mine.id, b.mine.status = entry.id, entry.status
+                if o.book ~= b then o.book.mine = b.mine end
+                notify(T(_("Hardcover: %1"), STATUS_NAME[key]))
+                if o.on_change then o.on_change(b) end
+            else
+                notify(why or _("Hardcover didn't take that."))
             end
-        end,
-        on_more = function(self, rect)
-            UI.openList({
-                { text = _("Refresh"), callback = function()
-                    HC.forget("book" .. book.id)
-                    o.full, o.err = nil, nil
-                    fetchBook(o, function() if not self.closed then self:refresh("ui") end end)
-                    self:refresh("ui")
-                end },
-            }, rect)
-        end,
-        on_close = function()
-            -- your shelves may have changed: the app's lists are asked again
-            if o.changed and M.app and not M.app.closed then
-                M.app.data = {}
-                M.app:load(M.app.tab)
-                M.app:refresh("ui")
+            update()
+        end)
+    end
+    local function remove(b)
+        local mine = b.mine
+        local ButtonDialog = require("ui/widget/buttondialog")
+        local dlg
+        dlg = ButtonDialog:new{
+            title = T(_("Take “%1” off your Hardcover shelves?\nYour rating, dates and progress for it there go too. The book on this device isn't touched."), b.title or ""),
+            title_align = "center",
+            buttons = { { { text = _("Cancel"), callback = function() UIManager:close(dlg) end },
+                { text = _("Remove"), callback = function()
+                    UIManager:close(dlg)
+                    HC.removeBook(mine.id, b.id, function(ok, why)
+                        if ok then
+                            b.mine = nil
+                            if o.book ~= b then o.book.mine = nil end
+                            notify(_("Hardcover: removed from your shelves"))
+                            if o.on_change then o.on_change(b) end
+                        else
+                            notify(why or _("Hardcover didn't take that."))
+                        end
+                        update()
+                    end)
+                end } } } }
+        UIManager:show(dlg)
+    end
+    function o.spec()
+        local b = o.full or o.book
+        local mine = b.mine
+        -- what it is, and where it stands for you (the same words as the
+        -- shelf and the store: bos_bookdetail.status)
+        local st, words = Detail.status(linked_to and { filepath = linked_to, mine = mine } or b)
+        local facts = {}
+        if words then facts[#facts + 1] = words end
+        if b.year then facts[#facts + 1] = tostring(b.year) end
+        if b.pages then facts[#facts + 1] = T(_("%1 pages"), b.pages) end
+        if ratingText(b) then facts[#facts + 1] = ratingText(b) .. " · " .. T(_("%1 readers"), count(b.readers)) end
+        -- About: its genres and moods, the readers you follow who have it,
+        -- the description
+        local lead = {}
+        for k, g in ipairs(b.genres or {}) do if k <= 4 then lead[#lead + 1] = g end end
+        for k, m in ipairs(b.moods or {}) do if k <= 3 then lead[#lead + 1] = m end end
+        local also = HC.friendsWith(b.title, b.id)
+        local friends = {}
+        for k = 1, math.min(#(also or {}), 3) do
+            local e = also[k]
+            friends[#friends + 1] = (e.who.name or e.who.username or "?") .. " "
+                .. (e.status == 2 and (e.percent and T(_("%1%"), e.percent) or _("reading")) or (e.rating and ratingText(e) or _("read")))
+        end
+        local about
+        if o.err then about = Detail.html(o.err)
+        elseif not o.full then about = Detail.html(_("Loading…"))
+        else
+            local text = (b.description and b.description ~= "") and b.description or _("Hardcover has no description for this book.")
+            if #friends > 0 then text = _("Friends") .. ": " .. table.concat(friends, ", ") .. "\n\n" .. text end
+            about = Detail.html(text, table.concat(lead, " · "))
+        end
+        local tabs = { { id = "description", label = _("About"), html = about } }
+        if o.full then
+            tabs[#tabs + 1] = { id = "quotes", label = _("Quotes"), html = Detail.htmlList(o.full.quotes,
+                _("No one has shared a quote from this book yet. Yours can be the first: highlight a passage while reading and choose Hardcover."), true) }
+            tabs[#tabs + 1] = { id = "reviews", label = _("Reviews"), html = Detail.htmlList(o.full.reviews, _("No reviews without spoilers yet.")) }
+        end
+        -- the pills: your shelf, your stars, the book itself
+        local pills = {}
+        pills[#pills + 1] = { label = (mine and STATUS_NAME[mine.status] or _("Add to a shelf")) .. " \u{25BE}", on_tap = function()
+            local items = {}
+            for key = 1, 5 do
+                items[#items + 1] = { text = ((mine and mine.status == key) and "\u{2713} " or "    ") .. STATUS_NAME[key],
+                    callback = function() if not (mine and mine.status == key) then setStatus(b, key) end end }
             end
+            if mine and mine.id then
+                items[#items + 1] = { text = _("Remove from your shelves"), separator_before = true, callback = function() remove(b) end }
+            end
+            UI.openList(items, Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3), w = S(260), h = S(1) })
         end }
-    page.redraw = function(self) if not self.closed then self:refresh("ui") end end
+        if mine and mine.id then
+            pills[#pills + 1] = { label = mine.rating and ("\u{2605} " .. (string.format("%.1f", mine.rating):gsub("%.0$", ""))) or _("Rate"),
+                on_tap = function()
+                    M.rateDialog(b.title or "", mine.rating, function(v)
+                        HC.rate(mine.id, v, b.id, function(entry, why)
+                            if entry then mine.rating = entry.rating notify(_("Hardcover: rating saved")) else notify(why or _("Hardcover didn't take that.")) end
+                            update()
+                        end)
+                    end)
+                end }
+        end
+        if st.fp then
+            pills[#pills + 1] = { label = _("Read"), on_tap = function()
+                if h then h:close() end
+                UIManager:nextTick(function() require("bos_shelf").open(st.fp) end)
+            end }
+        else
+            pills[#pills + 1] = { label = _("Get"), on_tap = function()
+                if h then h:close() end
+                -- (the store looks for it in your libraries, by title and author)
+                UIManager:nextTick(function()
+                    local okS, err = pcall(function()
+                        require("bos_store").open{ book = { title = b.title, author = b.author, year = b.year, cover_path = HC.coverPath(b),
+                            pick = { title = b.title, author = b.author, year = b.year, description = b.description or false } } }
+                    end)
+                    if not okS then logger.warn("ShelfTechUI: Hardcover to the store:", err) end
+                end)
+            end }
+        end
+        return { book = { title = b.title, author = b.author, cover_path = HC.coverPath(b) },
+            line = table.concat(facts, "  \u{00B7}  "), tabs = tabs, pills = pills }
+    end
     o.on_change = function(nb)
         o.changed = true
         if linked_to and nb then
@@ -1590,9 +1445,18 @@ function M.openBook(book, linked_to)
             HC.setLink(linked_to, l)
         end
     end
-    page:show()
-    fetchBook(o, function() page:redraw() end)
-    return page
+    local spec = o.spec()
+    spec.on_close = function()
+        -- your shelves may have changed: the app's lists are asked again
+        if o.changed and M.app and not M.app.closed then
+            M.app.data = {}
+            M.app:load(M.app.tab)
+            M.app:refresh("ui")
+        end
+    end
+    h = Detail.window(spec)
+    fetchBook(o, update)
+    return h
 end
 
 -- ---------------------------------------------------------------- from a book of yours

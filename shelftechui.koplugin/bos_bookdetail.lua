@@ -8,6 +8,13 @@ to it.
                               Bookshelf's home isn't there to host it
   M.setSummary(fp, k, v)      a book's status or rating, saved where
                               KOReader and Bookshelf read them
+  M.window(spec)              the same window for a book that isn't on the
+                              device (the store's, Hardcover's): its cover
+                              as the banner, pills for what can be done,
+                              About / Reviews / Quotes as tabs
+  M.status(b)                 one answer, wherever a book shows, to "is it
+                              mine, how far am I, is it on Hardcover"
+  M.html(text)                plain text as the window's HTML
   M.similarStrip(book, w, modalRef, sp)  the About tab's "Similar" row:
                               books from the internet like this one (its
                               series and author first, then the rest of your
@@ -207,6 +214,157 @@ function M.similarStrip(book, width, modalRef, show_parent)
     local ok, list = pcall(Online.forBook, query)
     if not (ok and type(list) == "table" and #list > 0) then return nil end
     return Similar:new{ width = width, items = list, query = query, modal = modalRef, show_parent = show_parent }
+end
+
+-- ---------------------------------------------------------------- one window
+
+local GLYPHS = {
+    description = "\xEE\xA7\xBC", -- nf-md-information-outline
+    reviews     = "\xEF\x83\xA5", -- fa-comment-o
+    quotes      = "\xEF\x84\x8D", -- fa-quote-left
+}
+
+local function esc(t)
+    return (tostring(t or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+--- Text (a description, possibly with its own tags) as the window's HTML:
+--- tags dropped, blank lines as paragraphs. `lead`: a line in italics first.
+function M.html(text, lead)
+    local t = tostring(text or ""):gsub("<[^>]+>", "\n"):gsub("&nbsp;", " "):gsub("\r", "")
+    local out = {}
+    if lead and lead ~= "" then out[#out + 1] = "<p><i>" .. esc(lead) .. "</i></p>" end
+    for para in (t .. "\n\n"):gmatch("(.-)\n%s*\n") do
+        para = para:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+        if para ~= "" then out[#out + 1] = "<p>" .. esc(para) .. "</p>" end
+    end
+    return #out > 0 and table.concat(out) or "<p></p>"
+end
+
+--- Reviews or quotes ({ text, who, rating, likes }) as the window's HTML.
+function M.htmlList(items, empty, is_quote)
+    if not items or #items == 0 then return "<p><i>" .. esc(empty) .. "</i></p>" end
+    local out = {}
+    for _i, it in ipairs(items) do
+        local bits = {}
+        if it.rating then bits[#bits + 1] = "\u{2605} " .. (string.format("%.1f", it.rating):gsub("%.0$", "")) end
+        local who = it.who and (it.who.name ~= "" and it.who.name or it.who.username)
+        if who then bits[#bits + 1] = esc(who) end
+        if (it.likes or 0) > 0 then bits[#bits + 1] = tostring(it.likes) .. " \u{2665}" end
+        local body = esc(tostring(it.text or ""):gsub("<[^>]+>", " "))
+        out[#out + 1] = (is_quote and "<p><i>" .. body .. "</i></p>" or "<p>" .. body .. "</p>")
+            .. (#bits > 0 and ("<p><small>" .. table.concat(bits, " \u{00B7} ") .. "</small></p>") or "") .. "<hr/>"
+    end
+    return table.concat(out)
+end
+
+--- A book that isn't on the device, in the book window. spec:
+---   book   { title, author, cover_path }
+---   line   what it is, under the author (where it's from, its year…)
+---   tabs   { { id = "description" | "reviews" | "quotes", label, html } … }
+---   pills  { { label, on_tap, on_hold, dim } … }
+---   on_close
+--- Returns a handle: :set{ book, line, tabs, pills } changes what shows,
+--- :close() closes it.
+function M.window(spec)
+    local BW = require("lib/bookshelf_widget")
+    local live = require("bos_shelf").shelfWidget()
+    local host = live or BW
+    local RM = require("lib/bookshelf_reviews_modal")
+    local h = { spec = spec }
+    local glyphs = {}
+    for _i, t in ipairs(spec.tabs) do glyphs[t.id] = GLYPHS[t.id] or GLYPHS.description end
+    local modal
+    modal = RM:new{
+        tabs = spec.tabs, no_zoom = true, no_footer = true, no_band = true,
+        binder = { glyphs = glyphs },
+        action_pills = spec.pills,
+        bw = live,
+        header_builder = function(w)
+            return BW._buildBookMenuHeader(host, h.spec.book, w, { line = h.spec.line })
+        end,
+        on_close = function()
+            h.closed = true
+            if spec.on_close then spec.on_close() end
+        end,
+    }
+    h.modal = modal
+    function h:set(t)
+        if self.closed then return end
+        if t.book then self.spec.book = t.book end
+        if t.line then self.spec.line = t.line end
+        if t.book or t.line then modal:dropHeader() end
+        if t.tabs then
+            for _i, nt in ipairs(t.tabs) do
+                local found
+                for _j, ot in ipairs(modal._tabs) do
+                    if ot.id == nt.id then ot.html, ot.label, found = nt.html, nt.label or ot.label, true end
+                end
+                if not found then
+                    modal._tabs[#modal._tabs + 1] = nt
+                    modal.binder.glyphs[nt.id] = GLYPHS[nt.id] or GLYPHS.description
+                end
+            end
+            modal:_renderHtml(modal:_activeHtml())
+        end
+        if t.pills then
+            modal.action_pills = t.pills
+            modal._tab_row = modal:_buildTabRow()
+        end
+        modal:rebuildTab()
+        -- (its height may have changed: what was around it is drawn again)
+        UIManager:setDirty("all", "ui")
+    end
+    function h:close() if not self.closed then modal:onClose() end end
+    UIManager:show(modal)
+    return h
+end
+
+-- ---------------------------------------------------------------- one status
+
+--- Where a book stands for you, from one place, so the shelf, the store and
+--- Hardcover say the same: b is a book of yours ({ filepath }) or anyone's
+--- ({ title, author }, a store result, a pick, a Hardcover book with .mine).
+--- Returns { fp, pct, finished, hc } -- fp: your copy; pct: how far (0..1);
+--- finished: true when done; hc: your Hardcover shelf for it (1 want to read,
+--- 2 reading, 3 read, 4 paused, 5 did not finish), when known -- and its words.
+local HC_WORDS
+function M.status(b)
+    local st = {}
+    if type(b) ~= "table" then return st, nil end
+    st.fp = b.filepath
+    if not st.fp then
+        pcall(function()
+            local mine = require("bos_online").owned(b.pick or b)
+            st.fp = mine and mine.filepath or nil
+        end)
+    end
+    if st.fp then
+        pcall(function()
+            local Repo = repo()
+            local pct, status = Repo.readProgress(st.fp)
+            st.pct = tonumber(pct)
+            st.finished = status == "complete"
+        end)
+        pcall(function()
+            local l = require("bos_hardcover").linkFor(st.fp)
+            st.hc = l and l.status or nil
+        end)
+    end
+    if b.mine and b.mine.status then st.hc = b.mine.status end
+    local _ = require("gettext")
+    HC_WORDS = HC_WORDS or { _("Want to read"), _("Reading"), _("Read"), _("Paused"), _("Did not finish") }
+    local words = {}
+    if st.fp then
+        if st.finished then words[#words + 1] = _("On this device · finished")
+        elseif st.pct and st.pct > 0 then words[#words + 1] = require("ffi/util").template(_("On this device · %1% read"), math.floor(st.pct * 100 + 0.5))
+        else words[#words + 1] = _("On this device") end
+    end
+    if st.hc and HC_WORDS[st.hc] then
+        st.hc_words = "Hardcover: " .. HC_WORDS[st.hc]
+        words[#words + 1] = st.hc_words
+    end
+    return st, #words > 0 and table.concat(words, "  \u{00B7}  ") or nil
 end
 
 return M

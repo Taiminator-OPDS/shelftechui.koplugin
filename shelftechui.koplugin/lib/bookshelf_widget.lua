@@ -21000,8 +21000,10 @@ end
 -- author; where the reader is (page, last read); then how far in as a wave
 -- right across the foot. A tap on the title and its lines opens the book
 -- (opts.on_open), a hold shows the cover full screen.
+-- (also for a book that isn't on the device -- the store's, Hardcover's:
+-- book.cover_path for its banner, opts.line for what it is, no progress)
 function BookshelfWidget:_buildBookMenuHeader(book, header_w, opts)
-    if not book or not book.filepath then return nil end
+    if not book or not (book.filepath or book.title) then return nil end
     opts = opts or {}
     local OverlapGroup    = require("ui/widget/overlapgroup")
     local VerticalGroup_  = require("ui/widget/verticalgroup")
@@ -21035,14 +21037,18 @@ function BookshelfWidget:_buildBookMenuHeader(book, header_w, opts)
         top_stack[#top_stack + 1] = TextBoxWidget_:new{
             text = book.author, face = aface, bold = abold, width = header_w }
     end
-    local pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
+    local pct, page_count, page_num, _st, _rating
+    if book.filepath then
+        pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
+    end
     pct, page_num, page_count = tonumber(pct), tonumber(page_num), tonumber(page_count)
     local parts = {}
+    if opts.line and opts.line ~= "" then parts[#parts + 1] = opts.line end
     if pct and pct > 0 and page_num and page_count and page_count > 0 then
         parts[#parts + 1] = T(_("Page %1 of %2"), page_num, page_count)
     end
     local ok_rh, rh = pcall(require, "readhistory")
-    for _i, item in ipairs(ok_rh and rh and rh.hist or {}) do
+    for _i, item in ipairs(ok_rh and rh and book.filepath and rh.hist or {}) do
         if item.file == book.filepath then
             parts[#parts + 1] = T(_("Last read %1"), os.date("%d %b %Y", item.time))
             break
@@ -21077,7 +21083,7 @@ function BookshelfWidget:_buildBookMenuHeader(book, header_w, opts)
         Hold = { GestureRange:new{ ges = "hold", range = function() return text_tap.dimen end } },
     }
     text_tap.onTap = function() if opts.on_open then opts.on_open() end return true end
-    text_tap.onHold = function() self:_previewCover(book) return true end
+    text_tap.onHold = function() if book.filepath then self:_previewCover(book) end return true end
     local mid_kids = { text_tap }
     -- beside the title, at its right: the heart, then the pencil
     local kx = header_w
@@ -21122,7 +21128,7 @@ function BookshelfWidget:_buildBookMenuHeader(book, header_w, opts)
         result[#result + 1] = BookshelfWidget._waveProgress(header_w, math.min(1, pct))
     end
     result[#result + 1] = VerticalSpan_:new{ width = Space.px(6) }
-    result._banner = { filepath = book.filepath }
+    result._banner = { filepath = book.filepath, cover_path = book.cover_path }
     return result
 end
 
@@ -24528,6 +24534,11 @@ function BookshelfWidget:_showBookDetail(book, opts)
         -- that opens the cover picker.
         header_builder = function(avail_w)
             return self:_buildBookMenuHeader(book, avail_w, {
+                -- its shelf on Hardcover, as the store and Hardcover say it
+                line = (function()
+                    local ok, st = pcall(function() return require("bos_bookdetail").status(book) end)
+                    return ok and st and st.hc_words or nil
+                end)(),
                 -- (no Open key: a tap on the title opens the book)
                 on_open = function()
                     pcall(function() require("lib/bookshelf_spine_widget").last_tapped = nil end)

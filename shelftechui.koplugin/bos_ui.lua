@@ -904,6 +904,34 @@ end
 
 --- A list of actions in the same drop-down card (the reading toolbar's ⋯).
 --- items: { { text =, callback =, separator_before = bool }, ... }
+--- The ☰ menu of home's apps (the store, Hardcover), the same everywhere:
+--- what this app has (`items`), its settings (`settings`: { text, callback }),
+--- then the way to the others. `here`: "store" | "hardcover"; `close`
+--- closes this one.
+function M.appMenu(here, items, settings, close, anchor)
+    local out = {}
+    for _i, it in ipairs(items or {}) do out[#out + 1] = it end
+    if settings then out[#out + 1] = settings end
+    local function go(fn)
+        return function()
+            if close then close() end
+            UIManager:nextTick(function() pcall(fn) end)
+        end
+    end
+    local first = #out + 1
+    out[#out + 1] = { text = _("Home"), callback = go(function() end) }
+    if here ~= "store" then
+        out[#out + 1] = { text = _("Store"), callback = go(function() require("bos_store").open() end) }
+    end
+    local hc_on = false
+    pcall(function() hc_on = require("bos_hardcover").get("tab_hidden") ~= true end)
+    if here ~= "hardcover" and hc_on then
+        out[#out + 1] = { text = "Hardcover", callback = go(function() require("bos_hardcover_ui").open() end) }
+    end
+    if first > 1 then out[first].separator_before = true end
+    return M.openList(out, anchor, function() end)
+end
+
 function M.openList(items, anchor, on_close)
     local f = M.face(17)
     local widest = 0
