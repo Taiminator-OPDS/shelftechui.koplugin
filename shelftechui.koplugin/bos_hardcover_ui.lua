@@ -275,6 +275,8 @@ function App:signedIn()
     self:refresh("ui")
     -- recommendations (the store's row, FOR YOU) take Hardcover's from now on
     pcall(function() require("bos_online").refreshInBackground(true) end)
+    -- and Want to read becomes a tab on home
+    pcall(function() require("bos_hardcover_library").seedTab() end)
 end
 
 --- Begin (or begin again) the way of signing in that's chosen.

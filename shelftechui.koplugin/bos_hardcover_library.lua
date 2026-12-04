@@ -1,9 +1,9 @@
 --[[
 Hardcover in the library: the books on your Reading and Want to read shelves
 on Hardcover that aren't on this device stand at the end of Home, faded, with
-a small GET under them. A tap opens the book in the store (the libraries are
-asked for it there); a long press, its Hardcover page. Once you have it on the
-device (from the store, Transfer, anywhere), the faded one goes.
+a small GET under them. A tap opens the book's window (bos_bookdetail.window:
+Get finds it in the libraries). Once you have it on the device (from the
+store, Transfer, anywhere), the faded one goes.
 
     ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌ ─ ─ ─ ─ ┐
     │  yours   │ │  yours   │ │  yours   │   faded
@@ -20,11 +20,15 @@ older than a quarter of an hour and Wi-Fi is on; the faded covers are made
 once each, a few at a time after home has drawn, and kept beside Hardcover's
 covers. Settings → Hardcover: which shelves, or none.
 
-Also a shelf source ("Hardcover: not on this device"), for a shelf of them
-alone.
+Also two shelf sources: "Hardcover: not on this device", for a shelf of them
+alone; and "Hardcover: Want to read", your whole list there -- the ones you
+have with their covers (a tap reads them), the others faded with GET -- a tab
+of home's from the day you sign in (M.seedTab).
 
   M.install()     once (wraps the repository's shelf fetch for Home)
   M.records()     the faded books, as library records
+  M.wantRecords() Want to read on Hardcover, yours and not, as records
+  M.seedTab()     once: the Want to read tab on home, after For you
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -72,7 +76,7 @@ local function getPill(bb, w, h)
     local Look = require("bos_look")
     local size = math.max(7, math.floor(w / 16))
     local ph = math.floor(w * 0.13)
-    local pw = math.floor(w * 0.34)
+    local pw = math.floor(w * 0.46)
     local x, y = w - pw - math.floor(w * 0.06), h - ph - math.floor(w * 0.06)
     bb:paintRoundedRect(x, y, pw, ph, Blitbuffer.COLOR_BLACK, math.floor(ph / 2))
     Look.label(bb, "\u{2193} " .. _("Get"), x, y, pw, ph, size, { align = "center", color = Blitbuffer.COLOR_WHITE })
@@ -109,8 +113,8 @@ local function placeholder(b, out)
     bb:free()
 end
 
-local function ghostPath(b) return coverDir() .. "/" .. b.id .. "_g.png" end
-local function placePath(b) return coverDir() .. "/" .. b.id .. "_p.png" end
+local function ghostPath(b) return coverDir() .. "/" .. b.id .. "_g2.png" end
+local function placePath(b) return coverDir() .. "/" .. b.id .. "_p2.png" end
 
 -- made a few at a time after home has drawn; home redraws when they're done
 local todo, todo_set, working = {}, {}, false
@@ -119,11 +123,18 @@ local function refreshHome()
     UIManager:scheduleIn(0.5, M._refresh)
 end
 function M._refresh()
+    pcall(function() require("lib/bookshelf_sources").changed("stui_hcwant") end)
     pcall(function() require("bos_home").refresh() end)
 end
 local function work()
     local HC = hc()
     local made = 0
+    -- (no cover fetched yet, no folder: writePNG fails without a word)
+    local lfs = require("libs/libkoreader-lfs")
+    if lfs.attributes(coverDir(), "mode") ~= "directory" then
+        lfs.mkdir(require("datastorage"):getDataDir() .. "/cache")
+        lfs.mkdir(coverDir())
+    end
     while #todo > 0 and made < 3 do
         local b = table.remove(todo, 1)
         todo_set[b.id] = nil
@@ -220,21 +231,94 @@ function M.records()
     return out
 end
 
+--- Want to read on Hardcover, all of it, latest first: the ones on this
+--- device with their own cover (marked IN LIBRARY), the rest faded with GET.
+function M.wantRecords()
+    local HC = hc()
+    if not HC or not HC.signedIn() then return {} end
+    local mine = HC.mineCached()
+    pcall(HC.mineTouch, refreshHome)
+    local linked = {}
+    for file, link in pairs(HC.get("links") or {}) do
+        if type(link) == "table" and link.id and exists(file) then linked[link.id] = file end
+    end
+    local Online = require("bos_online")
+    local out, no_cover = {}, {}
+    for _i, b in ipairs(mine.books or {}) do
+        if b.status == 1 then
+            local own = linked[b.id]
+            if not own then
+                local o = Online.owned({ title = b.title, author = b.author })
+                own = o and o.filepath or nil
+            end
+            local src = HC.coverPath(b)
+            if not src then no_cover[#no_cover + 1] = b end
+            -- yours: your copy, as the shelf has it (its cover, how far)
+            local rec = own and pcall(function()
+                local r = require("lib/bookshelf_book_repository").buildBook(own)
+                if r then r.stui_hc = b out[#out + 1] = r end
+            end) and out[#out] and out[#out].stui_hc == b
+            if not rec then out[#out + 1] = {
+                filepath = M.PREFIX .. "w" .. tostring(b.id), title = b.title, authors = { b.author }, author = b.author,
+                cover_image_path = own and (Online.badgedCover(src) or src) or coverFor(b, HC),
+                is_remote = true, source_kind = "stui_hcwant",
+                hardcover_rating = b.rating, hardcover_ratings_count = b.ratings, stui_hc_rating = b.rating and true or nil,
+                stui_hc = b, stui_owned = own,
+            } end
+        end
+    end
+    if #no_cover > 0 then pcall(HC.fetchCovers, no_cover, function()
+        for _i, b in ipairs(no_cover) do if HC.coverPath(b) then want(b) end end
+        refreshHome()
+    end, 12) end
+    return out
+end
+
+--- Once (on signing in, or at start when signed in): Want to read as a tab
+--- of home's, after For you.
+function M.seedTab()
+    local Store = require("bos_settings_store")
+    if Store.get("hcwant_seeded") then return end
+    local HC = hc()
+    if not (HC and HC.signedIn()) then return end
+    local okT, TabModel = pcall(require, "lib/bookshelf_tab_model")
+    if not okT then return end
+    local ok, err = pcall(function()
+        local tabs = TabModel.load()
+        for _i, t in ipairs(tabs) do if t.id == "stui_hcwant" then return end end
+        local tab = { id = "stui_hcwant", label = _("Want to read"), source = { kind = "stui_hcwant" },
+            filter = {}, sort_priority = {}, view_mode = "covers", enabled = true }
+        local anchor
+        for _i, t in ipairs(tabs) do if t.id == "stui_foryou" then anchor = t.id end end
+        anchor = anchor or (tabs[1] and tabs[1].id)
+        if anchor then TabModel.insertAfter(tabs, anchor, tab) else table.insert(tabs, tab) end
+        TabModel.save(tabs)
+    end)
+    if not ok then logger.warn("ShelfTechUI: Want to read tab not added:", err) return end
+    Store.set("hcwant_seeded", true)
+    pcall(function() require("bos_home").refresh() end)
+end
+
 -- ---------------------------------------------------------------- tapped
 
+--- A tap: your copy opens; one you don't have, its window (Get, your
+--- shelf, About…).
 function M.open(book)
     local b = book and book.stui_hc
     if not b then return end
-    local HC = hc()
-    local item = { online = true, key = "hardcover:" .. tostring(b.id), title = b.title, author = b.author, year = b.year }
-    require("bos_store").open{ book = { title = b.title, author = b.author, year = b.year, pick = item,
-        cover_path = HC and HC.coverPath(b) } }
+    if book.stui_owned then
+        require("bos_shelf").open(book.stui_owned)
+        return
+    end
+    require("bos_hardcover_ui").openBook(b)
 end
 
+--- A long press: the book's window (yours: your copy's).
 function M.info(book)
     local b = book and book.stui_hc
     if not b then return end
-    require("bos_hardcover_ui").openBook(b)
+    if book.stui_owned and require("bos_bookdetail").show(book.stui_owned) then return end
+    require("bos_hardcover_ui").openBook(b, book.stui_owned)
 end
 
 -- ---------------------------------------------------------------- on Home
@@ -296,7 +380,23 @@ function M.install()
             info = function(book) M.info(book) end,
         })
         if not okReg then logger.warn("ShelfTechUI: Hardcover shelf not registered:", err) end
+        okReg, err = Sources.register("stui_hcwant", {
+            api = 1,
+            label = function() return _("Hardcover: Want to read") end,
+            available = function() local HC = hc() return HC and HC.signedIn() or false end,
+            remote_prefix = M.PREFIX .. "w",
+            fetch = function(_source, _drill, offset, limit)
+                local all = M.wantRecords()
+                local out = {}
+                for i = (offset or 0) + 1, math.min(#all, (offset or 0) + (limit or 20)) do out[#out + 1] = all[i] end
+                return out, #all
+            end,
+            open = function(book) M.open(book) return true end,
+            info = function(book) M.info(book) end,
+        })
+        if not okReg then logger.warn("ShelfTechUI: Want to read shelf not registered:", err) end
     end
+    UIManager:nextTick(function() pcall(M.seedTab) end)
 end
 
 return M
