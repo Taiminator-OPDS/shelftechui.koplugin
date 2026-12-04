@@ -1698,10 +1698,10 @@ function M.settings()
                 pcall(function() require("bos_home").refresh() end)
                 M.settings() end },
             { text = T(_("On Home, your books not on this device: %1"),
-                ({ reading_want = _("Reading and Want to read"), reading = _("Reading"), off = _("None") })[HC.get("library_ghosts", "reading_want")] or _("None")),
+                ({ reading_want = _("Reading and Want to read"), reading = _("Reading"), off = _("None") })[HC.get("library_ghosts", "off")] or _("None")),
                 callback = function()
                     local nxt = { reading_want = "reading", reading = "off", off = "reading_want" }
-                    HC.set("library_ghosts", nxt[HC.get("library_ghosts", "reading_want")] or "reading_want")
+                    HC.set("library_ghosts", nxt[HC.get("library_ghosts", "off")] or "off")
                     pcall(function() require("bos_home").refresh() end)
                     M.settings() end },
             { text = T(_("Hardcover keys in a book's window: %1"), HC.get("tab_hidden") and _("No") or _("Yes")), callback = function()

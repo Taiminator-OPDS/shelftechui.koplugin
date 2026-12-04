@@ -222,6 +222,7 @@ function HeroCard:_renderEmpty()
         width      = self.width,
         height     = self.height,
         bordersize = Size.border.thin,
+        radius     = require("bos_look").RADIUS,
         -- FrameContainer's border defaults to black, which on a dark panel is
         -- an outline nobody can see.
         color      = _ink(),

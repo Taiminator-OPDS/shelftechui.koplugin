@@ -875,6 +875,14 @@ function Page.sections(plugin)
             if by[n] then table.insert(out, by[n]) placed[n] = true end
         end
     end
+    -- Rows most people set once, if ever, out of the way: "More options" at
+    -- the end of a section, holding them.
+    local function moreOptions(rows)
+        if #rows == 0 then return nil end
+        return { text = _("More options"),
+            description = _("Settings most people never need to change."),
+            sub_item_table = rows }
+    end
     -- KOReader's menus, by tab id
     local tabs, used = {}, {}
     for _i, tab in ipairs(plugin:tabs()) do
@@ -923,9 +931,11 @@ function Page.sections(plugin)
         end
     end
     table.insert(home.items, { heading = _("Home screen") })
-    pick(home.items, { _("Status bar"), _("Swipe down on home"), _("Swipe down from any screen"), _("Reading summary"),
+    pick(home.items, { _("Status bar"), _("Swipe down on home"), _("Reading summary"),
         _("Edge swipes on home"), _("Start menu entries"), _("Settings in the start menu") })
-    table.insert(home.items, {
+    local home_more = {}
+    pick(home_more, { _("Swipe down from any screen") })
+    table.insert(home_more, {
         text = _("Time and battery line on Dash"),
         description = _("The line across the top of Dash with the time, the date and the battery. Off: Dash starts with its keys and your home bar (put the Time and Battery chips on it, Status bar above, to keep them in view)."),
         checked_func = function() return Store.get("dash_top_line") ~= false end,
@@ -934,15 +944,7 @@ function Page.sections(plugin)
             pcall(function() require("bos_home").refresh() end)
         end,
     })
-    table.insert(home.items, {
-        text = _("Search key on the shelf tabs"),
-        description = _("The magnifier at the end of the shelf's tabs. Off: the search field at the top of home does its job (the same matching; \"All in your library\" opens the same results). On: both."),
-        checked_func = function() return Store.get("shelf_search_key") == true end,
-        callback = function()
-            Store.set("shelf_search_key", Store.get("shelf_search_key") ~= true or nil)
-            pcall(function() require("bos_home").refresh() end)
-        end,
-    })
+    table.insert(home.items, moreOptions(home_more))
     Page.foldShelves(home, tabs, used, pick)
     home.rename_as = "stui_home_fm"
     fold(home, "filemanager_settings", _("File browser"))
@@ -950,8 +952,11 @@ function Page.sections(plugin)
     fold(home, "filemanager")
 
     local reading = { id = "stui_reading", name = _("Reading"), icon = "book.opened", items = { { heading = _("In a book") } } }
-    pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"), _("Handles on a selection"), _("Compact selection menu"), _("Progress sync in the background"),
+    pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"),
         _("ShelfTechUI text sheet"), _("Glimpse") })
+    local reading_more = {}
+    pick(reading_more, { _("Handles on a selection"), _("Compact selection menu"), _("Progress sync in the background") })
+    table.insert(reading.items, moreOptions(reading_more))
     fold(reading, "navi", _("Navigation"))
     fold(reading, "typeset", _("Typesetting"))
     table.insert(reading.items, { heading = _("Wrapped: your year in books") })
@@ -967,14 +972,13 @@ function Page.sections(plugin)
     table.insert(look.items, note)
 
     local Transfer = require("bos_transfer")
+    local connect_more = { {
+        text = _("Hide Wi-Fi progress messages"),
+        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it. Questions and the list of networks still show."),
+        checked_func = function() return Store.get("wifi_quiet") ~= false end,
+        callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
+    } }
     local connect = { id = "stui_connect", name = _("Connect"), icon = require("bos_ui").PLUGIN_DIR .. "icons/connect.svg", items = {
-        { heading = _("Wi-Fi") },
-        {
-            text = _("Hide Wi-Fi progress messages"),
-            description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it. Questions and the list of networks still show."),
-            checked_func = function() return Store.get("wifi_quiet") ~= false end,
-            callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
-        },
         { heading = _("Transfer") },
         {
             text = _("Transfer"),
@@ -985,7 +989,7 @@ function Page.sections(plugin)
         { heading = _("Store") },
         {
             text = _("Open the store"),
-            description = _("Search the libraries as you type, browse their shelves, and download. Recommendations from what you read are its first row."),
+            description = _("Search the libraries as you type, browse their shelves, and download."),
             enabled_func = function() return require("bos_online").bookdrop() ~= nil end,
             callback = function() require("bos_store").open() end,
         },
@@ -993,7 +997,7 @@ function Page.sections(plugin)
     table.insert(connect.items, { heading = _("Hardcover") })
     table.insert(connect.items, {
         text = _("Hardcover"),
-        description = _("Your shelves on hardcover.app, what the readers you follow are reading, and the quotes and reviews of a book. Books you read here are put on your shelves, with how far along you are. Also a toolbar and Quick Settings control, and a tab when you hold a book."),
+        description = _("Your shelves on hardcover.app, what the readers you follow are reading, and the quotes and reviews of a book. Books you read here are put on your shelves, with how far along you are. Also a toolbar and Quick Settings control, and the Hardcover key when you hold a book."),
         mandatory_func = function()
             local HC = require("bos_hardcover")
             local u = HC.user()
@@ -1067,6 +1071,7 @@ function Page.sections(plugin)
         end
     end
 
+    table.insert(connect.items, moreOptions(connect_more))
     placed[_("Transfer")], placed[_("Bookdrop store")] = true, true
 
     local device = { id = "stui_device", name = _("Device"), icon = "appbar.settings", items = {} }

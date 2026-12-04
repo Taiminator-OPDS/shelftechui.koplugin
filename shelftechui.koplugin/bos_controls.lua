@@ -138,14 +138,11 @@ local CATALOGUE = {
         says = { qs = _("Back to home (the book stays open underneath).") },
     },
     {
+        -- in a book: search its text (home's search is the search field)
         id = "search", name = _("Search"), glyph = UI.GLYPH.search,
         available = function() return true end,
-        -- one search for home: your books first, then the store's libraries
-        home = { tap = function() require("bos_store").open{ search = true } end },
-        hold = { home = event("ShowFileSearch"), name_home = _("KOReader's search by file name") },
         qs = { tap = event("ShowFulltextSearchInput"), closes = true },
-        says = { home = _("One search: your own books as you type, then the store's libraries."),
-                 qs = _("Searches the text of this book.") },
+        says = { qs = _("Searches the text of this book.") },
     },
     {
         -- the search field (bos_store's search: your books, then the store):

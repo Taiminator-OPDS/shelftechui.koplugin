@@ -637,5 +637,39 @@ function L.heading(bb, text, x, y, w, h, right)
     for dx = x + tw_ + S(10), x + w - rw - d, S(5) do bb:paintRect(dx, ly, d, d, L.MID) end
 end
 
+--- Round a widget's corners to the theme's (a strip whose cells fill to its
+--- edge, which a FrameContainer's radius can't cut): what was under each
+--- corner comes back outside the arc, then the outline is drawn rounded.
+function L.rounded(widget, line, color)
+    local r = L.RADIUS
+    if r <= 0 then return widget end
+    local paint = widget.paintTo
+    function widget:paintTo(bb, x, y)
+        local sz = self:getSize()
+        local rr = math.min(r, math.floor(math.min(sz.w, sz.h) / 2))
+        local saved = {}
+        for i, c in ipairs{ { x, y }, { x + sz.w - rr, y }, { x, y + sz.h - rr }, { x + sz.w - rr, y + sz.h - rr } } do
+            saved[i] = { c[1], c[2], Blitbuffer.new(rr, rr, bb:getType()) }
+            saved[i][3]:blitFrom(bb, 0, 0, c[1], c[2], rr, rr)
+        end
+        paint(self, bb, x, y)
+        for i, c in ipairs(saved) do
+            -- the arc's centre, inside this corner square
+            local cx = (i % 2 == 1) and rr or 0
+            local cy = (i <= 2) and rr or 0
+            for py = 0, rr - 1 do
+                for px = 0, rr - 1 do
+                    local dx, dy = px + 0.5 - cx, py + 0.5 - cy
+                    if dx * dx + dy * dy > rr * rr then
+                        bb:setPixel(c[1] + px, c[2] + py, c[3]:getPixel(px, py))
+                    end
+                end
+            end
+            c[3]:free()
+        end
+        bb:paintBorder(x, y, sz.w, sz.h, line or L.LINE, color or th.ink, rr)
+    end
+    return widget
+end
 
 return L

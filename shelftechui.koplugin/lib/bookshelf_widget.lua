@@ -1401,22 +1401,9 @@ function BookshelfWidget:_rebuild()
     -- Nerd-font glyph U+F002 (fa-search) renders bolder than the
     -- bundled mdlight appbar.search SVG; ChipBar threads it through
     -- a TextWidget with KOReader's xtext fallback to symbols.ttf.
-    -- ShelfTechUI: the search field at the top of home searches the library
-    -- too (the same matching, Repo.searchBooks, and "All in your library"
-    -- opens this very results view), so this key is left out unless asked
-    -- for (Settings → Home → Bookshelf's search key).
-    local stui_search_key = false
-    pcall(function() stui_search_key = require("bos_settings_store").get("shelf_search_key") == true end)
-    if stui_search_key then
-    active_chips[#active_chips + 1] = {
-        key        = "search",
-        nerd_glyph = "\xEF\x80\x82",
-        action     = true,
-        -- Long-press: how search results show (maintainer), as the
-        -- Search results pill's long-press does.
-        holdable   = true,
-    }
-    end
+    -- (ShelfTechUI: no search key here -- the search field at the top of
+    -- home searches the library the same way, and "All in your library"
+    -- opens this very results view.)
     -- "Micro modules" hero toggle at the right end, after search. Like the
     -- "currently reading" chip it's an action chip that renders an upward
     -- triangle when active, pointing at the hero slot it controls; the two
@@ -20978,948 +20965,164 @@ end
 
 -- ─── Long-press book menu (Task 6.3) ─────────────────────────────────────────
 
--- _buildBookMenuHeader(book) -- header widget for the long-press menu,
--- shown above the action buttons via ButtonDialog:addWidget(). Replaces
--- the plain text title with a cover thumbnail (when available) next to
--- a stacked title / author / series text block. Falls back to text-only
--- when there's no cover_bb (BIM unavailable, file just imported, etc).
---
--- The cover_bb is sourced from a fresh Repo.buildBookMeta() call so it's
--- a one-time-use bb -- ImageWidget frees it after first paint, which
--- means the bb in `book` itself (potentially shared with other UI) is
--- never touched. Same disposable-bb invariant as the hero card.
--- Pick the book-detail header's thumbnail, and say WHO OWNS IT.
---
--- Returns (bb, disposable). `disposable = true` means the caller owns the bb
--- and is responsible for freeing it exactly once; `false` means some cache
--- owns it, and freeing it would corrupt every later paint of that cover.
--- Getting that pair wrong is silent until a cover turns to garbage, which is
--- why the choice lives in one named place instead of inline in the header.
---
--- Sources, in cost order:
---   1. external cover (Hardcover / user-picked)  -- ImageSource cache owns it
---   2. fresh.cover_bb                            -- one-shot, caller owns it
---   3. the scaled-cover cache                    -- the cache owns it
---   4. a fresh decode                            -- caller owns it
---
--- 3 exists because buildBookMeta asks BIM for the cover blob only when the
--- scaled-cover cache does NOT already hold the book. That skip is deliberate
--- (the shelf renders from that cache anyway), but it is true for every book
--- currently on screen -- which is every book this header can be opened from --
--- so source 2 is normally nil and without 3/4 the header lost its thumbnail
--- entirely.
---
--- 3 is guarded on width: a narrower cached bb would have to be UPSCALED, and
--- MuPDF upscale corrupts on Kindle.
-local function _headerThumbBB(filepath, fresh, thumb_w)
-    local ext_cover = fresh and fresh.cover_image_path
-    if ext_cover then
-        -- The header-sized copy, kept on disk (lib/bookshelf_derived_cache):
-        -- an external cover is a full-size picture, and decoding it was ~40%
-        -- of opening the book popup on the PW5, every session. A fresh bb,
-        -- so the caller owns it (true).
-        local Derived = require("lib/bookshelf_derived_cache")
-        local stamp = thumb_w and Derived.stamp(ext_cover)
-        local key = stamp and ("hthumb:" .. thumb_w .. "|" .. stamp)
-        local kept = key and Derived.bb(key)
-        if kept then return kept, true end
-        local ok_img, ImageSource = pcall(require, "lib/bookshelf_image_source")
-        local bb = ok_img and ImageSource.loadImageNative(ext_cover) or nil
-        if bb then
-            local sw = key and bb.getWidth and bb:getWidth() or 0
-            local sh = key and bb.getHeight and bb:getHeight() or 0
-            if key and sw > thumb_w and sh > 0 then
-                local th = math.max(1, math.floor(thumb_w * sh / sw + 0.5))
-                local ok_s, small = pcall(function()
-                    return require("ui/renderimage"):scaleBlitBuffer(bb, thumb_w, th)
-                end)
-                if ok_s and small then
-                    Derived.putBB(key, small)
-                    return small, true
-                end
-            end
-            return bb, false
-        end
-    end
-    if fresh and fresh.cover_bb then return fresh.cover_bb, true end
-    if not filepath then return nil end
-    local ok_scc, SCC = pcall(require, "lib/bookshelf_scaled_cover_cache")
-    local cached = ok_scc and SCC and SCC.get and SCC:get(filepath) or nil
-    local cw = cached and (cached.w or (cached.getWidth and cached:getWidth()))
-    if cached and cw and thumb_w and cw >= thumb_w then return cached, false end
-    local ok_bb, bb = pcall(Repo.getCoverBB, filepath)
-    if ok_bb and bb then return bb, true end
-    return nil
-end
-
--- _headerCardBook(book, fresh) -> the record the book menu's cover card draws.
--- A plain spine's page record is light: it carries no has_cover, and the card
--- reads that as "no cover" and draws the text placeholder (575). The menu's
--- own full record answers it; the shelf's record keeps everything else, and
--- is copied rather than changed.
-function BookshelfWidget._headerCardBook(book, fresh)
-    if book.has_cover ~= nil or type(fresh) ~= "table" or fresh == book then
-        return book
-    end
-    local b = {}
-    for k, v in pairs(book) do b[k] = v end
-    b.has_cover = fresh.has_cover
-    if b.cover_image_path == nil then b.cover_image_path = fresh.cover_image_path end
-    return b
-end
-
-function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, bookmark_action, opts)
-    if not book or not book.filepath then return nil end
-    -- rich = the book-detail popup's header: +2pt detail fonts, a page count,
-    -- "Last read" wording, and the folder path with the filename. The long-press
-    -- menu (opts nil) keeps the compact original.
-    local rich = opts and opts.rich or false
-    -- band: the book menu's header ground (bookshelf_reviews_modal), which
-    -- the text boxes paint behind their text, as they would white.
-    local band = opts and opts.band or nil
-    local Font           = require("ui/font")
-    local ImageWidget    = require("ui/widget/imagewidget")
-    local HorizontalGroup_   = require("ui/widget/horizontalgroup")
-    local HorizontalSpan_    = require("ui/widget/horizontalspan")
-    local VerticalGroup_     = require("ui/widget/verticalgroup")
-    local VerticalSpan_      = require("ui/widget/verticalspan")
-    local TextBoxWidget_     = require("ui/widget/textboxwidget")
-    local TextWidget_        = require("lib/bookshelf_colour_text")
-
-    -- Caller can pass override_width (e.g. the collection manager, which
-    -- nests inside the book menu and needs a narrower header).
-    -- Match the dialog's added-widget width (= the button-table width) so
-    -- the header fills exactly the button area -- neither narrower (margins
-    -- around the cover) nor wider (margins around the buttons, which would
-    -- grow the whole dialog). The book menu passes that width as
-    -- override_width; the fallback mirrors ButtonDialog's own default width
-    -- so a no-override caller still fits.
-    local header_w = override_width
-        or math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.9)
-    -- Cover thumbnail is the visual anchor of the header; size it large
-    -- enough that the title block on a real cover is legible, but not
-    -- so large the menu starts to dominate the screen. Height is
-    -- derived from the actual cover aspect once we've fetched the bb
-    -- (a few lines down) so the FrameContainer matches the painted
-    -- image exactly -- no horizontal or vertical letterboxing.
-    -- The popup's (rich) cover follows the screen's size, not the UI scale;
-    -- the compact header keeps its scaled size.
-    local thumb_w  = rich and math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.15)
-        or Screen:scaleBySize(110)
-    local thumb_h  = math.floor(thumb_w * 1.5)  -- default 2:3 if no cover
-    -- Cover<->text gap = the shelf's inter-column book gap, so the menu
-    -- matches the main grid. The header's outer inset is supplied by the
-    -- DIALOG's title_padding (the book menu sets it to this same gap), so we
-    -- add NO frame inset here -- stacking a frame inset on the dialog's own
-    -- padding was the doubling.
-    local gap_w    = self:_bookGap(math.min(
-        math.floor(Space.padding.fullscreen * 2 * 0.8),
-        math.floor(Screen:getWidth() * 0.03)))
-
-    -- Rebuild the book record so we get an independent cover_bb that
-    -- ImageWidget can own + free (cover_bb is one-shot per the
-    -- feedback_image_disposable_shared_book memory; reusing the bb on
-    -- `book` here would tear out from under whoever painted last).
-    -- Wrap the ImageWidget in a thin FrameContainer so the cover has a
-    -- 1dp border; without it pale covers (white sky, light typography)
-    -- bleed straight into the dialog's white background and the
-    -- thumbnail loses its rectangular shape.
-    -- The rich header's card draws its cover from the cover cache: no cover
-    -- decoded here for it (one per popup), only if the card fails (below).
-    local fresh = Repo.buildBookMeta(book.filepath, rich and { want_cover = false } or nil) or book
-    local thumb_widget
-
-    -- Which bb, and who owns it: see _headerThumbBB. External and cached
-    -- covers come back non-disposable and must NOT reach owned_cover_bb below.
-    -- A tap on the cover opens it full screen. The embedded bb is one-shot, so
-    -- this reloads the cover for ImageViewer. The external cover comes from
-    -- ImageSource's cache, so the viewer must NOT free it.
+-- _previewCover(book): the book's cover full screen -- the external one
+-- (Hardcover / picked) when it has one, else the document's own at full
+-- resolution (as KOReader's Book information > Cover image, a custom cover
+-- included), else the shelf's thumbnail.
+function BookshelfWidget:_previewCover(book)
     local fp = book.filepath
-    -- The external cover _headerThumbBB loads first. (This read a local
-    -- of that helper, out of scope here, so the tap never found it.)
-    local ext_for_viewer = fresh and fresh.cover_image_path
-    local title_for_viewer = book.title or book.filename or ""
-    local function previewCover()
-        if ext_for_viewer then
-            local ok_img, ImageSource = pcall(require, "lib/bookshelf_image_source")
-            -- Native load: ImageViewer fits it to the screen preserving
-            -- aspect. A fixed w*h resize here stretched the cover.
-            local pv_bb = ok_img and ImageSource.loadImageNative(ext_for_viewer) or nil
-            if pv_bb then
-                UIManager:show(require("ui/widget/imageviewer"):new{
-                    image            = pv_bb,
-                    image_disposable = false,  -- ImageSource cache owns it
-                    title_text       = title_for_viewer,
-                    fullscreen       = true,
-                })
-                return
-            end
-        end
-        -- Embedded cover: load the FULL-resolution cover straight from the
-        -- document, exactly like KOReader's native Book information > Cover
-        -- image (filemanagerbookinfo:getCoverImage, which also picks up a
-        -- DocSettings custom cover). The BIM cover_bb used as the fallback
-        -- below is a grid-sized THUMBNAIL -- feeding it to ImageViewer
-        -- upscales blurry, even at "original size" (#228). Guarded with a
-        -- pcall + the thumbnail fallback so an older build still shows
-        -- something.
-        local ok_bi, BookInfo = pcall(require, "apps/filemanager/filemanagerbookinfo")
-        if ok_bi and BookInfo and BookInfo.getCoverImage then
-            local ok_bb, full_bb = pcall(function()
-                return BookInfo:getCoverImage(nil, fp, false)
-            end)
-            if ok_bb and full_bb then
-                UIManager:show(require("ui/widget/imageviewer"):new{
-                    image            = full_bb,
-                    image_disposable = true,  -- getCoverPageImage bb is ours
-                    title_text       = title_for_viewer,
-                    fullscreen       = true,
-                })
-                return
-            end
-        end
-        local preview = Repo.buildBookMeta(fp)
-        if not preview or not preview.cover_bb then return end
+    local title = book.title or book.filename or ""
+    local fresh = Repo.buildBookMeta(fp, { want_cover = false }) or book
+    local function show(bb, disposable)
         UIManager:show(require("ui/widget/imageviewer"):new{
-            image            = preview.cover_bb,
-            image_disposable = true,
-            title_text       = title_for_viewer,
-            fullscreen       = true,
-        })
+            image = bb, image_disposable = disposable, title_text = title, fullscreen = true })
+    end
+    if fresh.cover_image_path then
+        local ok_img, ImageSource = pcall(require, "lib/bookshelf_image_source")
+        local bb = ok_img and ImageSource.loadImageNative(fresh.cover_image_path) or nil
+        if bb then return show(bb, false) end  -- (ImageSource's cache owns it)
+    end
+    local ok_bi, BookInfo = pcall(require, "apps/filemanager/filemanagerbookinfo")
+    if ok_bi and BookInfo and BookInfo.getCoverImage then
+        local ok_bb, full_bb = pcall(function() return BookInfo:getCoverImage(nil, fp, false) end)
+        if ok_bb and full_bb then return show(full_bb, true) end
+    end
+    local preview = Repo.buildBookMeta(fp)
+    if preview and preview.cover_bb then show(preview.cover_bb, true) end
+end
+
+-- _buildBookMenuHeader(book, header_w, opts): the book window's header. The
+-- book's cover is its background, down behind the pills under it (the window
+-- paints it: result._banner), and everything sits on it, drawn straight onto
+-- it: ☰ (the reading status, opts.status) at the top left (the window's ×
+-- at the top right); the title, with the favourite heart (opts.favorite =
+-- { on, toggle }) and the cover pencil (opts.on_cover) beside it; the
+-- author; where the reader is (page, last read); then how far in as a wave
+-- right across the foot. A tap on the title and its lines opens the book
+-- (opts.on_open), a hold shows the cover full screen.
+function BookshelfWidget:_buildBookMenuHeader(book, header_w, opts)
+    if not book or not book.filepath then return nil end
+    opts = opts or {}
+    local OverlapGroup    = require("ui/widget/overlapgroup")
+    local VerticalGroup_  = require("ui/widget/verticalgroup")
+    local VerticalSpan_   = require("ui/widget/verticalspan")
+    local TextBoxWidget_  = require("ui/widget/textboxwidget")
+    local TextWidget_     = require("lib/bookshelf_colour_text")
+    local FrameContainer  = require("ui/widget/container/framecontainer")
+
+    -- a key on the cover: a large, heavy glyph, no ground of its own
+    local function plainKey(glyph_text)
+        local icon = TextWidget_:new{ text = glyph_text, bold = true,
+            face = BFont:getFace("symbols", 26), fgcolor = Blitbuffer.COLOR_BLACK }
+        local box = FrameContainer:new{ bordersize = 0, margin = 0, padding = Screen:scaleBySize(4), icon }
+        local ksz = box:getSize()
+        local key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, box }
+        key.icon = icon
+        key.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return key.dimen end } } }
+        return key
     end
 
-    -- What is handed back for the modal to free: usually nothing (the popup's
-    -- cover is the shelf's own card, below, which keeps its scaled bb in the
-    -- cover cache, and the compact header's bb is ImageWidget's to free). The
-    -- modal keeps the rich header for its life and paints it again, so a
-    -- one-shot bb there (the card failed to build) is not ImageWidget's to
-    -- free after a paint: the modal frees it as it closes.
-    local owned_cover_bb
-
-    -- The banner layout (the book window) has no cover card: the cover is
-    -- the header's whole background (see below).
-    local banner_mode = rich and opts.banner
-    if rich and not banner_mode then
-        -- The popup draws the cover the way the shelf does (SpineWidget:
-        -- corners, border and shadow as the reader set them), as the hero
-        -- does, rather than a square-bordered thumbnail. Its width follows
-        -- the screen, not the UI scale, so a large scale setting no longer
-        -- grows the header and pushes the actions below it out of view
-        -- (issues 442, 553). A 2:3 card, like the shelf's.
-        local ok_sw, SpineWidget = pcall(require, "lib/bookshelf_spine_widget")
-        if ok_sw and SpineWidget then
-            local ok_card, card = pcall(function()
-                return SpineWidget:new{
-                    book   = BookshelfWidget._headerCardBook(book, fresh),
-                    width  = thumb_w,
-                    height = thumb_h,
-                    -- (the window with no Open key: a tap on its cover opens
-                    -- the book, a hold shows the cover full screen)
-                    on_tap = function()
-                        if opts and opts.on_open then opts.on_open() else previewCover() end
-                    end,
-                    on_hold = (opts and opts.on_open) and function() previewCover() end or nil,
-                    suppress_favorite_badge = true,
-                }
-            end)
-            if ok_card then thumb_widget = card end
-        end
-    end
-
-    local thumb_bb, thumb_disposable
-    if not thumb_widget and not banner_mode then
-        if rich then fresh = Repo.buildBookMeta(book.filepath) or fresh end
-        thumb_bb, thumb_disposable = _headerThumbBB(book.filepath, fresh, thumb_w)
-        if rich and thumb_disposable then
-            owned_cover_bb, thumb_disposable = thumb_bb, false
-        end
-    end
-    if thumb_bb then
-        -- Resize the container to the cover's true aspect ratio so the
-        -- image fills the frame with no letterboxing. The bb is a
-        -- blitbuffer with .w/.h fields; falling back to 2:3 if either
-        -- is missing keeps the layout sane for malformed covers.
-        local bw = thumb_bb.w or (thumb_bb.getWidth and thumb_bb:getWidth())
-        local bh = thumb_bb.h or (thumb_bb.getHeight and thumb_bb:getHeight())
-        if bw and bh and bw > 0 then
-            thumb_h = math.floor(thumb_w * (bh / bw))
-        end
-        local thumb_frame = FrameContainer:new{
-            bordersize = Size.border.thin,
-            padding    = 0,
-            margin     = 0,
-            ImageWidget:new{
-                image            = thumb_bb,
-                image_disposable = thumb_disposable,
-                width            = thumb_w,
-                height           = thumb_h,
-                scale_factor     = 0,
-            },
-        }
-        thumb_widget = InputContainer:new{
-            dimen = Geom:new{
-                w = thumb_w + 2 * Size.border.thin,
-                h = thumb_h + 2 * Size.border.thin,
-            },
-            thumb_frame,
-        }
-        thumb_widget.ges_events = {
-            Tap = { GestureRange:new{ ges = "tap", range = thumb_widget.dimen } },
-        }
-        thumb_widget.onTap = function()
-            previewCover()
-            return true
-        end
-    end
-
-    -- (the book window's keys -- pencil, heart -- are its banner's: below)
-    local thumb_inner, pencil, fav_badge = thumb_widget, nil, nil
-
-    -- Bookmark link (#67): "N bookmark(s) ›" in the header's top-right
-    -- corner, opening KOReader's bookmark browser. A text link rather than
-    -- a bare icon -- clearer, and the count says what's there. Built only
-    -- when bookmark_action is passed (book has annotations + browser
-    -- available). Reserve its width off the text column so a long title
-    -- doesn't run under it.
-    local bm_link, bm_reserve = nil, 0
-    if bookmark_action then
-        local n = bookmark_action.count
-        local bm_text = n == 1 and _("1 bookmark") or T(_("%1 bookmarks"), n)
-        local bm_face, bm_bold = BFont:getFace("cfont", 16, { bold = true })
-        -- The chevron is a real glyph (U+E841 mdi-chevron-right) from the
-        -- symbols/nerdfont face -- NOT an ASCII ">" -- so it's its own widget:
-        -- the count label's cfont doesn't carry that PUA codepoint.
-        local bm_row = HorizontalGroup_:new{
-            align = "center",
-            TextWidget_:new{ text = bm_text, face = bm_face, bold = bm_bold },
-            HorizontalSpan_:new{ width = Space.padding.small },
-            TextWidget_:new{ text = "\xEE\xA1\x81", face = BFont:getFace("symbols", 20) },
-        }
-        local bm_frame = FrameContainer:new{
-            bordersize = 0,
-            margin     = 0,
-            padding    = 0,
-            bm_row,
-        }
-        local bm_sz = bm_frame:getSize()
-        bm_link = InputContainer:new{
-            dimen = Geom:new{ w = bm_sz.w, h = bm_sz.h },
-            bm_frame,
-        }
-        bm_link.ges_events = {
-            Tap = { GestureRange:new{ ges = "tap", range = bm_link.dimen } },
-        }
-        bm_link.onTap = function() bookmark_action.on_tap(); return true end
-        bm_reserve = bm_sz.w + Space.padding.default
-    end
-    -- No frame inset: header_w (the dialog's added-widget width) is already
-    -- inset from the button rows by the dialog's title_padding. The content
-    -- fills it edge to edge; only the TITLE row reserves space for the
-    -- bookmark link (below), overlaying the title's right-hand whitespace.
-    -- The thumbnail's REAL width: its 1dp frame adds 2 * Size.border.thin to
-    -- thumb_w, and leaving that out made the header that much wider than
-    -- asked -- widening the whole book popup, so every tab stopped short of
-    -- its right border and a tab's scrollbar floated off it (4px at 480dpi).
-    local thumb_real_w = thumb_widget and thumb_widget:getSize().w or 0
-    local text_w = thumb_widget and (header_w - thumb_real_w - gap_w) or header_w
-
-    -- Top of text column: title (bold) + author + one-line metadata
-    -- strip (format · size · added · last opened) + filename. Series
-    -- info is no longer rendered here -- it lives as a tappable pill
-    -- in the nav strip below.
+    -- The words: title, author, where the reader is.
+    local keys_w = (opts.favorite or opts.on_cover) and Screen:scaleBySize(96) or 0
     local top_stack = VerticalGroup_:new{ align = "left" }
-    local mtitle_face, mtitle_bold = BFont:getFace("smalltfont", rich and 26 or 22, { bold = true })
-    local title_box = TextBoxWidget_:new{
-            bgcolor = band,
-        text  = book.title or book.filename or _("(no title)"),
-        face  = mtitle_face,
-        bold  = mtitle_bold,
-        -- Title wraps before the top-right bookmark link (bm_reserve = 0
-        -- when there's no link, so this is the full width otherwise).
-        -- (and before the heart and pencil keys beside it, in the banner)
-        width = text_w - bm_reserve - ((banner_mode and (opts.favorite or opts.on_cover)) and Screen:scaleBySize(96) or 0),
+    local tface, tbold = BFont:getFace("smalltfont", 26, { bold = true })
+    top_stack[#top_stack + 1] = TextBoxWidget_:new{
+        text = book.title or book.filename or _("(no title)"),
+        face = tface, bold = tbold, width = header_w - keys_w,
     }
-    top_stack[#top_stack + 1] = title_box
     if book.author and book.author ~= "" then
-        local mauthor_face, mauthor_bold = BFont:getFace("cfont", rich and 22 or 18)
+        local aface, abold = BFont:getFace("cfont", 22)
         top_stack[#top_stack + 1] = TextBoxWidget_:new{
-            bgcolor = band,
-            text  = book.author,
-            face  = mauthor_face,
-            bold  = mauthor_bold,
-            width = text_w,
-        }
+            text = book.author, face = aface, bold = abold, width = header_w }
     end
-
-    -- Metadata + filename block: cheap-to-fetch supporting detail in a
-    -- compact bottom slice of the top stack. Each chunk skipped when
-    -- its source is unavailable.
-    local meta_face, meta_bold = BFont:getFace("cfont", rich and 18 or 14)
-    local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
-    local size_bytes, mtime
-    if ok_lfs and lfs and lfs.attributes then
-        -- One stat for both fields: attributes(path) returns the full
-        -- record, so asking twice with mode strings doubles the syscall.
-        local attr = lfs.attributes(book.filepath)
-        if attr then
-            size_bytes = attr.size
-            mtime      = attr.modification
+    local pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
+    pct, page_num, page_count = tonumber(pct), tonumber(page_num), tonumber(page_count)
+    local parts = {}
+    if pct and pct > 0 and page_num and page_count and page_count > 0 then
+        parts[#parts + 1] = T(_("Page %1 of %2"), page_num, page_count)
+    end
+    local ok_rh, rh = pcall(require, "readhistory")
+    for _i, item in ipairs(ok_rh and rh and rh.hist or {}) do
+        if item.file == book.filepath then
+            parts[#parts + 1] = T(_("Last read %1"), os.date("%d %b %Y", item.time))
+            break
         end
     end
-    local function _fmt_size(bytes)
-        if not bytes or bytes <= 0 then return nil end
-        if bytes < 1024              then return string.format("%d B", bytes) end
-        if bytes < 1024 * 1024       then return string.format("%d KB", math.floor(bytes / 1024 + 0.5)) end
-        return string.format("%.1f MB", bytes / 1024 / 1024)
-    end
-    local function _fmt_short_date(ts)
-        if not ts or ts <= 0 then return nil end
-        return os.date("%d %b %Y", ts)
-    end
-    -- ReadHistory lookup for "last opened" timestamp -- KOReader's
-    -- canonical source for "when did the user last touch this book"
-    -- (Repo.readProgress returns rating + status but not last_opened).
-    local function _last_opened(fp)
-        local ok_rh, rh = pcall(require, "readhistory")
-        if not (ok_rh and rh and rh.hist) then return nil end
-        for _i, item in ipairs(rh.hist) do
-            if item.file == fp then return item.time end
-        end
-        return nil
-    end
-    -- A small leading glyph from the symbols (nerdfont) face. The glyph is
-    -- centred within ONE text-line's height (FA icons sit centred in a tall em
-    -- box, so a raw top-align drops them below the text's cap line); the row is
-    -- top-aligned, so a wrapping value keeps the glyph beside the first line.
-    local CenterContainer_ = require("ui/widget/container/centercontainer")
-    local function _icon_row(glyph, text, one_line)
-        local icon = TextWidget_:new{ text = glyph,
-            face = BFont:getFace("symbols", 15) }
-        -- CenterContainer below centers on the glyph's full reported em-box,
-        -- but this Nerd Font's calendar/file glyphs still sit visibly lower
-        -- within that box than meta_face's own ink does within its box (measured
-        -- ~4px low on a PW5) -- nudge the paint position up to compensate.
-        -- getSize() is untouched, so the gap/width math below (which reads it)
-        -- doesn't shift.
-        local icon_nudge_up = Screen:scaleBySize(2)
-        local orig_icon_paintTo = icon.paintTo
-        function icon:paintTo(bb, x, y)
-            orig_icon_paintTo(self, bb, x, y - icon_nudge_up)
-        end
-        local gap    = Space.px(6)
-        local line_h = TextWidget_:new{ text = "Ag", face = meta_face }:getSize().h
-        local icon_box = CenterContainer_:new{
-            dimen = Geom:new{ w = icon:getSize().w, h = line_h },
-            icon,
-        }
-        local avail = text_w - icon:getSize().w - gap
-        local txt
-        if one_line then
-            -- One line, its start cut away rather than wrapped: a long path
-            -- took three lines and squeezed the tabs below (maintainer).
-            local function fits(t)
-                local w = TextWidget_:new{ text = t, face = meta_face, bold = meta_bold }
-                local ok = w:getSize().w <= avail
-                w:free()
-                return ok
-            end
-            txt = TextWidget_:new{
-                text  = require("lib/bookshelf_text_fit").pathOneLine(text, fits),
-                face  = meta_face,
-                bold  = meta_bold,
-                max_width = avail,
-            }
-        else
-            txt = TextBoxWidget_:new{
-                bgcolor = band,
-                text  = text,
-                face  = meta_face,
-                bold  = meta_bold,
-                width = avail,
-            }
-        end
-        return HorizontalGroup_:new{ align = "top",
-            icon_box, HorizontalSpan_:new{ width = gap }, txt }
-    end
-
-    local added_str = _fmt_short_date(mtime)
-    local last_str  = _fmt_short_date(_last_opened(book.filepath))
-
-    -- Format · size · pages. In the compact header the dates ride along on this
-    -- same row (the original one-line strip). The rich popup header leads with
-    -- where the reader is in the book instead, then the file's details.
-    local meta_parts = {}
-    if book.format then meta_parts[#meta_parts + 1] = book.format end
-    local size_str = _fmt_size(size_bytes)
-    if size_str then meta_parts[#meta_parts + 1] = size_str end
-    if rich then
-        -- (the window's header: what the book is, briefly -- the format and
-        -- its length; the file's size and date are Book information's)
-        meta_parts = {}
-        if book.format then meta_parts[#meta_parts + 1] = book.format end
-        local pages = tonumber(book.page_count)  -- nil for un-rendered EPUBs
-        if pages and pages > 0 then
-            meta_parts[#meta_parts + 1] = T(_("%1 pages"), pages)
-        end
-    else
-        if added_str then meta_parts[#meta_parts + 1] = _("Added") .. " " .. added_str end
-        if last_str  then meta_parts[#meta_parts + 1] = _("Read") .. " " .. last_str end
-    end
-
-    -- Reading line (rich popup header only): the status, how far in, and when
-    -- it was last read -- what the shelf's own badges and the hero say about
-    -- the book, and what a reader looks for first. A slim bar below it while
-    -- the book is under way.
-    local reading_pct
-    if rich then
-        local ok_bl, BookList = pcall(require, "ui/widget/booklist")
-        local status = ok_bl and BookList and BookList.getBookStatus
-            and BookList.getBookStatus(book.filepath) or nil
-        local pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
-        pct = tonumber(pct)
-        local parts = {}
-        if status == "complete" then
-            parts[#parts + 1] = _("Finished")
-        elseif status == "abandoned" then
-            parts[#parts + 1] = _("On hold")
-            if pct and pct > 0 then parts[#parts + 1] = T(_("%1% read"), math.floor(pct * 100 + 0.5)) end
-            reading_pct = pct
-        elseif pct and pct > 0 then
-            parts[#parts + 1] = T(_("%1% read"), math.floor(pct * 100 + 0.5))
-            page_num, page_count = tonumber(page_num), tonumber(page_count)
-            if page_num and page_count and page_count > 0 then
-                parts[#parts + 1] = T(_("page %1 of %2"), page_num, page_count)
-            end
-            reading_pct = pct
-        elseif last_str and status ~= "new" then
-            -- Opened, no progress yet: "Unopened" beside a last-read date
-            -- said two things at once.
-            parts[#parts + 1] = _("Not started")
-        else
-            parts[#parts + 1] = _("Unopened")
-        end
-        if last_str and status ~= "new" then
-            parts[#parts + 1] = T(_("Last read %1"), last_str)
-        end
-        local rface, rbold = BFont:getFace("cfont", 20, { bold = true })
-        if #parts > 0 then
-            top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
-            top_stack[#top_stack + 1] = TextBoxWidget_:new{
-                bgcolor = band,
-                text  = table.concat(parts, "  \xC2\xB7  "),  -- middle-dot
-                face  = rface,
-                bold  = rbold,
-                width = text_w,
-            }
-        end
-        if reading_pct and not opts.banner then
-            local ProgressWidget = require("ui/widget/progresswidget")
-            top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
-            top_stack[#top_stack + 1] = ProgressWidget:new{
-                width      = math.floor(text_w * 0.6),
-                height     = Space.px(8),
-                percentage = math.max(0, math.min(1, reading_pct)),
-                margin_h   = 0, margin_v = 0,
-                radius     = 0,
-                bordersize = Size.border.thin,
-                bordercolor = Blitbuffer.COLOR_BLACK,
-                fillcolor  = Blitbuffer.COLOR_BLACK,
-                ticks      = nil,
-            }
-            top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(4) }
-        end
-    end
-
-    if #meta_parts > 0 then
+    if #parts > 0 then
+        local mface, mbold = BFont:getFace("cfont", 18)
+        top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
         top_stack[#top_stack + 1] = TextBoxWidget_:new{
-            bgcolor = band,
-            text  = table.concat(meta_parts, "  \xC2\xB7  "),  -- middle-dot
-            face  = meta_face,
-            bold  = meta_bold,
-            fgcolor = rich and (band and require("lib/bookshelf_popup_kit").DIM_ON_GREY or Blitbuffer.COLOR_DARK_GRAY) or nil,
-            width = text_w,
-        }
+            text = table.concat(parts, "  \xC2\xB7  "), -- middle-dot
+            face = mface, bold = mbold, fgcolor = Blitbuffer.COLOR_DARK_GRAY, width = header_w }
     end
 
-    -- Filename. The compact (long-press menu) header shows the basename only --
-    -- the directory is reachable via the Folder pill. The rich (book-detail
-    -- popup) header includes the folder path (relative to home_dir when under
-    -- it, else the full path) and a leading file glyph.
-    local fname = (book.filepath or ""):match("([^/]+)$") or book.filepath or ""
-    if rich and book.filepath then
-        local shown = book.filepath
-        local ok_gs, gs = pcall(function() return G_reader_settings end)
-        local home = ok_gs and gs and require("lib/bookshelf_home_dir").get()
-        if type(home) == "string" then
-            home = home:gsub("/+$", "")
-            if home ~= "" and shown:sub(1, #home + 1) == home .. "/" then
-                shown = shown:sub(#home + 2)  -- strip "home_dir/"
-            end
-        end
-        fname = shown
+    -- ☰, on its own row over the banner
+    local keys = {}
+    local key_h = Screen:scaleBySize(40)
+    if opts.status then
+        local menu_key = plainKey("\xEE\xA9\x9B") -- nf-md-menu
+        menu_key.onTap = function() self:_showBookStatusMenu(book, opts.status.pick) return true end
+        menu_key.overlap_offset = { 0, Space.px(6) }
+        keys[#keys + 1] = menu_key
+        key_h = math.max(key_h, menu_key:getSize().h)
     end
-    if rich then
-        -- (the file's path is Book information's and the Folder tag's: the
-        -- window's header keeps to the book)
-        if not (opts and opts.status) then
-            top_stack[#top_stack + 1] = _icon_row("\xEF\x80\x96", fname, true)  -- U+F016 file
-        end
-    else
-        top_stack[#top_stack + 1] = TextBoxWidget_:new{
-            bgcolor = band,
-            text  = fname,
-            face  = meta_face,
-            bold  = meta_bold,
-            width = text_w,
-        }
-    end
+    keys.dimen = Geom:new{ w = header_w, h = Space.px(6) + key_h }
 
-    -- Bottom-aligned pill strip: tappable nav facets (series, author,
-    -- collections, genres, folder, rating). Each pill is a small
-    -- bordered rounded rectangle, packed into rows that wrap to
-    -- text_w. Pill text is rendered UPPERCASED (small-caps style) --
-    -- KOReader's TextWidget has no small-caps font variant, so the
-    -- uppercase fallback is the convention. TextSegments.upper is
-    -- UTF-8-aware (Lua's :upper() leaves accented letters untouched,
-    -- so "videojáték" would render "VIDEOJáTéK" -- issue #130).
-    -- Padding is symmetric on
-    -- both axes for a balanced look. Built only when the caller passes
-    -- pill_specs -- the collection-manager call site for instance
-    -- passes nil because it doesn't want nav-into-self affordances.
-    local pill_group = VerticalGroup_:new{ align = "left" }
-    if pill_specs and #pill_specs > 0 then
-        local pill_face, pill_bold = BFont:getFace("cfont", 13, { bold = true })
-        local pill_pad_h  = Space.padding.default  -- L/R inner padding
-        local pill_pad_v  = Space.padding.small    -- T/B inner padding
-        local pill_gap    = Space.padding.default  -- between pills
-        local MAX_PILL_ROWS = 2  -- bounds the header height when the
-                                 -- caller pours dozens of pills at us;
-                                 -- the overflow collapses into a single
-                                 -- "+N" pill so the visible row count
-                                 -- never grows past this cap.
-
-        -- #177: cap a single pill's label so a very long tag truncates
-        -- (one line, ellipsis) inside text_w instead of spilling off-screen.
-        local pill_label_max = math.max(1, text_w - 2 * pill_pad_h - 2 * Size.border.thin)
-
-        -- Build all pill widgets first so we know their widths up
-        -- front (the packing pass needs them to greedily wrap).
-        -- extra_pad widens a pill's L/R padding (and so its tap target) without
-        -- touching the others -- used for the small "+N" overflow pill.
-        local function _buildPill(label_text, on_tap_cb, extra_pad)
-            local label_w = TextWidget_:new{
-                text = TextSegments.upper(label_text or ""),
-                face = pill_face,
-                bold = pill_bold,
-                max_width = pill_label_max,
-            }
-            -- Explicit white bg so the tap-feedback inversion has
-            -- something to flip to black. Matches the hero pill builder.
-            local frame = FrameContainer:new{
-                bordersize     = Size.border.thin,
-                background     = Blitbuffer.COLOR_WHITE,
-                radius         = Space.radius.button,
-                padding_left   = pill_pad_h + (extra_pad or 0),
-                padding_right  = pill_pad_h + (extra_pad or 0),
-                padding_top    = pill_pad_v,
-                padding_bottom = pill_pad_v,
-                margin         = 0,
-                label_w,
-            }
-            local frame_size = frame:getSize()
-            local pill = InputContainer:new{
-                dimen = Geom:new{ w = frame_size.w, h = frame_size.h },
-                frame,
-            }
-            pill.ges_events = {
-                Tap = { GestureRange:new{ ges = "tap", range = pill.dimen } },
-            }
-            pill.onTap = function()
-                -- Same instant-feedback pattern as the hero pill builder
-                -- (BookshelfWidget:_buildPillGroup): invert, repaint into
-                -- the fb, force a refresh-queue drain, then run the
-                -- callback. Without the forceRePaint the highlight only
-                -- queues and the callback's rebuild wipes it before any
-                -- pixels reach the panel.
-                if on_tap_cb and frame and frame.dimen then
-                    frame.background = frame.background:invert()
-                    label_w.fgcolor  = label_w.fgcolor:invert()
-                    UIManager:widgetRepaint(frame, frame.dimen.x, frame.dimen.y)
-                    UIManager:setDirty(nil, "ui", frame.dimen)
-                    UIManager:forceRePaint()
-                    on_tap_cb()
-                elseif on_tap_cb then
-                    on_tap_cb()
-                end
-                return true
-            end
-            return pill, frame_size.w
-        end
-
-        local pill_widgets = {}
-        for _i, spec in ipairs(pill_specs) do
-            local on_tap = spec.on_tap  -- per-iteration capture
-            local pill, pw = _buildPill(spec.label, on_tap)
-            pill_widgets[#pill_widgets + 1] = { widget = pill, w = pw }
-        end
-
-        -- Pack pills into rows (greedy, width-bounded). Stop once we
-        -- hit MAX_PILL_ROWS; anything left becomes a "+N" pill that
-        -- gets squeezed into the last row, dropping trailing pills if
-        -- it doesn't fit.
-        local rows = {}                 -- array of { pill_entries }
-        local cur_row = {}
-        local cur_w   = 0
-        local stopped_at = nil          -- index of first pill that
-                                        -- didn't fit (nil if all fit)
-        for i, p in ipairs(pill_widgets) do
-            local need = (cur_w == 0) and p.w or (cur_w + pill_gap + p.w)
-            if need > text_w and cur_w > 0 then
-                rows[#rows + 1] = cur_row
-                if #rows >= MAX_PILL_ROWS then
-                    stopped_at = i
-                    cur_row = {}
-                    cur_w   = 0
-                    break
-                end
-                cur_row = {}
-                cur_w   = 0
-            end
-            cur_row[#cur_row + 1] = p
-            cur_w = (#cur_row == 1) and p.w or (cur_w + pill_gap + p.w)
-        end
-        if #cur_row > 0 and #rows < MAX_PILL_ROWS then
-            rows[#rows + 1] = cur_row
-            cur_row = nil
-        end
-
-        -- If we stopped early, append a "+N" pill. Tapping it opens the combined
-        -- book-detail popup (every facet, still tappable, above the description).
-        -- All "+N" widgets here share one callback.
-        if stopped_at then
-            local more_cb = function() self:_showBookDetail(book, { active = "tags" }) end
-            local more_extra = Screen:scaleBySize(8)
-            local hidden = #pill_widgets - stopped_at + 1
-            local more_pill, more_w = _buildPill("+" .. hidden, more_cb, more_extra)
-            -- Squeeze into the last row, evicting trailing pills if
-            -- needed to make room.
-            local last_row = rows[#rows]
-            local last_w = 0
-            for j, p in ipairs(last_row) do
-                last_w = last_w + ((j == 1) and p.w or (pill_gap + p.w))
-            end
-            while #last_row > 0
-                and (last_w + pill_gap + more_w) > text_w do
-                local dropped = table.remove(last_row)
-                hidden = hidden + 1
-                last_w = last_w - dropped.w
-                if #last_row > 0 then last_w = last_w - pill_gap end
-                more_pill, more_w = _buildPill("+" .. hidden, more_cb, more_extra)
-            end
-            last_row[#last_row + 1] = { widget = more_pill, w = more_w }
-        end
-
-        -- Render rows into pill_group with vertical gaps between.
-        for ri, row_pills in ipairs(rows) do
-            local row_widget = HorizontalGroup_:new{ align = "center" }
-            for j, p in ipairs(row_pills) do
-                if j > 1 then
-                    row_widget[#row_widget + 1] = HorizontalSpan_:new{
-                        width = pill_gap,
-                    }
-                end
-                row_widget[#row_widget + 1] = p.widget
-            end
-            if ri > 1 then
-                pill_group[#pill_group + 1] = VerticalSpan_:new{
-                    width = pill_gap,
-                }
-            end
-            pill_group[#pill_group + 1] = row_widget
-        end
-    end
-
-    -- Compose the text column so the top block anchors at the top of
-    -- the thumbnail and the filepath block anchors at the bottom.
-    -- VerticalSpan with the leftover height grows in the middle so
-    -- total column height matches the thumbnail. Without the explicit
-    -- flex span, the column would compress to its natural height and
-    -- the filepath would sit immediately under the title block.
-    local top_h     = top_stack:getSize().h
-    local fp_h      = pill_group:getSize().h
-    -- Minimum vertical gap between the filename line and the pill
-    -- strip, so the pills don't crowd the metadata when the cover is
-    -- tall enough to let flex_h collapse to zero. Only enforced when
-    -- pills exist; pill-less headers (collection manager's manage
-    -- mode etc.) don't pay the gap.
-    local has_pills = (pill_specs and #pill_specs > 0) or #pill_group > 0
-    local min_gap   = has_pills and Space.padding.large or 0
-    local target_h  = thumb_widget and thumb_h or (top_h + min_gap + fp_h)
-    local flex_h    = math.max(min_gap, target_h - top_h - fp_h)
-    local text_stack = VerticalGroup_:new{
-        align = "left",
-        top_stack,
-        VerticalSpan_:new{ width = flex_h },
-        pill_group,
+    -- the words, onto the cover (white see-through), tappable
+    local text_layer = BookshelfWidget._seeThrough(top_stack)
+    local tsz = text_layer:getSize()
+    local text_tap = InputContainer:new{ dimen = Geom:new{ w = tsz.w, h = tsz.h }, text_layer }
+    text_tap.ges_events = {
+        Tap  = { GestureRange:new{ ges = "tap",  range = function() return text_tap.dimen end } },
+        Hold = { GestureRange:new{ ges = "hold", range = function() return text_tap.dimen end } },
     }
-
-    local body
-    local banner_h
-    if banner_mode then
-        -- The banner layout (the book window): the book's cover is the whole
-        -- header's background, down behind the tab pills (the window paints
-        -- it: result._banner), and everything sits on it, drawn straight
-        -- onto it: ☰ (the reading status) at the top left (the window's ×
-        -- at the top right), the title with the favourite heart and the
-        -- cover pencil beside it, its lines, then how far in as a wave right
-        -- across the foot. (The window's tabs come out of its stack of
-        -- pages; its Hardcover pills sit under the header.)
-        local OverlapGroup = require("ui/widget/overlapgroup")
-        -- a key on the cover: a large, heavy glyph, no ground of its own
-        local function plainKey(glyph_text, color)
-            local icon = TextWidget_:new{ text = glyph_text, bold = true,
-                face = BFont:getFace("symbols", 26), fgcolor = color or Blitbuffer.COLOR_BLACK }
-            local box = FrameContainer:new{ bordersize = 0, margin = 0, padding = Screen:scaleBySize(4), icon }
-            local ksz = box:getSize()
-            local key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, box }
-            key.ges_events = {
-                Tap  = { GestureRange:new{ ges = "tap",  range = function() return key.dimen end } },
-                Hold = { GestureRange:new{ ges = "hold", range = function() return key.dimen end } },
-            }
-            return key
-        end
-        local keys = {}
-        local key_h = 0
-        if opts.status then
-            local menu_key = plainKey("\xEE\xA9\x9B") -- nf-md-menu
-            menu_key.onTap = function() self:_showBookStatusMenu(book, opts.status.pick) return true end
-            menu_key.overlap_offset = { 0, Space.px(6) }
-            keys[#keys + 1] = menu_key
-            key_h = menu_key:getSize().h
-        end
-        keys.dimen = Geom:new{ w = header_w, h = Space.px(6) + math.max(key_h, Screen:scaleBySize(40)) }
-        local key_row = OverlapGroup:new(keys)
-
-        -- the title and its lines, onto the cover: drawn once into a layer
-        -- whose white is see-through (alpha = how dark), then blended
-        local text_layer = BookshelfWidget._seeThrough(top_stack)
-        local tsz = text_layer:getSize()
-        -- (a tap on the title and its lines opens the book; a hold shows
-        -- the cover full screen)
-        local text_tap = InputContainer:new{ dimen = Geom:new{ w = tsz.w, h = tsz.h }, text_layer }
-        text_tap.ges_events = {
-            Tap  = { GestureRange:new{ ges = "tap",  range = function() return text_tap.dimen end } },
-            Hold = { GestureRange:new{ ges = "hold", range = function() return text_tap.dimen end } },
-        }
-        text_tap.onTap = function()
-            if opts.on_open then opts.on_open() end
+    text_tap.onTap = function() if opts.on_open then opts.on_open() end return true end
+    text_tap.onHold = function() self:_previewCover(book) return true end
+    local mid_kids = { text_tap }
+    -- beside the title, at its right: the heart, then the pencil
+    local kx = header_w
+    if opts.on_cover then
+        local pkey = plainKey("\xEE\xAB\xAA") -- nf-md-pencil
+        pkey.onTap = function() opts.on_cover() return true end
+        kx = kx - pkey:getSize().w
+        pkey.overlap_offset = { kx, 0 }
+        mid_kids[#mid_kids + 1] = pkey
+    end
+    if opts.favorite then
+        local fav = opts.favorite
+        local hkey = plainKey(BookshelfWidget._favoriteGlyph(fav.on))
+        hkey.onTap = function()
+            hkey.icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
+            local box = hkey[1]
+            if box.dimen then
+                UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
+                UIManager:setDirty(nil, "fast", box.dimen)
+                UIManager:forceRePaint()
+            end
+            UIManager:nextTick(fav.toggle)
             return true
         end
-        text_tap.onHold = function() previewCover() return true end
-        local mid_kids = { text_tap }
-        -- beside the title, at its right: the favourite heart, then the
-        -- pencil (change the cover)
-        local kx = header_w
-        if opts.on_cover then
-            local pkey = plainKey("\xEE\xAB\xAA") -- nf-md-pencil
-            pkey.onTap = function() opts.on_cover() return true end
-            kx = kx - pkey:getSize().w
-            pkey.overlap_offset = { kx, 0 }
-            mid_kids[#mid_kids + 1] = pkey
-            pencil = pkey
-        end
-        if opts.favorite then
-            local fav = opts.favorite
-            local hkey = plainKey(BookshelfWidget._favoriteGlyph(fav.on))
-            hkey.onTap = function()
-                local icon = hkey[1][1]
-                icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
-                local box = hkey[1]
-                if box.dimen then
-                    UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
-                    UIManager:setDirty(nil, "fast", box.dimen)
-                    UIManager:forceRePaint()
-                end
-                UIManager:nextTick(fav.toggle)
-                return true
-            end
-            kx = kx - hkey:getSize().w
-            hkey.overlap_offset = { kx, 0 }
-            mid_kids[#mid_kids + 1] = hkey
-            fav_badge = hkey
-        end
-        mid_kids.dimen = Geom:new{ w = header_w, h = tsz.h }
-        local mid = OverlapGroup:new(mid_kids)
-        -- (the key, over the text, is asked first for a tap)
-        mid.handleEvent = function(g, ev)
-            for k = #g, 1, -1 do
-                if g[k]:handleEvent(ev) then return true end
-            end
-            return false
-        end
-        body = VerticalGroup_:new{ align = "left", key_row, VerticalSpan_:new{ width = Space.px(6) }, mid }
-        local pct = select(1, Repo.readProgress(book.filepath))
-        pct = tonumber(pct)
-        if pct and pct > 0 then
-            body[#body + 1] = VerticalSpan_:new{ width = Space.px(12) }
-            body[#body + 1] = BookshelfWidget._waveProgress(header_w, math.min(1, pct))
-        end
-        body[#body + 1] = VerticalSpan_:new{ width = Space.px(6) }
-        banner_h = true
-    elseif thumb_widget then
-        -- text_stack now spans the cover's full height (top block of
-        -- title/author/series, flex span, filepath at the bottom), so
-        -- top-align is correct -- the column tops line up, the
-        -- filepath sits flush with the cover's bottom edge.
-        body = HorizontalGroup_:new{
-            align = "top",
-            thumb_widget,
-            HorizontalSpan_:new{ width = gap_w },
-            text_stack,
-        }
-    else
-        body = text_stack
+        kx = kx - hkey:getSize().w
+        hkey.overlap_offset = { kx, 0 }
+        mid_kids[#mid_kids + 1] = hkey
     end
-    -- Vertical padding matches the existing horizontal frame padding so
-    -- the cover doesn't sit flush against the dialog's top / bottom
-    -- edges. ButtonDialog's title_group already contributes ~5dp of
-    -- info_padding all around; this FrameContainer adds Size.padding.large
-    -- on top + bottom so the cover gets a balanced visual frame
-    -- (matching the left gap from dialog edge to cover).
-    local header_frame = FrameContainer:new{
-        bordersize = 0,
-        margin     = 0,
-        padding    = 0,
-        body,
-    }
-    local result = header_frame
-    if bm_link then
-        -- Overlay the bookmark link in the top-right corner. RightContainer
-        -- right-aligns it to the header width; the height-bounded dimen keeps
-        -- it in the top band, and the link's own padding_top aligns it with
-        -- the title. Same corner-anchoring idiom the hero card uses.
-        local RightContainer = require("ui/widget/container/rightcontainer")
-        local OverlapGroup   = require("ui/widget/overlapgroup")
-        local hsize = header_frame:getSize()
-        result = OverlapGroup:new{
-            dimen = Geom:new{ w = hsize.w, h = hsize.h },
-            header_frame,
-            RightContainer:new{
-                dimen = Geom:new{ w = hsize.w, h = bm_link:getSize().h },
-                bm_link,
-            },
-        }
+    mid_kids.dimen = Geom:new{ w = header_w, h = tsz.h }
+    local mid = OverlapGroup:new(mid_kids)
+    -- (the keys, over the words, are asked first for a tap)
+    mid.handleEvent = function(g, ev)
+        for k = #g, 1, -1 do
+            if g[k]:handleEvent(ev) then return true end
+        end
+        return false
     end
-    -- Expose the persistent cover bb (rich header only) so the caller frees it
-    -- once the cached header is discarded.
-    result._owned_cover_bb = owned_cover_bb
-    -- The banner the window paints behind the header's top (its height).
-    if banner_h then result._banner = { filepath = book.filepath } end
-    -- Expose the cover thumb frame (stamps its painted dimen) so the detail
-    -- popup can flex it open as tap feedback on its Open button.
-    result._cover_thumb = thumb_inner and thumb_inner[1] or nil
-    -- (and the favourite mark and the cover's pencil, for the tests)
-    result._fav_btn, result._cover_pencil = fav_badge, pencil
+
+    local result = VerticalGroup_:new{ align = "left", OverlapGroup:new(keys), VerticalSpan_:new{ width = Space.px(6) }, mid }
+    if pct and pct > 0 then
+        result[#result + 1] = VerticalSpan_:new{ width = Space.px(12) }
+        result[#result + 1] = BookshelfWidget._waveProgress(header_w, math.min(1, pct))
+    end
+    result[#result + 1] = VerticalSpan_:new{ width = Space.px(6) }
+    result._banner = { filepath = book.filepath }
     return result
 end
 
@@ -23244,6 +22447,51 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
                 enabled = enabled ~= false, callback = spec.callback,
             }
         end
+    end
+
+    -- Related actions share one card, which opens a short list of them:
+    -- Details (Show info, Edit metadata, Refresh metadata), Reading data
+    -- (Remove from history, Reset book data), File (Select, Move, Delete).
+    -- A group with one action left shows that action's own card.
+    do
+        local GROUPS = {
+            { id = "g_details", text = _("Details"),      icon = "\xEE\xA7\xBC", members = { "info", "metadata", "refresh" } }, -- information-outline
+            { id = "g_data",    text = _("Reading data"), icon = "\xEE\xA7\x99", members = { "history", "reset" } },            -- history
+            { id = "g_file",    text = _("File"),         icon = "\xEE\xA5\x91", members = { "select", "move", "delete" } },    -- folder-move
+        }
+        local by_id, grouped = {}, {}
+        for _i, a in ipairs(tile_specs) do by_id[a.id] = a end
+        local out = {}
+        for _i, g in ipairs(GROUPS) do
+            local members = {}
+            for _j, mid in ipairs(g.members) do
+                if by_id[mid] then members[#members + 1] = by_id[mid]; grouped[mid] = true end
+            end
+            if #members == 1 then
+                out[#out + 1] = members[1]
+            elseif #members > 1 then
+                out[#out + 1] = { id = g.id, text = g.text, icon = g.icon, callback = function()
+                    local ButtonDialog = require("ui/widget/buttondialog")
+                    local dlg
+                    local rows = {}
+                    for _k, m in ipairs(members) do
+                        rows[#rows + 1] = { {
+                            text = m.text, align = "left", enabled = m.enabled ~= false,
+                            callback = function()
+                                UIManager:close(dlg)
+                                m.callback()
+                            end,
+                        } }
+                    end
+                    dlg = ButtonDialog:new{ title = g.text, title_align = "left", buttons = rows }
+                    UIManager:show(dlg)
+                end }
+            end
+        end
+        for _i, a in ipairs(tile_specs) do
+            if not grouped[a.id] then out[#out + 1] = a end
+        end
+        tile_specs = out
     end
 
     -- The reader's own order. A long-press on any card starts arranging:
@@ -25278,11 +24526,9 @@ function BookshelfWidget:_showBookDetail(book, opts)
         -- no bookmark button.
         -- The favourite mark beside the title, and a pencil on the cover
         -- that opens the cover picker.
-        header_builder = function(avail_w, band)
-            return self:_buildBookMenuHeader(book, avail_w, nil, nil, { rich = true, band = band,
-                -- the book's cover as the header's banner; no Open key: a
-                -- tap on the cover card opens the book
-                banner = true,
+        header_builder = function(avail_w)
+            return self:_buildBookMenuHeader(book, avail_w, {
+                -- (no Open key: a tap on the title opens the book)
                 on_open = function()
                     pcall(function() require("lib/bookshelf_spine_widget").last_tapped = nil end)
                     self:_openBook(book)

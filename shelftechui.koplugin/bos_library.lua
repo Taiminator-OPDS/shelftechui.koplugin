@@ -434,35 +434,6 @@ end
 
 local ACTION = "stui_library"
 
---- Once: Store and Transfer in the start menu too, after the Library (the
---- start menu is the launcher: everything ShelfTechUI has is one tap from it).
-function M.seedLauncher()
-    if Store.get("launcher_seeded") then return end
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if not ok or not Model.load then return end
-    Store.set("launcher_seeded", true)
-    pcall(function()
-        local items = Model.load()
-        local has, at = {}, 1
-        for i, it in ipairs(items) do
-            if type(it.action) == "table" then
-                if it.action.stui_store then has.store = true end
-                if it.action.stui_transfer then has.transfer = true end
-                if it.action[ACTION] or it.action.bookshelfos_settings then at = i + 1 end
-            end
-        end
-        if not has.transfer then  -- (Transfer has its own server: always there)
-            table.insert(items, at, { id = "sm_stui_transfer", type = "action", label = _("Transfer"),
-                icon = "\xEF\x82\x93", action = { stui_transfer = true } })
-        end
-        if not has.store then
-            table.insert(items, at, { id = "sm_stui_store", type = "action", label = _("Store"),
-                icon = "\xEF\x81\xBA", action = { stui_store = true } })
-        end
-        Model.save(items)
-    end)
-end
-
 function M.seedStartMenu()
     if Store.get("library_seeded") then return end
     local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")

@@ -13,7 +13,7 @@ What's on it (as on a Kindle's or a Kobo's store):
     each library is asked in the background (its own process, at most three
     at a time) and the list fills in as each answers. Nothing waits for
     "Search" to be pressed, and nothing blocks the keyboard.
-  * the storefront: Recommended for you (from what you read), Recently
+  * the storefront: Want to read, Recently
     viewed, shelves of covers, and the categories to browse.
   * a book's page: cover, title, author, where it's from, one Download key,
     other formats, the description, more by the author.
@@ -902,7 +902,7 @@ function Store:homeData()
     local rows = {}
     -- from what you read
     local Online = require("bos_online")
-    local picks, seen = {}, {}
+    local seen = {}
     local function add(list, into)
         for _j, p in ipairs(list) do
             if p.key and not seen[p.key] then
@@ -913,24 +913,10 @@ function Store:homeData()
             end
         end
     end
-    -- today's three first (the ones on home's FOR YOU), then the rest
-    add(Online.daily(), picks)
-    add(Online.rowItems("all"), picks)
-    if #picks > 0 then
-        table.insert(rows, { id = "foryou", title = _("Recommended for you"), books = picks })
-        -- the covers of the ones on screen, fetched now if they aren't on file
-        if not self._covers_asked then
-            self._covers_asked = true
-            local first = {}
-            for i = 1, math.min(8, #picks) do first[i] = picks[i] end
-            Online.fetchCovers(first, function()
-                if not self.closed and self:view().kind == "home" then self:homeData() self:redraw("ui") end
-            end, 8)
-        end
-    end
+    -- (recommendations are Home's FOR YOU, and the search's empty page: not
+    -- a row here as well)
     -- what you've marked + WANT (it used to be a shelf in FOR YOU on home)
     local want = {}
-    seen = {}
     add(Online.wantList(), want)
     if #want > 0 then table.insert(rows, { id = "want", title = _("Want to read"), books = want }) end
     local recent = bd and bd.settings and bd.settings:readSetting("recent_books", {}) or {}
@@ -1227,38 +1213,6 @@ function Store:askHardcover(v)
     if not (b and b.title and b.author and b.author ~= "") then return end
     HC.match(b.title, (b.author:gsub("%s*[,;&].*$", "")), function(hb, sure)
         if hb and sure then got(hb.id) end
-    end)
-end
-
---- The same book on Hardcover: its page there (found when the book was
---- opened, else looked up now by its title and author).
-function Store:openOnHardcover(v)
-    if v.hc then return require("bos_hardcover_ui").openBook(v.hc) end
-    local okH, HC = pcall(require, "bos_hardcover")
-    if not okH then return end
-    local b = v.book or {}
-    if not HC.connected() then
-        UIManager:show(InfoMessage:new{ text = _("Hardcover needs Wi-Fi."), timeout = 3 })
-        return
-    end
-    local author = tostring(b.author or ""):gsub("%s*[,;&].*$", "")
-    local msg = InfoMessage:new{ text = _("Looking for it on Hardcover…") }
-    UIManager:show(msg)
-    HC.match(b.title or "", author, function(hb)
-        UIManager:close(msg)
-        if self.closed then return end
-        if not hb then
-            UIManager:show(InfoMessage:new{ text = T(_("“%1” isn't on Hardcover."), b.title or ""), timeout = 4 })
-            return
-        end
-        HC.book(hb.id, function(full)
-            if full then
-                v.hc = v.hc or full
-                require("bos_hardcover_ui").openBook(full)
-            else
-                require("bos_hardcover_ui").openBook(hb)
-            end
-        end)
     end)
 end
 
@@ -1621,40 +1575,17 @@ function Store:settings()
     if self:view().kind ~= "home" then
         table.insert(items, { text = _("Storefront"), callback = function() self:toStorefront() end })
     end
-    for _i, it in ipairs{
-        { text = _("Libraries, formats and language"), callback = function()
-            pcall(function()
-                require("bos_settings_store").set("settings_open_at", "stui_connect")
-                require("bos_settings").open()
-            end)
-        end },
-    } do table.insert(items, it) end
-    table.insert(items, { text = _("Add a library by address…"), callback = function()
-        M.addLibrary(function() if not self.closed then self:homeData() self:redraw("ui") end end)
-    end })
-    -- your libraries: remove one
-    local Libs = require("bos_store_libs")
-    if #Libs.list() > 0 then
-        table.insert(items, { text = _("Remove a library…"), callback = function()
-            local rows = {}
-            for _i, lib in ipairs(Libs.list()) do
-                local id, name = lib.id, lib.name
-                table.insert(rows, { text = name .. "  ·  " .. Libs.host(lib.url), callback = function()
-                    M.confirmRemove(id, name, function()
-                        if not self.closed then self:homeData() self:redraw("ui") end
-                    end)
-                end })
-            end
-            UI.openList(rows, self.cog_rect, function() end)
-        end })
-    end
     local bd = bookdrop()
     if bd and bd.openManga then
         table.insert(items, { text = _("Manga"), callback = function() bd:openManga() end })
     end
-    table.insert(items, { text = _("Refresh recommendations"), callback = function()
-        require("bos_online").refreshInBackground(true)
-        UIManager:show(InfoMessage:new{ text = _("Getting new recommendations: they'll be here in a minute."), timeout = 3 })
+    -- the store's settings -- libraries (add, remove, order), formats,
+    -- language, recommendations -- are Settings' (Connect → Store)
+    table.insert(items, { text = _("Store settings…"), callback = function()
+        pcall(function()
+            require("bos_settings_store").set("settings_open_at", "stui_connect")
+            require("bos_settings").open()
+        end)
     end })
     -- (under its key, at the right, where it was tapped)
     UI.openList(items, self.cog_rect, function() end)
@@ -1780,15 +1711,6 @@ function Store:paintHome(bb, v, bottom)
         end
     end
     v.blocks = pages[v.page]
-    if #(self.rows or {}) == 0 or not (self.rows[1] and self.rows[1].id == "foryou") then
-        -- no recommendations yet
-        if v.page == #pages then
-            local Online = require("bos_online")
-            local note = Online.enabled() and _("Recommendations from what you read appear here once Wi-Fi has been on.")
-                or _("Recommendations are off (Settings → Connect → Online picks).")
-            Page.wrap(bb, note, Look.serif(13, false, true), x, y + S(4), w, 2, S(20), Look.GRAY)
-        end
-    end
     self:paintFooter(bb, v, #pages, bottom)
 end
 
@@ -2207,26 +2129,17 @@ function Store:paintBook(bb, v, bottom)
     local Online = require("bos_online")
     local want_item = v.pick or { key = "store:" .. tostring(b.id or b.title), title = b.title, author = b.author, online = true }
     local wl = Online.isWanted(want_item) and _("\u{2713} Want") or _("+ Want")
-    -- (signed in to Hardcover: a key for the same book there; the row is
-    -- in three then)
-    local okH, HC = pcall(require, "bos_hardcover")
-    local with_hc = okH and HC.signedIn and HC.signedIn() and b.title
-    if with_hc then half = math.floor((bw2 - 2 * sgap) / 3) end
+    -- (the book on Hardcover: its rating line, above, opens it there)
     local rw = Look.button(bb, tx, sy, half - Look.SHADOW_SMALL, sh, wl, { size = 11 })
     self:hit(rw, function()
         Online.toggleWant(want_item)
         self:redraw("ui", rw)
     end)
-    if with_hc then
-        local hx = tx + 2 * (half + sgap)
-        local r = Look.button(bb, hx, sy, half - Look.SHADOW_SMALL, sh, _("Hardcover"), { size = 11, on = hc ~= nil })
-        self:hit(r, function() self:openOnHardcover(v) end)
-    end
     if v.state == "ready" and b.acquisitions and #b.acquisitions > 1 then
-        local r = Look.button(bb, tx + half + sgap, sy, half - (with_hc and Look.SHADOW_SMALL or 0), sh, _("Formats") .. " \u{25BE}", { size = 11 })
+        local r = Look.button(bb, tx + half + sgap, sy, half, sh, _("Formats") .. " \u{25BE}", { size = 11 })
         self:hit(r, function() self:otherFormats(v, r) end)
     elseif v.state == "missing" or v.state == "error" or v.state == "offline" then
-        local r = Look.button(bb, tx + half + sgap, sy, half - (with_hc and Look.SHADOW_SMALL or 0), sh, v.state == "offline" and _("Try again") or _("Search"), { size = 11 })
+        local r = Look.button(bb, tx + half + sgap, sy, half, sh, v.state == "offline" and _("Try again") or _("Search"), { size = 11 })
         self:hit(r, function()
             if v.state == "offline" or v.state == "error" then
                 if v.pick then v.state = "looking" self:lookFor(v) else self:hydrate(v, v.book) end

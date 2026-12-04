@@ -52,7 +52,7 @@ end
 --- "reading_want" (default) | "reading" | "off"
 function M.mode()
     local HC = hc()
-    return HC and HC.get("library_ghosts", "reading_want") or "off"
+    return HC and HC.get("library_ghosts", "off") or "off"
 end
 
 local function coverDir()

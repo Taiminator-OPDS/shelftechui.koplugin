@@ -491,7 +491,9 @@ function M.squareClass(cls)
     cls._stui_square = true
     cls.paintTo = function(self, ...)
         local r = self.radius
-        if r and r > 0 and M.on() then
+        -- (only for a theme with square corners: the others keep the
+        -- rounding the widget asks for)
+        if r and r > 0 and M.on() and require("bos_theme").current().radius == 0 then
             local d = self.dimen
             local circle = d and d.w and d.h and r * 2 >= math.min(d.w, d.h) - 2 and math.abs(d.w - d.h) <= 2
             if not circle then

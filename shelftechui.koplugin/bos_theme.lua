@@ -4,7 +4,7 @@ table of design decisions that bos_look (and the few screens that draw for
 themselves) read instead of fixed values, so a theme costs nothing extra to
 draw. The book's own page is never themed: it keeps your reading font.
 
-  retro      square 2px boxes, hard black shadows, pinstripes, mono capitals
+  retro      rounded 2px boxes, no shadows, pinstripes, mono capitals
   modern     rounded cards, a soft grey lift, pill tracks, sans in plain case
   fantasy    double rules with a hairline frame, Roman capitals, a diamond handle
   scifi      hairline frames with corner brackets, segmented meters, terminal type
@@ -46,9 +46,9 @@ M.ORDER = { "retro", "modern", "fantasy", "scifi", "rustic", "book" }
 M.THEMES = {
     retro = {
         name = _("Retro"),
-        desc = _("Today's look: square boxes with a 2px outline and a hard black shadow, pinstripes, monospaced bold capitals."),
+        desc = _("Today's look: rounded boxes with a 2px outline, pinstripes, monospaced bold capitals."),
         chrome = "infont", synth = true, upper = true,
-        line = 2, frame = "square", radius = 0, shadow = "hard", shade = B,
+        line = 2, frame = "round", radius = 12, shadow = "none", shade = B,
         ink = B, paper = W, press = B,
         band = "stripes", fill = "stripes", track = "stripes", knob = "square", glyph = 1,
     },
