@@ -2,6 +2,12 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.37.1
+
+- Book window header: the book's cover now fills the whole header behind everything (it was cut off after the top part), and the title, author and reading lines are drawn straight onto it with no white boxes behind them.
+- The small cover card is gone. The favourite heart is at the top right (beside ×), the change-cover pencil at the bottom right, ☰ (reading status) still at the top left.
+- Tap the title to open the book; hold it to see the cover full screen.
+
 ## 1.37.0
 
 - Book window (hold a book), redesigned:

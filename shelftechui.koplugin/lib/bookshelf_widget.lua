@@ -21196,7 +21196,10 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- free after a paint: the modal frees it as it closes.
     local owned_cover_bb
 
-    if rich then
+    -- The banner layout (the book window) has no cover card: the cover is
+    -- the header's whole background (see below).
+    local banner_mode = rich and opts.banner
+    if rich and not banner_mode then
         -- The popup draws the cover the way the shelf does (SpineWidget:
         -- corners, border and shadow as the reader set them), as the hero
         -- does, rather than a square-bordered thumbnail. Its width follows
@@ -21224,7 +21227,7 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     end
 
     local thumb_bb, thumb_disposable
-    if not thumb_widget then
+    if not thumb_widget and not banner_mode then
         if rich then fresh = Repo.buildBookMeta(book.filepath) or fresh end
         thumb_bb, thumb_disposable = _headerThumbBB(book.filepath, fresh, thumb_w)
         if rich and thumb_disposable then
@@ -21269,74 +21272,8 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         end
     end
 
-    -- The popup's cover carries round white badges at its corners: a pencil
-    -- at the top right (opts.on_cover: change the cover) and, in the banner
-    -- layout, the favourite heart at the bottom right (opts.favorite). A tap
-    -- anywhere else on the cover does what the cover does.
+    -- (the book window's keys -- pencil, heart -- are its banner's: below)
     local thumb_inner, pencil, fav_badge = thumb_widget, nil, nil
-    local function cornerBadge(glyph_text, on_tap)
-        local glyph = TextWidget_:new{ text = glyph_text,
-            face = BFont:getFace("symbols", 16), fgcolor = Blitbuffer.COLOR_BLACK }
-        local badge = FrameContainer:new{
-            bordersize = Size.border.thin, margin = 0,
-            padding = Space.px(6),
-            radius = math.floor((glyph:getSize().h + 2 * Space.px(6)) / 2),
-            background = Blitbuffer.COLOR_WHITE,
-            glyph,
-        }
-        local bsz = badge:getSize()
-        local btn = InputContainer:new{ dimen = Geom:new{ w = bsz.w, h = bsz.h }, badge }
-        btn.glyph = glyph
-        btn.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return btn.dimen end } } }
-        btn.onTap = function()
-            if badge.dimen then
-                badge.background = Blitbuffer.COLOR_BLACK
-                glyph.fgcolor = Blitbuffer.COLOR_WHITE
-                UIManager:widgetRepaint(badge, badge.dimen.x, badge.dimen.y)
-                UIManager:setDirty(nil, "fast", badge.dimen)
-                UIManager:forceRePaint()
-            end
-            UIManager:nextTick(function()
-                -- (the header is kept while the popup's up: back to white)
-                badge.background = Blitbuffer.COLOR_WHITE
-                glyph.fgcolor = Blitbuffer.COLOR_BLACK
-                on_tap(btn)
-            end)
-            return true
-        end
-        return btn
-    end
-    if rich and thumb_widget and (opts.on_cover or (opts.banner and opts.favorite)) then
-        local OverlapGroup = require("ui/widget/overlapgroup")
-        local tsz = thumb_widget:getSize()
-        local inset = Space.px(4)
-        local children = { thumb_widget }
-        if opts.on_cover then
-            pencil = cornerBadge("\xEE\xAB\xAA", function() opts.on_cover() end) -- nf-md-pencil
-            local bsz = pencil:getSize()
-            pencil.overlap_offset = { tsz.w - bsz.w - inset, opts.banner and inset or (tsz.h - bsz.h - inset) }
-            children[#children + 1] = pencil
-        end
-        if opts.banner and opts.favorite then
-            local fav = opts.favorite
-            fav_badge = cornerBadge(BookshelfWidget._favoriteGlyph(fav.on), function(btn)
-                btn.glyph:setText(BookshelfWidget._favoriteGlyph(not fav.on))
-                fav.toggle()
-            end)
-            local bsz = fav_badge:getSize()
-            fav_badge.overlap_offset = { tsz.w - bsz.w - inset, tsz.h - bsz.h - inset }
-            children[#children + 1] = fav_badge
-        end
-        children.dimen = Geom:new{ w = tsz.w, h = tsz.h }
-        local group = OverlapGroup:new(children)
-        -- The badges are drawn over the cover, and asked first for a tap.
-        group.handleEvent = function(g, ev)
-            if pencil and pencil:handleEvent(ev) then return true end
-            if fav_badge and fav_badge:handleEvent(ev) then return true end
-            return OverlapGroup.handleEvent(g, ev)
-        end
-        thumb_widget = group
-    end
 
     -- Bookmark link (#67): "N bookmark(s) ›" in the header's top-right
     -- corner, opening KOReader's bookmark browser. A text link rather than
@@ -21392,36 +21329,6 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- in the nav strip below.
     local top_stack = VerticalGroup_:new{ align = "left" }
     local mtitle_face, mtitle_bold = BFont:getFace("smalltfont", rich and 26 or 22, { bold = true })
-    -- The favourite mark beside the title (opts.favorite = { on, toggle }):
-    -- a heart (or the star) filled when it's a favourite, a tap toggles it.
-    -- The title wraps before it and before the popup's close icon, which
-    -- sits over the header's top-right corner.
-    local fav_btn, fav_reserve = nil, 0
-    local fav = rich and not opts.banner and opts.favorite
-    if fav then
-        local icon = TextWidget_:new{ text = BookshelfWidget._favoriteGlyph(fav.on),
-            face = BFont:getFace("symbols", 26), fgcolor = Blitbuffer.COLOR_BLACK }
-        local box = FrameContainer:new{ bordersize = 0, margin = 0, padding = Space.px(4), icon }
-        local fsz = box:getSize()
-        fav_btn = InputContainer:new{ dimen = Geom:new{ w = fsz.w, h = fsz.h }, box }
-        fav_btn.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return fav_btn.dimen end } } }
-        fav_btn.onTap = function()
-            -- shown at once, then saved
-            icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
-            if box.dimen then
-                UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
-                UIManager:setDirty(nil, "fast", box.dimen)
-                UIManager:forceRePaint()
-            end
-            UIManager:nextTick(fav.toggle)
-            return true
-        end
-        -- (the close icon: TitleBar's, 0.6 of DGENERIC_ICON_SIZE, with its
-        -- padding and margin -- bookshelf_reviews_modal's _buildHeader)
-        local close_w = Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * 0.6)
-            + 2 * Screen:scaleBySize(4) + Space.px(8)
-        fav_reserve = fsz.w + Space.px(6) + close_w
-    end
     local title_box = TextBoxWidget_:new{
             bgcolor = band,
         text  = book.title or book.filename or _("(no title)"),
@@ -21429,14 +21336,9 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         bold  = mtitle_bold,
         -- Title wraps before the top-right bookmark link (bm_reserve = 0
         -- when there's no link, so this is the full width otherwise).
-        width = text_w - bm_reserve - fav_reserve,
+        width = text_w - bm_reserve,
     }
-    if fav_btn then
-        top_stack[#top_stack + 1] = HorizontalGroup_:new{ align = "top",
-            title_box, HorizontalSpan_:new{ width = Space.px(6) }, fav_btn }
-    else
-        top_stack[#top_stack + 1] = title_box
-    end
+    top_stack[#top_stack + 1] = title_box
     if book.author and book.author ~= "" then
         local mauthor_face, mauthor_bold = BFont:getFace("cfont", rich and 22 or 18)
         top_stack[#top_stack + 1] = TextBoxWidget_:new{
@@ -21575,13 +21477,10 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         local pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
         pct = tonumber(pct)
         local parts = {}
-        -- With the status control in the header (opts.status), the line
-        -- says only how far in and when: the control says the status.
-        local seg_shown = opts and opts.status and not opts.banner
         if status == "complete" then
-            if not seg_shown then parts[#parts + 1] = _("Finished") end
+            parts[#parts + 1] = _("Finished")
         elseif status == "abandoned" then
-            if not seg_shown then parts[#parts + 1] = _("On hold") end
+            parts[#parts + 1] = _("On hold")
             if pct and pct > 0 then parts[#parts + 1] = T(_("%1% read"), math.floor(pct * 100 + 0.5)) end
             reading_pct = pct
         elseif pct and pct > 0 then
@@ -21594,14 +21493,14 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         elseif last_str and status ~= "new" then
             -- Opened, no progress yet: "Unopened" beside a last-read date
             -- said two things at once.
-            if not seg_shown then parts[#parts + 1] = _("Not started") end
-        elseif not seg_shown then
+            parts[#parts + 1] = _("Not started")
+        else
             parts[#parts + 1] = _("Unopened")
         end
         if last_str and status ~= "new" then
             parts[#parts + 1] = T(_("Last read %1"), last_str)
         end
-        local rface, rbold = BFont:getFace("cfont", seg_shown and 18 or 20, { bold = not seg_shown })
+        local rface, rbold = BFont:getFace("cfont", 20, { bold = true })
         if #parts > 0 then
             top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
             top_stack[#top_stack + 1] = TextBoxWidget_:new{
@@ -21687,12 +21586,6 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- pill_specs -- the collection-manager call site for instance
     -- passes nil because it doesn't want nav-into-self affordances.
     local pill_group = VerticalGroup_:new{ align = "left" }
-    -- The reading status control at the foot of the text column, level with
-    -- the cover's bottom (opts.status = { pick = fn(key) }: the window's).
-    if rich and opts.status and not opts.banner then
-        local seg = self:_buildBookStatusSegment(book, text_w, 17, opts.status.pick)
-        if seg then pill_group[#pill_group + 1] = seg end
-    end
     if pill_specs and #pill_specs > 0 then
         local pill_face, pill_bold = BFont:getFace("cfont", 13, { bold = true })
         local pill_pad_h  = Space.padding.default  -- L/R inner padding
@@ -21871,61 +21764,109 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
 
     local body
     local banner_h
-    if rich and opts.banner and thumb_widget then
-        -- The banner layout (the book window): the book's own cover across
-        -- the top of the header as a banner (the window paints it: see
-        -- result._banner), the reading-status menu key at its top left, the
-        -- cover card overlapping its lower edge on the left, the title and
-        -- its lines beside the card under the banner, then how far in as a
-        -- wave right across the header.
+    if banner_mode then
+        -- The banner layout (the book window): the book's cover is the whole
+        -- header's background (the window paints it: result._banner), and
+        -- everything sits on it: ☰ (the reading status) at the top left, the
+        -- favourite heart at the top right beside the window's ×, the title
+        -- and its lines drawn straight onto the cover (no ground of their
+        -- own), the pencil (change the cover) at the bottom right, and how
+        -- far in as a wave right across the foot.
         local OverlapGroup = require("ui/widget/overlapgroup")
-        local tsz = thumb_widget:getSize()
-        banner_h = math.floor(tsz.h * 0.65)
-        local card_top = banner_h - math.floor(tsz.h * 0.3)
-        local text_top = banner_h + Space.px(10)
-        local group_h = math.max(card_top + tsz.h, text_top + top_stack:getSize().h)
-        thumb_widget.overlap_offset = { 0, card_top }
-        top_stack.overlap_offset = { tsz.w + gap_w, text_top }
-        local kids = { thumb_widget, top_stack }
-        if opts.status then
-            -- ☰: the reading status, as a menu
-            local d = Screen:scaleBySize(30)
-            local icon = TextWidget_:new{ text = "\xEE\xA9\x9B", -- nf-md-menu
+        local d = Screen:scaleBySize(30)
+        local function roundKey(glyph_text, on_tap)
+            local icon = TextWidget_:new{ text = glyph_text,
                 face = BFont:getFace("symbols", 18), fgcolor = Blitbuffer.COLOR_BLACK }
             local isz = icon:getSize()
             local key_box = FrameContainer:new{
                 bordersize = Size.border.thin, margin = 0, radius = math.floor(d / 2),
                 background = Blitbuffer.COLOR_WHITE,
-                padding_left = math.floor((d - isz.w) / 2), padding_right = math.floor((d - isz.w) / 2),
-                padding_top = math.floor((d - isz.h) / 2), padding_bottom = math.floor((d - isz.h) / 2),
+                padding_left = math.floor((d - isz.w) / 2), padding_right = math.ceil((d - isz.w) / 2),
+                padding_top = math.floor((d - isz.h) / 2), padding_bottom = math.ceil((d - isz.h) / 2),
                 icon,
             }
             local ksz = key_box:getSize()
-            local menu_key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, key_box }
-            menu_key.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return menu_key.dimen end } } }
-            menu_key.onTap = function()
-                self:_showBookStatusMenu(book, opts.status.pick)
-                return true
-            end
-            menu_key.overlap_offset = { 0, Space.px(8) }
-            kids[#kids + 1] = menu_key
+            local key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, key_box }
+            key.icon = icon
+            key.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return key.dimen end } } }
+            key.onTap = function() on_tap(key) return true end
+            return key
         end
-        kids.dimen = Geom:new{ w = header_w, h = group_h }
-        local group = OverlapGroup:new(kids)
-        -- (the keys over the cover first, then the cover)
-        group.handleEvent = function(g, ev)
+        -- (the window's × sits at the top right of the header: its width,
+        -- as bookshelf_reviews_modal draws it over a banner)
+        local close_w = Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * 0.6)
+            + 2 * Screen:scaleBySize(5) + 2 * Size.border.thin
+        local keys = {}
+        local key_h = d + 2 * Size.border.thin
+        if opts.status then
+            local menu_key = roundKey("\xEE\xA9\x9B", function() -- nf-md-menu
+                self:_showBookStatusMenu(book, opts.status.pick)
+            end)
+            menu_key.overlap_offset = { 0, Space.px(8) }
+            keys[#keys + 1] = menu_key
+        end
+        if opts.favorite then
+            local fav = opts.favorite
+            local heart = roundKey(BookshelfWidget._favoriteGlyph(fav.on), function(key)
+                key.icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
+                local box = key[1]
+                if box.dimen then
+                    UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
+                    UIManager:setDirty(nil, "fast", box.dimen)
+                    UIManager:forceRePaint()
+                end
+                UIManager:nextTick(fav.toggle)
+            end)
+            heart.overlap_offset = { header_w - close_w - Space.px(10) - heart:getSize().w, Space.px(8) }
+            fav_badge = heart
+            keys[#keys + 1] = heart
+        end
+        keys.dimen = Geom:new{ w = header_w, h = Space.px(8) + key_h }
+        local key_row = OverlapGroup:new(keys)
+
+        -- the title and its lines, onto the cover: drawn once into a layer
+        -- whose white is see-through (alpha = how dark), then blended
+        local text_layer = BookshelfWidget._seeThrough(top_stack)
+        local tsz = text_layer:getSize()
+        -- (a tap on the title and its lines opens the book; a hold shows
+        -- the cover full screen)
+        local text_tap = InputContainer:new{ dimen = Geom:new{ w = tsz.w, h = tsz.h }, text_layer }
+        text_tap.ges_events = {
+            Tap  = { GestureRange:new{ ges = "tap",  range = function() return text_tap.dimen end } },
+            Hold = { GestureRange:new{ ges = "hold", range = function() return text_tap.dimen end } },
+        }
+        text_tap.onTap = function()
+            if opts.on_open then opts.on_open() end
+            return true
+        end
+        text_tap.onHold = function() previewCover() return true end
+        local mid_kids = { text_tap }
+        local mid_h = tsz.h
+        if opts.on_cover then
+            pencil = roundKey("\xEE\xAB\xAA", function() opts.on_cover() end) -- nf-md-pencil
+            local psz = pencil:getSize()
+            mid_h = math.max(mid_h, psz.h)
+            pencil.overlap_offset = { header_w - psz.w, mid_h - psz.h }
+            mid_kids[#mid_kids + 1] = pencil
+        end
+        mid_kids.dimen = Geom:new{ w = header_w, h = mid_h }
+        local mid = OverlapGroup:new(mid_kids)
+        -- (the pencil, drawn over the text, is asked first for a tap)
+        mid.handleEvent = function(g, ev)
             for k = #g, 1, -1 do
-                if g[k].handleEvent and g[k]:handleEvent(ev) then return true end
+                if g[k]:handleEvent(ev) then return true end
             end
             return false
         end
-        body = VerticalGroup_:new{ align = "left", group }
+        body = VerticalGroup_:new{ align = "left", key_row, VerticalSpan_:new{ width = Space.px(12) }, mid }
         local pct = select(1, Repo.readProgress(book.filepath))
         pct = tonumber(pct)
         if pct and pct > 0 then
-            body[#body + 1] = VerticalSpan_:new{ width = Space.px(10) }
+            body[#body + 1] = VerticalSpan_:new{ width = Space.px(12) }
             body[#body + 1] = BookshelfWidget._waveProgress(header_w, math.min(1, pct))
         end
+        body[#body + 1] = VerticalSpan_:new{ width = Space.px(12) }
+        banner_h = true
     elseif thumb_widget then
         -- text_stack now spans the cover's full height (top block of
         -- title/author/series, flex span, filepath at the bottom), so
@@ -21974,12 +21915,12 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- once the cached header is discarded.
     result._owned_cover_bb = owned_cover_bb
     -- The banner the window paints behind the header's top (its height).
-    if banner_h then result._banner = { filepath = book.filepath, h = banner_h } end
+    if banner_h then result._banner = { filepath = book.filepath } end
     -- Expose the cover thumb frame (stamps its painted dimen) so the detail
     -- popup can flex it open as tap feedback on its Open button.
     result._cover_thumb = thumb_inner and thumb_inner[1] or nil
     -- (and the favourite mark and the cover's pencil, for the tests)
-    result._fav_btn, result._cover_pencil = fav_btn, pencil
+    result._fav_btn, result._cover_pencil = fav_badge, pencil
     return result
 end
 
@@ -22927,6 +22868,47 @@ function BookshelfWidget._favoriteGlyph(on)
     return on and "\xEE\xA7\x90" or "\xEE\xA7\x94"                    -- heart / heart-outline
 end
 
+-- _seeThrough(widget) -> a widget that draws `widget` (text on white) with
+-- its white see-through: made once into a grey+alpha buffer whose alpha is
+-- how dark each pixel is, then alpha-blended onto whatever is under it
+-- (the book window's cover banner). Black text darkens what's under it, as
+-- ink would; grey text less.
+function BookshelfWidget._seeThrough(widget)
+    local Widget = require("ui/widget/widget")
+    local ffi = require("ffi")
+    local sz = widget:getSize()
+    local layer = Widget:new{ dimen = Geom:new{ w = sz.w, h = sz.h } }
+    function layer:getSize() return Geom:new{ w = sz.w, h = sz.h } end
+    function layer:paintTo(bb, x, y)
+        self.dimen.x, self.dimen.y = x, y
+        if not self._bb then
+            local w, h = sz.w, sz.h
+            local flat = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8)
+            flat:fill(Blitbuffer.COLOR_WHITE)
+            widget:paintTo(flat, 0, 0)
+            local out = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8A)
+            local src = ffi.cast("uint8_t*", flat.data)
+            local dst = ffi.cast("uint8_t*", out.data)
+            local sp, dp = tonumber(flat.stride), tonumber(out.stride)
+            for row = 0, h - 1 do
+                local so, do_ = row * sp, row * dp
+                for col = 0, w - 1 do
+                    dst[do_ + 2 * col] = 0                              -- ink
+                    dst[do_ + 2 * col + 1] = 255 - src[so + col]       -- how much
+                end
+            end
+            flat:free()
+            self._bb = out
+        end
+        bb:alphablitFrom(self._bb, x, y, 0, 0, sz.w, sz.h)
+    end
+    function layer:free()
+        if self._bb then self._bb:free() self._bb = nil end
+    end
+    function layer:onCloseWidget() self:free() end
+    return layer
+end
+
 -- _waveProgress(width, pct): how far into the book, as a wave: the part
 -- read drawn as a wave in black ending at a dot, the rest as a thin grey
 -- line (a Material "wavy" progress bar, in e-ink tones). A plain widget.
@@ -22991,28 +22973,6 @@ function BookshelfWidget:_showBookStatusMenu(book, on_pick)
     end
     dialog = ButtonDialog:new{ title = _("Reading status"), title_align = "left", buttons = buttons }
     UIManager:show(dialog)
-end
-
--- _buildBookStatusSegment(book, width, font_size, on_pick) -> seg, focus:
--- the reading status as one segmented control (Unopened · Reading · On hold
--- · Finished), the book window's header shows it under the title. It draws
--- its own rounded outline and dividers. A pick is saved, then on_pick(key).
-function BookshelfWidget:_buildBookStatusSegment(book, width, font_size, on_pick)
-    local BookList = require("ui/widget/booklist")
-    local items = {
-        { label = _("Unopened"), key = "new" },
-        { label = _("Reading"),  key = "reading" },
-        { label = _("On hold"),  key = "abandoned" },
-        { label = _("Finished"), key = "complete" },
-    }
-    return PopupKit.segmented{
-        items = items, active = BookList.getBookStatus(book.filepath),
-        face = Font:getFace("cfont", font_size), width = width,
-        on_pick = function(key)
-            self:_commitBookStatus(book, key)
-            if on_pick then on_pick(key) end
-        end,
-    }
 end
 
 -- _buildBookEditTab(book, modal, avail_w, avail_h, part): the Edit tab --
@@ -23376,7 +23336,7 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
         -- Reading status and Ratings: the About tab's (part "status"); the
         -- Edit tab starts at its Actions.
         if status_only then
-        -- (The reading status is the header's: _buildBookStatusSegment.)
+        -- (The reading status is the header's ☰: _showBookStatusMenu.)
         -- 2. Ratings: editable "Your rating" stars and, inline, the read-only
         -- Hardcover rating (same star glyphs + spacing; a half star where the
         -- rating lands on a half) plus the numeric value.

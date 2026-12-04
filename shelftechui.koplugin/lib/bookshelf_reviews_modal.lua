@@ -789,17 +789,22 @@ end
 -- Build a FRESH book-detail header (cover + metadata) inset by the header pads,
 -- or nil if no header_builder. Fresh each call because the cover bb is one-shot
 -- (freed after paint); a reused header would paint garbage on the next layout.
--- The header's banner: the book's cover scaled to the header's width, its
--- middle band of banner.h shown, lightened so the keys and card over it
--- read, the window's top corners rounded off it. Made once, on first paint,
--- kept (freed with the window); the header's ground below it is white.
+-- The header's banner: the book's cover behind the whole header, scaled to
+-- cover it (its middle shown), lightened so the text drawn onto it reads,
+-- the window's top corners rounded off it. Made once, on first paint, kept
+-- (freed with the window).
 function ReviewsModal:_paintBanner(banner)
     local hw = self._header_widget
     local paint = hw.paintTo
     local modal = self
     hw.paintTo = function(w, bb, x, y)
         local sz = w:getSize()
-        bb:paintRect(x, y, sz.w, sz.h, Blitbuffer.COLOR_WHITE)
+        local bh = sz.h
+        if modal._banner_bb and (modal._banner_bb:getWidth() ~= sz.w or modal._banner_bb:getHeight() ~= bh) then
+            -- (the header changed height: a status line came or went)
+            modal._banner_bb:free()
+            modal._banner_bb = nil
+        end
         if modal._banner_bb == nil then
             modal._banner_bb = false
             pcall(function()
@@ -807,25 +812,26 @@ function ReviewsModal:_paintBanner(banner)
                 local src = Repo.getCoverBB(banner.filepath)
                 if not src then return end
                 local sw, sh = src:getWidth(), src:getHeight()
-                local nh = math.max(banner.h, math.floor(sh * sz.w / sw))
-                local nw = math.max(sz.w, math.floor(sw * nh / sh))
+                -- scaled to cover the header: the wider of the two fits
+                local k = math.max(sz.w / sw, bh / sh)
+                local nw, nh = math.max(sz.w, math.ceil(sw * k)), math.max(bh, math.ceil(sh * k))
                 local RenderImage = require("ui/renderimage")
                 local scaled = RenderImage:scaleBlitBuffer(src, nw, nh, true)
-                local out = Blitbuffer.new(sz.w, banner.h, scaled:getType())
+                local out = Blitbuffer.new(sz.w, bh, Blitbuffer.TYPE_BB8)
                 -- (a band a third of the way down: below a cover's top
                 -- edge, through its picture)
-                local oy = math.max(0, math.min(nh - banner.h, math.floor((nh - banner.h) / 3)))
+                local oy = math.max(0, math.floor((nh - bh) / 3))
                 local ox = math.floor((nw - sz.w) / 2)
-                out:blitFrom(scaled, 0, 0, ox, oy, sz.w, banner.h)
+                out:blitFrom(scaled, 0, 0, ox, oy, sz.w, bh)
                 scaled:free()
-                out:lightenRect(0, 0, sz.w, banner.h, 0.35)
+                out:lightenRect(0, 0, sz.w, bh, 0.6)
                 modal._banner_bb = out
             end)
         end
         if modal._banner_bb then
-            bb:blitFrom(modal._banner_bb, x, y, 0, 0, sz.w, banner.h)
+            bb:blitFrom(modal._banner_bb, x, y, 0, 0, sz.w, bh)
         else
-            bb:paintRect(x, y, sz.w, banner.h, Blitbuffer.COLOR_GRAY_D)
+            bb:paintRect(x, y, sz.w, bh, Blitbuffer.COLOR_GRAY_E)
         end
         -- the window's rounded top corners, cut out of the banner
         local r = math.max(0, Space.radius.window - Size.border.window)
