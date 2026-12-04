@@ -155,6 +155,8 @@ local TabBar = InputContainer:extend{
                          -- band), its cells white on it; nil leaves it white
     pills       = nil,   -- true: each tab its own rounded pill, apart, the
                          -- active one filled (no frame, no baseline)
+    dim         = nil,   -- { [i] = true }: pill i greyed (pills only)
+    on_hold     = nil,   -- fn(i): a hold on pill i
 }
 
 function TabBar:init()
@@ -268,6 +270,7 @@ function TabBar:init()
     -- turns it into the switch (GitHub issue 361).
     self.ges_events = {
         TapTab = { GestureRange:new{ ges = "tap", range = self.dimen } },
+        HoldTab = { GestureRange:new{ ges = "hold", range = self.dimen } },
     }
 
     -- Per-tab focus cells for the modal's dpad FocusManager. Each is a virtual
@@ -307,10 +310,12 @@ function TabBar:paintTo(bb, x, y)
             local pw, ph = self._tab_w[i] - gap, self._row_h - Space.px(2)
             local r = math.floor(ph / 2)
             local on = i == self.active
+            local dim = self.dim and self.dim[i]
             bb:paintRoundedRect(tx, ty, pw, ph, on and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE, r)
-            if not on then bb:paintBorder(tx, ty, pw, ph, border, Blitbuffer.COLOR_BLACK, r) end
+            if not on then bb:paintBorder(tx, ty, pw, ph, border,
+                dim and Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_BLACK, r) end
             local was = tw.fgcolor
-            tw.fgcolor = on and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+            tw.fgcolor = on and Blitbuffer.COLOR_WHITE or (dim and Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_BLACK)
             tw:paintTo(bb, tx + math.floor((pw - tw:getSize().w) / 2), ty + math.floor((ph - tw:getSize().h) / 2))
             tw.fgcolor = was
             if self.focus_cells and self.focus_cells[i] then
@@ -417,6 +422,25 @@ function TabBar:paintTo(bb, x, y)
     end
 end
 
+-- (which pill a gesture is on: its index, or nil)
+function TabBar:_tabAt(ges)
+    if not (ges and ges.pos) then return nil end
+    local rel_x = ges.pos.x - self.dimen.x
+    local rel_y = ges.pos.y - self.dimen.y - self.top_pad
+    local row   = math.floor(rel_y / self._row_h) + 1
+    for i = 1, #self.tabs do
+        if self._tab_row[i] == row and rel_x >= self._tab_x[i] and rel_x < self._tab_x[i] + self._tab_w[i] then
+            return i
+        end
+    end
+end
+
+function TabBar:onHoldTab(_arg, ges)
+    local i = self:_tabAt(ges)
+    if i and self.on_hold then self.on_hold(i) return true end
+    return false
+end
+
 function TabBar:onTapTab(_arg, ges)
     if not (ges and ges.pos) then return false end
     local rel_x = ges.pos.x - self.dimen.x
@@ -459,9 +483,11 @@ local ReviewsModal = FocusManager:extend{
     no_footer  = nil,   -- true: no footer keys at all (closed with the ×)
     pill_tabs  = nil,   -- true: the tabs as separate rounded pills
     no_band    = nil,   -- true: no grey ground under the header (it has a banner)
-    binder     = nil,   -- { tabs = { { glyph = s|fn(), on_tap = fn() }, ... } }:
-                        -- a ring binder -- rings down the left edge, index
-                        -- tabs coming out of the right side (_binderWrap)
+    binder     = nil,   -- { glyphs = { [tab id] = glyph } }: a stack of pages,
+                        -- the window's tabs as index tabs coming out of their
+                        -- right side (_binderWrap)
+    action_pills = nil, -- { { label, on_tap, on_hold, dim }, ... }: with the
+                        -- binder, a row of action pills where the tab strip was
     on_close   = nil,   -- optional callback fired once when the modal is
                         -- genuinely dismissed (NOT on Refresh, which reopens).
                         -- Used to return to the caller (e.g. the book menu)
@@ -798,14 +824,14 @@ end
 -- (freed after paint); a reused header would paint garbage on the next layout.
 -- The stack of pages (opts.binder): the window's frame is the top page of
 -- a stack of rounded pages, the ones under it showing a little down and to
--- the right, and each binder.tabs entry is an index tab coming out of the
--- right side of its own page (the first from the top page, the next from
--- the page under it...): its glyph (a string, or a function giving it, asked
--- at each paint); a tap runs on_tap and repaints the tab.
+-- the right, and each of the window's (shown) tabs is an index tab coming
+-- out of the right side of its own page -- the first from the top page, the
+-- next from the page under it... -- with its glyph (binder.glyphs[id]) over
+-- its label; the open one filled black. A tap opens that tab.
 local function binderSizes()
     return {
-        tab_w    = Screen:scaleBySize(44),   -- how far a tab comes out
-        tab_h    = Screen:scaleBySize(66),
+        tab_w    = Screen:scaleBySize(60),   -- how far a tab comes out
+        tab_h    = Screen:scaleBySize(70),
         tab_gap  = Screen:scaleBySize(10),
         tab_r    = Screen:scaleBySize(10),
         page_off = Screen:scaleBySize(6),    -- each page under the top one, down and right
@@ -836,22 +862,45 @@ function ReviewsModal:_binderWrap(frame)
     local fw, fh = fsz.w, fsz.h
     local line = math.max(2, Size.border.window)
     local radius = self:_radius()
-    local tabs = self.binder.tabs or {}
+    local modal = self
+    local tabs = {}
+    for _k, i in ipairs(self:_visibleTabs()) do
+        local t = self._tabs[i]
+        tabs[#tabs + 1] = {
+            glyph = (self.binder.glyphs or {})[t.id],
+            label = t.label,
+            active = function() return modal:_stripPlace(modal._active_tab) == _k end,
+            on_tap = function() modal:_switchTab(i) end,
+        }
+    end
     local n_pages = math.max(3, #tabs)
     local tab_y0 = (self._header_widget and math.floor(self._header_widget:getSize().h * 0.3)) or Screen:scaleBySize(40)
     local function makeTab(spec)
         local tab = InputContainer:new{ dimen = Geom:new{ w = b.tab_w + b.tab_r, h = b.tab_h } }
-        local face = BFont:getFace("symbols", 22)
+        local face = BFont:getFace("symbols", 20)
+        local lface = BFont:getFace("cfont", 9)
         function tab:paintTo(bb, x, y)
             self.dimen.x, self.dimen.y = x, y
+            local on = spec.active and spec.active()
+            local ink = on and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
             -- (it starts tab_r under its page, so its inner corners hide)
-            bb:paintRoundedRect(x, y, b.tab_w + b.tab_r, b.tab_h, Blitbuffer.COLOR_WHITE, b.tab_r)
+            bb:paintRoundedRect(x, y, b.tab_w + b.tab_r, b.tab_h, on and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE, b.tab_r)
             bb:paintBorder(x, y, b.tab_w + b.tab_r, b.tab_h, line, Blitbuffer.COLOR_BLACK, b.tab_r)
             local g = type(spec.glyph) == "function" and spec.glyph() or spec.glyph
-            local tw = TextWidget:new{ text = g or "", face = face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
-            local tsz = tw:getSize()
-            tw:paintTo(bb, x + b.tab_r + math.floor((b.tab_w - tsz.w) / 2), y + math.floor((b.tab_h - tsz.h) / 2))
-            tw:free()
+            local gw = g and TextWidget:new{ text = g, face = face, bold = true, fgcolor = ink } or nil
+            local lw = spec.label and TextWidget:new{ text = spec.label, face = lface, fgcolor = ink,
+                max_width = b.tab_w - Screen:scaleBySize(4) } or nil
+            local gh = gw and gw:getSize().h or 0
+            local lh = lw and lw:getSize().h or 0
+            local ty = y + math.floor((b.tab_h - gh - lh) / 2)
+            if gw then
+                gw:paintTo(bb, x + b.tab_r + math.floor((b.tab_w - gw:getSize().w) / 2), ty)
+                gw:free()
+            end
+            if lw then
+                lw:paintTo(bb, x + b.tab_r + math.floor((b.tab_w - lw:getSize().w) / 2), ty + gh)
+                lw:free()
+            end
         end
         -- (taps only on the part that shows)
         tab.ges_events = { TapTab = { GestureRange:new{ ges = "tap", range = function()
@@ -920,7 +969,6 @@ function ReviewsModal:_binderWrap(frame)
     kids[#kids + 1] = frame
     kids.dimen = Geom:new{ w = fw + (n_pages - 1) * b.page_off + b.tab_w, h = fh + (n_pages - 1) * b.page_off }
     local group = OverlapGroup:new(kids)
-    local modal = self
     local paint = group.paintTo
     group.paintTo = function(g, bb, x, y)
         modal._binder_rect = Geom:new{ x = x, y = y, w = g.dimen.w, h = g.dimen.h }
@@ -1468,6 +1516,24 @@ function ReviewsModal:_stripPlace(i)
 end
 
 function ReviewsModal:_buildTabRow()
+    if self.action_pills then
+        -- (the binder: its index tabs switch the pages; this row is the
+        -- caller's action pills -- { label, on_tap, on_hold, dim } each)
+        local acts = self.action_pills
+        if #acts == 0 then return nil end
+        local labels, dim = {}, {}
+        for k, a in ipairs(acts) do labels[k] = a.label; dim[k] = a.dim or nil end
+        local label_scale = tonumber(Store.read(TAB_LABEL_FONT_KEY, 100)) or 100
+        local row = TabBar:new{
+            tabs = labels, active = 0, width = self.width, left_inset = self._side_pad,
+            font_size = TAB_LABEL_FONT_BASE * label_scale / 100,
+            pills = true, dim = dim,
+            on_select = function(k) acts[k].on_tap() end,
+            on_hold = function(k) if acts[k].on_hold then acts[k].on_hold() end end,
+        }
+        row.is_actions = true
+        return row
+    end
     local visible = self:_visibleTabs()
     if #visible < 2 then return nil end
     local labels = {}
@@ -1535,7 +1601,7 @@ function ReviewsModal:_switchTab(i)
     -- before anything reads self.font_size below.
     self.font_size = self:_readFontSize()
     local tab = self._tabs[i]
-    if self._tab_row then
+    if self._tab_row and not self._tab_row.is_actions then
         self._tab_row.active = self:_stripPlace(i)
         self._tab_row.active_dark = tab and tab.dark_body or false
     end

@@ -21336,8 +21336,8 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         bold  = mtitle_bold,
         -- Title wraps before the top-right bookmark link (bm_reserve = 0
         -- when there's no link, so this is the full width otherwise).
-        -- (and before the Hardcover download key beside it, in the banner)
-        width = text_w - bm_reserve - ((banner_mode and opts.hc_download) and Screen:scaleBySize(48) or 0),
+        -- (and before the heart and pencil keys beside it, in the banner)
+        width = text_w - bm_reserve - ((banner_mode and (opts.favorite or opts.on_cover)) and Screen:scaleBySize(96) or 0),
     }
     top_stack[#top_stack + 1] = title_box
     if book.author and book.author ~= "" then
@@ -21770,10 +21770,10 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         -- header's background, down behind the tab pills (the window paints
         -- it: result._banner), and everything sits on it, drawn straight
         -- onto it: ☰ (the reading status) at the top left (the window's ×
-        -- at the top right), the title with the Hardcover download key
-        -- beside it, its lines, then how far in as a wave right across the
-        -- foot. The favourite, Hardcover and cover keys are the window's
-        -- stack-of-pages tabs.
+        -- at the top right), the title with the favourite heart and the
+        -- cover pencil beside it, its lines, then how far in as a wave right
+        -- across the foot. (The window's tabs come out of its stack of
+        -- pages; its Hardcover pills sit under the header.)
         local OverlapGroup = require("ui/widget/overlapgroup")
         -- a key on the cover: a large, heavy glyph, no ground of its own
         local function plainKey(glyph_text, color)
@@ -21817,16 +21817,36 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         end
         text_tap.onHold = function() previewCover() return true end
         local mid_kids = { text_tap }
-        if opts.hc_download then
-            -- the book's details from Hardcover: grey once it has them (a
-            -- tap then does nothing); held, the editions to take them from
-            local dl = opts.hc_download
-            local dkey = plainKey("\xEE\xA3\x99", dl.has and Blitbuffer.COLOR_GRAY_9 or nil) -- download
-            dkey.onTap = function() if not dl.has then dl.run(false) end return true end
-            dkey.onHold = function() dl.run(true) return true end
-            dkey.overlap_offset = { header_w - dkey:getSize().w, 0 }
-            mid_kids[#mid_kids + 1] = dkey
-            fav_badge = dkey
+        -- beside the title, at its right: the favourite heart, then the
+        -- pencil (change the cover)
+        local kx = header_w
+        if opts.on_cover then
+            local pkey = plainKey("\xEE\xAB\xAA") -- nf-md-pencil
+            pkey.onTap = function() opts.on_cover() return true end
+            kx = kx - pkey:getSize().w
+            pkey.overlap_offset = { kx, 0 }
+            mid_kids[#mid_kids + 1] = pkey
+            pencil = pkey
+        end
+        if opts.favorite then
+            local fav = opts.favorite
+            local hkey = plainKey(BookshelfWidget._favoriteGlyph(fav.on))
+            hkey.onTap = function()
+                local icon = hkey[1][1]
+                icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
+                local box = hkey[1]
+                if box.dimen then
+                    UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
+                    UIManager:setDirty(nil, "fast", box.dimen)
+                    UIManager:forceRePaint()
+                end
+                UIManager:nextTick(fav.toggle)
+                return true
+            end
+            kx = kx - hkey:getSize().w
+            hkey.overlap_offset = { kx, 0 }
+            mid_kids[#mid_kids + 1] = hkey
+            fav_badge = hkey
         end
         mid_kids.dimen = Geom:new{ w = header_w, h = tsz.h }
         local mid = OverlapGroup:new(mid_kids)
@@ -23190,20 +23210,7 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
         end
     end
 
-    -- (ShelfTechUI) The book's details from Hardcover, signed in there.
-    do
-        local okH, HC = pcall(require, "bos_hardcover")
-        if okH and HC.signedIn() and book.filepath and not book.is_remote then
-            tile_specs[#tile_specs + 1] = { id = "hardcover_details", text = _("Details from Hardcover"),
-                icon = "\xEE\xB4\xBE", -- cloud-sync
-                callback = function()
-                    closeModal()
-                    local a = book.authors or book.author
-                    if type(a) == "table" then a = a[1] end
-                    require("bos_hardcover_meta").run(book.filepath, { title = book.title, author = a })
-                end }
-        end
-    end
+    -- (The book's details from Hardcover: the window's "Get details" pill.)
     -- A record from a device library (Kindle #355, Kobo) is not a file the user
     -- put on the device: its path is the reader's own library entry, or a
     -- generated conversion of one. Delete would really remove the book from the
@@ -25182,8 +25189,9 @@ function BookshelfWidget:_showBookDetail(book, opts)
         active_tab = desc_idx
     end
 
-    -- The header's download key: the book's details from Hardcover (signed
-    -- in), grey once taken; held, a list of editions to take them from.
+    -- The "Get details" pill: the book's details from Hardcover (signed in),
+    -- picked from Hardcover's matches; grey once taken; held, the edition
+    -- too.
     local hc_download
     do
         local okH2, HC2 = pcall(require, "bos_hardcover")
@@ -25196,7 +25204,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
                     UIManager:nextTick(function()
                         local a = book.authors or book.author
                         if type(a) == "table" then a = a[1] end
-                        Meta.run(book.filepath, { title = book.title, author = a }, { edition = edition })
+                        Meta.run(book.filepath, { title = book.title, author = a }, { pick = true, edition = edition })
                     end)
                 end,
             }
@@ -25210,7 +25218,6 @@ function BookshelfWidget:_showBookDetail(book, opts)
         -- no footer keys (Open / Close): the × closes, the cover opens the
         -- book; the tabs are pills
         no_footer  = true,
-        pill_tabs  = true,
         no_band    = true,
         -- Flush the deferred genre-source invalidation (see
         -- genre_source_changed above) before the caller's own on_close --
@@ -25281,7 +25288,20 @@ function BookshelfWidget:_showBookDetail(book, opts)
                     self:_openBook(book)
                     if modal and not modal._dismissed then modal:onClose() end
                 end,
-                hc_download = hc_download,
+                favorite = {
+                    on = self:_isFavorite(book.filepath),
+                    toggle = function()
+                        self:_setFavorite(book.filepath, not self:_isFavorite(book.filepath))
+                        if modal and not modal._dismissed then
+                            modal:dropHeader()
+                            modal:rebuildTab()
+                        end
+                        UIManager:nextTick(function() self:_rebuild(); UIManager:setDirty(self, "ui") end)
+                    end,
+                },
+                on_cover = function()
+                    if modal and modal.openHiddenTab then modal:openHiddenTab("cover") end
+                end,
                 status = {
                     pick = function()
                         if modal and not modal._dismissed then
@@ -25297,30 +25317,33 @@ function BookshelfWidget:_showBookDetail(book, opts)
     -- The description-source choice (Embedded vs Hardcover) persists via the
     -- About tab's on_source_close (fired by the modal on dismiss).
 
-    -- A stack of pages, an index tab coming out of each page's right side --
-    -- the favourite mark (filled when it is one) on the top page, the book on
-    -- Hardcover (while Hardcover is in use), and the cover picker.
+    -- A stack of pages, the window's tabs (About, Highlights, Edit) coming
+    -- out of their right side as index tabs; under the header, pills for the
+    -- book on Hardcover and its details from there (while Hardcover is in
+    -- use).
+    args.binder = { glyphs = {
+        description = "\xEE\xA7\xBC", -- nf-md-information-outline
+        highlights  = "\xEE\xB5\x91", -- nf-md-marker
+        edit        = "\xEE\xB4\xAD", -- nf-md-tune
+    } }
     local okH, SHC = pcall(require, "bos_hardcover")
     local hc_on = okH and SHC.get("tab_hidden") ~= true and not (book.is_kindle or book.is_kobo)
-    local btabs = {
-        { glyph = function() return BookshelfWidget._favoriteGlyph(self:_isFavorite(book.filepath)) end,
-          on_tap = function()
-              self:_setFavorite(book.filepath, not self:_isFavorite(book.filepath))
-              UIManager:nextTick(function() self:_rebuild(); UIManager:setDirty(self, "ui") end)
-          end },
-    }
+    local pills = {}
     if hc_on then
-        btabs[#btabs + 1] = { glyph = "\xEE\x8A\x8A", -- nf-md-book-open: the book's page there
+        pills[#pills + 1] = { label = "Hardcover", -- (a name: not translated)
             on_tap = function()
                 if modal then modal:onClose() end
                 UIManager:nextTick(function() require("bos_hardcover_ui").openForFile(book) end)
             end }
     end
-    btabs[#btabs + 1] = { glyph = "\xEE\xAB\xAA", -- nf-md-pencil: the cover picker
-        on_tap = function()
-            if modal and modal.openHiddenTab then modal:openHiddenTab("cover") end
-        end }
-    args.binder = { tabs = btabs }
+    if hc_download then
+        pills[#pills + 1] = { label = _("Get details"), dim = hc_download.has,
+            -- (a tap: choose the matching book from Hardcover's search;
+            -- held: and then its edition)
+            on_tap = function() hc_download.run(false) end,
+            on_hold = function() hc_download.run(true) end }
+    end
+    args.action_pills = pills
 
     local ReviewsModal = require("lib/bookshelf_reviews_modal")
     modal = ReviewsModal:new(args)

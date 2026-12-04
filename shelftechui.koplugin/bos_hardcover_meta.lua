@@ -158,7 +158,12 @@ local function offer(file, d, sure)
         end
         -- (a book that wasn't linked: it is now, it's been said to be this one)
         local HC = require("bos_hardcover")
-        local link = HC.linkFor(file) or { id = d.id, title = d.title, author = d.authors and d.authors[1], pages = d.pages }
+        local link = HC.linkFor(file)
+        if not link or link.id ~= d.id then
+            -- (another book picked than the one it was linked to: linked to
+            -- this one now)
+            link = { id = d.id, title = d.title, author = d.authors and d.authors[1], pages = d.pages }
+        end
         -- (noted: the book window's download key greys out once it has them)
         link.details_at, link.edition = os.time(), d.edition or link.edition
         HC.setLink(file, link)
@@ -233,8 +238,70 @@ local function chooseEdition(file, id, sure, msg)
     end)
 end
 
+--- Hardcover's matches for a search, to pick the book from (the one the
+--- file is linked to ticked); "Search for something else…" types another.
+--- pick(id) with the chosen one.
+local function chooseBook(file, query, msg, pick)
+    local HC = require("bos_hardcover")
+    HC.search(query, function(list, why)
+        UIManager:close(msg)
+        local linked = (HC.linkFor(file) or {}).id
+        local items = {}
+        for _i, b in ipairs(list or {}) do
+            local bits = {}
+            for _j, v in ipairs({ b.author, b.year and tostring(b.year), b.pages and T(_("%1 pages"), b.pages) }) do
+                if v and v ~= "" then bits[#bits + 1] = v end
+            end
+            items[#items + 1] = {
+                text = (b.id == linked and "\u{2713} " or "") .. (b.title or "?")
+                    .. (#bits > 0 and ("  —  " .. table.concat(bits, " · ")) or ""),
+                callback = function() pick(b.id) end,
+            }
+        end
+        items[#items + 1] = { text = _("Search for something else…"), callback = function()
+            local InputDialog = require("ui/widget/inputdialog")
+            local dlg
+            dlg = InputDialog:new{
+                title = _("Search Hardcover"),
+                input = query,
+                buttons = { {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                    { text = _("Search"), is_enter_default = true, callback = function()
+                        local q = dlg:getInputText()
+                        UIManager:close(dlg)
+                        local wait = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
+                        UIManager:show(wait)
+                        chooseBook(file, q, wait, pick)
+                    end },
+                } },
+            }
+            UIManager:show(dlg)
+            dlg:onShowKeyboard()
+        end }
+        if not list and why then info(why, 4) end
+        local Menu = require("ui/widget/menu")
+        local Screen = require("device").screen
+        local menu
+        menu = Menu:new{
+            title = _("Which book on Hardcover?"),
+            item_table = items,
+            width = Screen:getWidth(), height = Screen:getHeight(),
+            covers_fullscreen = true, is_borderless = true, is_popout = false,
+            items_max_lines = 2,
+            onMenuSelect = function(_self, item)
+                UIManager:close(menu)
+                item.callback()
+                return true
+            end,
+        }
+        UIManager:show(menu)
+    end)
+end
+
 --- Find the book on Hardcover and offer its details for `file`. With
---- opts.edition, the book's editions are listed first, to take one's.
+--- opts.pick, Hardcover's matches are listed to pick the book from (even
+--- when the file is linked already); with opts.edition, the book's
+--- editions are listed then, to take one's.
 function M.run(file, hint, opts)
     local HC = require("bos_hardcover")
     if not HC.signedIn() then
@@ -251,7 +318,7 @@ function M.run(file, hint, opts)
         end)
     end
     local link = HC.linkFor(file)
-    if link and link.id then return got(link.id, true) end
+    if link and link.id and not (opts and opts.pick) then return got(link.id, true) end
     hint = hint or {}
     local props = currentProps(file)
     local stem = (file:match("([^/]+)$") or ""):gsub("%.[^.]+$", "")
@@ -264,6 +331,15 @@ function M.run(file, hint, opts)
     -- ("Melville, Herman" → "Herman Melville")
     local last, first = author:match("^([^,]+),%s*(.+)$")
     if last then author = first .. " " .. last end
+    if opts and opts.pick then
+        local query = (title .. " " .. author):gsub("%s+$", "")
+        return chooseBook(file, query, msg, function(id)
+            local wait = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
+            UIManager:show(wait)
+            msg = wait
+            got(id, true)
+        end)
+    end
     HC.match(title, author, function(hb, sure)
         if not hb then
             UIManager:close(msg)

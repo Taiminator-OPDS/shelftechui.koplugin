@@ -2,6 +2,14 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.39.0
+
+- Book window: the tabs and the keys swapped places.
+  - About, Highlights and Edit are now the index tabs coming out of the stack of pages (an icon over the name; the open one filled black).
+  - Under the header, pills: Hardcover (the book's page there) and Get details (its details from Hardcover; grey once it has them).
+  - The favourite heart and the change-cover pencil sit beside the title.
+- Get details lets you pick the book: Hardcover's matches for the title and author are listed (the one it's linked to ticked), with "Search for something else…" to type another search. Hold the pill to pick an edition as well. Picking a different book links the file to it. (The Edit tab's "Details from Hardcover" card is gone: the pill does it.)
+
 ## 1.38.2
 
 - Book window: the binder rings are gone; it's a stack of pages, and each side tab comes out of its own page (the heart from the top page, Hardcover from the one under it, the cover pencil from the bottom one).
