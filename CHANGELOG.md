@@ -2,6 +2,17 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.37.0
+
+- Book window (hold a book), redesigned:
+  - The book's own cover runs across the top of the header as a banner, with the cover card overlapping its lower edge (like a profile banner).
+  - Round keys on the banner: ☰ at the top left opens the reading status (Unopened, Reading, On hold, Finished), × at the top right closes.
+  - On the cover card: a pencil at the top right changes the cover, the favourite heart at the bottom right toggles it. Tap the cover to open the book; hold it to see the cover full screen.
+  - How far in is a wave across the whole header, ending at a dot.
+  - The About, Highlights and Edit tabs are pills.
+  - No Open and Close keys at the bottom any more.
+- Transfer card: the grey section fills are gone. The sections, the QR square and the keys are white with thin outlines, and keep their rounded corners.
+
 ## 1.36.0
 
 - Book window (hold a book):

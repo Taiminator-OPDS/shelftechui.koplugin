@@ -479,23 +479,24 @@ function M.show()
     local starting = not M.isRunning()
 
     local qr_cache = {}
-    -- The card's look (Material-like, in e-ink greys): each part of it in its
-    -- own rounded box -- the state with its switch, the QR code in a square
-    -- of its own beside the address and code, the help line, the settings
-    -- -- and keys as rounded pills.
-    local Blitbuffer = require("ffi/blitbuffer")
-    local TONE = Blitbuffer.COLOR_GRAY_E      -- a section's fill
+    -- The card's look (Material-like): each part of it in its own rounded,
+    -- outlined box on white -- the state with its switch, the QR code in a
+    -- square of its own beside the address and code, the help line, the
+    -- settings -- and keys as rounded pills.
     local R = S(18)                           -- a section's corners
+    local LINE = math.max(1, S(1))
     local function box(bb, x, y, w, h, opts)
         opts = opts or {}
         local r = math.min(opts.r or R, math.floor(math.min(w, h) / 2))
-        bb:paintRoundedRect(x, y, w, h, opts.fill or TONE, r)
-        if opts.border then bb:paintBorder(x, y, w, h, opts.border, opts.color or BLACK, r) end
+        bb:paintRoundedRect(x, y, w, h, opts.fill or WHITE, r)
+        local bw = opts.border
+        if bw == nil then bw = LINE end
+        if bw then bb:paintBorder(x, y, w, h, bw, opts.color or BLACK, r) end
     end
     -- a pill key: filled (the main action) or outlined; returns its rect
     local function pill(bb, x, y, w, h, text, filled)
         box(bb, x, y, w, h, { r = math.floor(h / 2), fill = filled and BLACK or WHITE,
-            border = (not filled) and math.max(1, S(2)) or nil })
+            border = (not filled) and math.max(1, S(2)) or false })
         Look.label(bb, text, x, y, w, h, 12, { align = "center", color = filled and WHITE or BLACK })
         return Geom:new{ x = x, y = y, w = w, h = h }
     end
@@ -574,7 +575,7 @@ function M.show()
             box(bb, x, y, w, th)
             Look.label(bb, M.status, x + inset, y, w - 2 * inset, th, 10, { keep_case = true })
         else
-            box(bb, x, y, w, th, { fill = WHITE, border = math.max(1, S(1)) })
+            box(bb, x, y, w, th)
             local tip = on and (_("Phone can't open it? Same Wi-Fi, and any VPN off") .. "  \u{203A}")
                 or (_("A phone can't open it?") .. "  \u{203A}")
             Look.label(bb, tip, x + inset, y, w - 2 * inset, th, 10, { color = Look.GRAY })

@@ -106,9 +106,11 @@ function Page:paintCard(bb)
     Look.label(bb, tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE, inner - kw - S(20), hh, 15, { bold = true })
     local kx = r.x + r.w - kw - S(10)
     if self.card.radius then
-        -- (× on a round grey button, as the rest of a rounded card's keys)
+        -- (× on a round outlined key, as the rest of a rounded card's keys)
         local d = S(34)
-        bb:paintRoundedRect(kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2), d, d, Blitbuffer.COLOR_GRAY_E, math.floor(d / 2))
+        local bx, by = kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2)
+        bb:paintRoundedRect(bx, by, d, d, WHITE, math.floor(d / 2))
+        bb:paintBorder(bx, by, d, d, math.max(1, S(1)), BLACK, math.floor(d / 2))
     end
     Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
     self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)

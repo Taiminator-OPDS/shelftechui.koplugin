@@ -153,6 +153,8 @@ local TabBar = InputContainer:extend{
     on_select   = nil,
     band        = nil,   -- a colour: the strip's ground (the book menu's header
                          -- band), its cells white on it; nil leaves it white
+    pills       = nil,   -- true: each tab its own rounded pill, apart, the
+                         -- active one filled (no frame, no baseline)
 }
 
 function TabBar:init()
@@ -252,13 +254,14 @@ function TabBar:init()
         end
     end
     self._row_h  = label_h + 2 * self.pad_v
+    if self.pills then self._row_h = label_h + 2 * Space.px(9) end
     self.dimen = Geom:new{
         x = 0, y = 0,
         w = self.width,
         -- No trailing border: the baseline is drawn in the last row's bottom
         -- pixels, so the strip ends flush with it. An extra row here left a 1px
         -- white gap between the baseline and the body's heading bar.
-        h = self.top_pad + self._n_rows * self._row_h,
+        h = self.top_pad + self._n_rows * self._row_h + (self.pills and Space.px(8) or 0),
     }
     -- On every device, not only touch ones: on a keys-only device Press on a
     -- focused tab arrives as FocusManager's synthetic tap, and this is what
@@ -292,6 +295,35 @@ function TabBar:paintTo(bb, x, y)
     local border  = self.border
     local sep_w   = self.sep_w
     local box_top = y + self.top_pad
+
+    if self.pills then
+        -- Pills: each tab's cell narrowed by a gap and drawn as a rounded
+        -- pill -- outlined, or filled black with a white label when active.
+        if self.band then bb:paintRect(x, y, self.dimen.w, self.dimen.h, self.band) end
+        local gap = Space.px(10)
+        for i, tw in ipairs(self._labels) do
+            local tx = x + self._tab_x[i] + math.floor(gap / 2)
+            local ty = box_top + (self._tab_row[i] - 1) * self._row_h
+            local pw, ph = self._tab_w[i] - gap, self._row_h - Space.px(2)
+            local r = math.floor(ph / 2)
+            local on = i == self.active
+            bb:paintRoundedRect(tx, ty, pw, ph, on and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE, r)
+            if not on then bb:paintBorder(tx, ty, pw, ph, border, Blitbuffer.COLOR_BLACK, r) end
+            local was = tw.fgcolor
+            tw.fgcolor = on and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK
+            tw:paintTo(bb, tx + math.floor((pw - tw:getSize().w) / 2), ty + math.floor((ph - tw:getSize().h) / 2))
+            tw.fgcolor = was
+            if self.focus_cells and self.focus_cells[i] then
+                self.focus_cells[i].dimen = Geom:new{ x = tx, y = ty, w = pw, h = ph }
+            end
+            if self._focused_idx == i then
+                local Kit = require("lib/bookshelf_popup_kit")
+                Kit.invertRing(bb, tx + Space.px(3), ty + Space.px(3), pw - Space.px(6), ph - Space.px(6),
+                    Kit.focusWidth(), r)
+            end
+        end
+        return
+    end
 
     -- On a band: its ground down to the baseline, and each cell white, so the
     -- labels and the inverted active cell read as before.
@@ -424,6 +456,9 @@ local ReviewsModal = FocusManager:extend{
     on_refresh = nil,   -- optional callback fired by the Refresh button
     on_open    = nil,   -- optional; wires an "Open" footer button (opens the book)
     no_zoom    = nil,   -- true: no font-size keys (tabs give their own font_size)
+    no_footer  = nil,   -- true: no footer keys at all (closed with the ×)
+    pill_tabs  = nil,   -- true: the tabs as separate rounded pills
+    no_band    = nil,   -- true: no grey ground under the header (it has a banner)
     on_close   = nil,   -- optional callback fired once when the modal is
                         -- genuinely dismissed (NOT on Refresh, which reopens).
                         -- Used to return to the caller (e.g. the book menu)
@@ -443,7 +478,7 @@ function ReviewsModal:init()
     -- The header band: with a cover header (the book menu), the header and
     -- the tabs sit on a light grey, a shade darker than the strips some tabs
     -- open with (STRIP_BG, 0xEE), so the two read apart (maintainer).
-    self._band = self.header_builder and Blitbuffer.COLOR_GRAY_D or nil
+    self._band = (self.header_builder and not self.no_band) and Blitbuffer.COLOR_GRAY_D or nil
 
     -- Source tabs (e.g. File vs Hardcover description). Only meaningful with 2+.
     self._tabs = (type(self.tabs) == "table" and #self.tabs > 0) and self.tabs or nil
@@ -729,6 +764,13 @@ end
 -- Build a FRESH footer ButtonTable (zoom -/+, Close, optional Refresh) from the
 -- stored row spec. Fresh each assemble so its focus layout survives merging.
 function ReviewsModal:_buildButtons()
+    if self.no_footer then
+        -- (a little room under the body instead, and nothing to focus)
+        local VerticalSpan = require("ui/widget/verticalspan")
+        local sp = VerticalSpan:new{ width = Space.px(10) }
+        self._footer_buttons = nil
+        return sp
+    end
     local bt = ButtonTable:new{
         width       = self.width,
         buttons     = require("lib/bookshelf_popup_kit").uiFontButtons({ self._button_row }),
@@ -747,6 +789,57 @@ end
 -- Build a FRESH book-detail header (cover + metadata) inset by the header pads,
 -- or nil if no header_builder. Fresh each call because the cover bb is one-shot
 -- (freed after paint); a reused header would paint garbage on the next layout.
+-- The header's banner: the book's cover scaled to the header's width, its
+-- middle band of banner.h shown, lightened so the keys and card over it
+-- read, the window's top corners rounded off it. Made once, on first paint,
+-- kept (freed with the window); the header's ground below it is white.
+function ReviewsModal:_paintBanner(banner)
+    local hw = self._header_widget
+    local paint = hw.paintTo
+    local modal = self
+    hw.paintTo = function(w, bb, x, y)
+        local sz = w:getSize()
+        bb:paintRect(x, y, sz.w, sz.h, Blitbuffer.COLOR_WHITE)
+        if modal._banner_bb == nil then
+            modal._banner_bb = false
+            pcall(function()
+                local Repo = require("lib/bookshelf_book_repository")
+                local src = Repo.getCoverBB(banner.filepath)
+                if not src then return end
+                local sw, sh = src:getWidth(), src:getHeight()
+                local nh = math.max(banner.h, math.floor(sh * sz.w / sw))
+                local nw = math.max(sz.w, math.floor(sw * nh / sh))
+                local RenderImage = require("ui/renderimage")
+                local scaled = RenderImage:scaleBlitBuffer(src, nw, nh, true)
+                local out = Blitbuffer.new(sz.w, banner.h, scaled:getType())
+                -- (a band a third of the way down: below a cover's top
+                -- edge, through its picture)
+                local oy = math.max(0, math.min(nh - banner.h, math.floor((nh - banner.h) / 3)))
+                local ox = math.floor((nw - sz.w) / 2)
+                out:blitFrom(scaled, 0, 0, ox, oy, sz.w, banner.h)
+                scaled:free()
+                out:lightenRect(0, 0, sz.w, banner.h, 0.35)
+                modal._banner_bb = out
+            end)
+        end
+        if modal._banner_bb then
+            bb:blitFrom(modal._banner_bb, x, y, 0, 0, sz.w, banner.h)
+        else
+            bb:paintRect(x, y, sz.w, banner.h, Blitbuffer.COLOR_GRAY_D)
+        end
+        -- the window's rounded top corners, cut out of the banner
+        local r = math.max(0, Space.radius.window - Size.border.window)
+        for j = 0, r - 1 do
+            local dx = r - math.floor(math.sqrt(r * r - (r - j) * (r - j)) + 0.5)
+            if dx > 0 then
+                bb:paintRect(x, y + j, dx, 1, Blitbuffer.COLOR_WHITE)
+                bb:paintRect(x + sz.w - dx, y + j, dx, 1, Blitbuffer.COLOR_WHITE)
+            end
+        end
+        return paint(w, bb, x, y)
+    end
+end
+
 function ReviewsModal:_buildHeader()
     if not self.header_builder then return nil end
     -- Cache the header for the modal's lifetime. The cover/title/metadata don't
@@ -763,12 +856,16 @@ function ReviewsModal:_buildHeader()
     -- The header's cover frame (stamps its painted dimen): the Open button
     -- flexes it open as feedback while the document loads.
     self._header_cover = inner._cover_thumb
+    -- inner._banner = { filepath, h }: the book's cover painted across the
+    -- header's top as a banner (below), the header's own content from the
+    -- very top (its keys and the cover card sit over the banner)
+    local banner = inner._banner
     local frame = FrameContainer:new{
         bordersize     = 0,
         margin         = 0,
         padding_left   = pad,
         padding_right  = pad,
-        padding_top    = pad,
+        padding_top    = banner and 0 or pad,
         padding_bottom = Space.px(8),  -- tight to the tab bar below
         inner,
     }
@@ -792,12 +889,20 @@ function ReviewsModal:_buildHeader()
         IconWidget:new{ icon = "close", width = icon_size, height = icon_size,
             alpha = self._band and true or false },   -- on the band, not a white square (no == nil: cdata)
     }
+    if banner then
+        -- over the banner: a round white key, as the header's other keys
+        x_box.background = Blitbuffer.COLOR_WHITE
+        x_box.bordersize = Size.border.thin
+        x_box.padding = Screen:scaleBySize(5)
+        x_box.radius = math.floor((icon_size + 2 * Screen:scaleBySize(5) + 2 * Size.border.thin) / 2)
+        x_box[1].alpha = true
+    end
     local x_btn = InputContainer:new{
         dimen = Geom:new{ w = x_box:getSize().w, h = x_box:getSize().h }, x_box }
     x_btn.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = x_btn.dimen } } }
     x_btn.onTap = function() self:onClose(); return true end
     local hsize = frame:getSize()
-    x_btn.overlap_offset = { hsize.w - x_btn:getSize().w - side_m, top_m }
+    x_btn.overlap_offset = { hsize.w - x_btn:getSize().w - (banner and pad or side_m), banner and Space.px(8) or top_m }
     self._header_widget = OverlapGroup:new{
         dimen = Geom:new{ w = hsize.w, h = hsize.h },
         frame,
@@ -806,7 +911,9 @@ function ReviewsModal:_buildHeader()
     -- The header band (maintainer: it separates the header and tabs from the
     -- tab's page): its ground under the header, the window's top corners
     -- rounded as the window's are inside its border.
-    if self._band then
+    if banner then
+        self:_paintBanner(banner)
+    elseif self._band then
         local band, hw = self._band, self._header_widget
         local r = math.max(0, Space.radius.window - Size.border.window)
         local paint = hw.paintTo
@@ -1019,7 +1126,7 @@ function ReviewsModal:_assemble()
         self._tabrow_pos = #vg
     end
     vg[#vg + 1] = body
-    vg[#vg + 1] = self._button_separator
+    if not self.no_footer then vg[#vg + 1] = self._button_separator end
     vg[#vg + 1] = buttons
     self._vgroup = vg
     self.frame = FrameContainer:new{
@@ -1059,7 +1166,7 @@ function ReviewsModal:_assemble()
     -- The body's rows, for bringing a focused one into view in its scroll.
     self._body_rows = had_body and { from = body_start, to = #self.layout } or nil
     self._focus_scroll = type(body) == "table" and body.focus_scroll or nil
-    self:mergeLayoutInVertical(buttons)
+    if buttons.layout then self:mergeLayoutInVertical(buttons) end
     -- Default focus into the body when it has buttons (e.g. the Edit tab opens
     -- ready to act); otherwise the first row (tabs if present, else footer).
     local fy = had_body and body_start or 1
@@ -1232,6 +1339,7 @@ function ReviewsModal:_buildTabRow()
         font_size   = TAB_LABEL_FONT_BASE * label_scale / 100,
         on_select   = function(k) self:_switchTab(visible[k]) end,
         band        = self._band,
+        pills       = self.pill_tabs,
     }
 end
 
@@ -1345,7 +1453,11 @@ function ReviewsModal:onCloseWidget()
     -- Free the retained per-source description bodies (their MuPDF docs).
     self:_freeSourcedCache()
     -- The cached header kept its cover bb alive across repaints (non-disposable);
-    -- free it now that the popup is gone.
+    -- free it now that the popup is gone (and the banner made from it).
+    if self._banner_bb then
+        pcall(function() self._banner_bb:free() end)
+        self._banner_bb = nil
+    end
     if self._owned_cover_bb and self._owned_cover_bb.free then
         pcall(function() self._owned_cover_bb:free() end)
         self._owned_cover_bb = nil
