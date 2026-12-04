@@ -9,7 +9,7 @@ pages are built on it.
                         on_more = function(self, rect) ... end, on_swipe = function(self, dir) end }
     p:show()
 
-With `card = { h = <height> }` the page is a large card over what's under it
+With `card = { h = <height>, radius = <r> }` the page is a large card over what's under it
 (Home stays in view around it): a framed panel, its caption at the top left
 and × at the right; a tap outside it closes it. The draw function is the
 same: self.pad is the body's left edge, and w its width, wherever the card
@@ -89,13 +89,27 @@ function Page:paintCard(bb)
     -- keys are found before it)
     self:hit(Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }, function(p) p:onClose() end)
     self:hit(r, function() end)
-    bb:paintRect(r.x, r.y, r.w + Look.SHADOW, r.h + Look.SHADOW, WHITE)
-    Look.box(bb, r.x, r.y, r.w, r.h, { shadow = Look.SHADOW, border = Look.LINE })
+    if self.card.radius then
+        -- rounded (card.radius): a soft grey edge for its shadow, then the
+        -- white card with a thin line round it
+        local rad = self.card.radius
+        bb:paintRoundedRect(r.x + Look.SHADOW, r.y + Look.SHADOW, r.w, r.h, Blitbuffer.COLOR_GRAY_9, rad)
+        bb:paintRoundedRect(r.x, r.y, r.w, r.h, WHITE, rad)
+        bb:paintBorder(r.x, r.y, r.w, r.h, math.max(1, S(1)), BLACK, rad)
+    else
+        bb:paintRect(r.x, r.y, r.w + Look.SHADOW, r.h + Look.SHADOW, WHITE)
+        Look.box(bb, r.x, r.y, r.w, r.h, { shadow = Look.SHADOW, border = Look.LINE })
+    end
     local hh = Page.HEADER_H + S(8)
     local kw = S(44)
     local inner = r.w - Look.LINE * 2
     Look.label(bb, tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE, inner - kw - S(20), hh, 15, { bold = true })
-    local kx = r.x + r.w - kw - S(6)
+    local kx = r.x + r.w - kw - S(10)
+    if self.card.radius then
+        -- (× on a round grey button, as the rest of a rounded card's keys)
+        local d = S(34)
+        bb:paintRoundedRect(kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2), d, d, Blitbuffer.COLOR_GRAY_E, math.floor(d / 2))
+    end
     Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
     self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)
     if self.on_more then
@@ -104,7 +118,7 @@ function Page:paintCard(bb)
         self:hit(Geom:new{ x = mx - S(4), y = r.y, w = kw + S(4), h = hh },
             function(p) p.on_more(p, Geom:new{ x = mx, y = r.y, w = kw, h = hh }) end)
     end
-    bb:paintRect(r.x + S(12), r.y + hh, r.w - S(24), 1, Look.LIGHT or BLACK)
+    if not self.card.radius then bb:paintRect(r.x + S(12), r.y + hh, r.w - S(24), 1, Look.LIGHT or BLACK) end
     if self.draw then
         local ok, err = pcall(self.draw, self, bb, r.y + hh + S(14), r.w - S(40))
         if not ok then logger.warn("ShelfTechUI: page draw:", err) end

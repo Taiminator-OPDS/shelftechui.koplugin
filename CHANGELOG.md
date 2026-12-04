@@ -2,6 +2,15 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.36.0
+
+- Book window (hold a book):
+  - The zoom keys are gone. Each tab's text is now set to one comfortable size.
+  - The header is cleaner: title with the favourite heart, author, how far in and when last read, and the format and length. The reading status (Unopened · Reading · On hold · Finished) is a control right in the header; the file path and the file's size and date moved out (Book information still has them).
+  - It now remembers the tab per book: each book opens on the tab you last closed it on, and on About until then.
+- Transfer card restyled: rounded corners, the QR code in a white square of its own, and the state, connection, help and settings each in their own rounded box, with pill-shaped keys.
+- Wake check (1.35.0): after a 20-minute sleep Home drew in 0.65 s (it took about 10 s before), and plugging in USB no longer pauses.
+
 ## 1.35.0
 
 - Faster wake: after a long sleep, the Kindle's system services can take about ten seconds to answer, and Home froze that long waking up (and when a USB cable went in) because its status row asked them while drawing. The Wi-Fi switch and network name are now read in the background, and the battery level and charging state from the kernel's files, so nothing waits for them.

@@ -5337,7 +5337,7 @@ function BookshelfWidget:_buildHero(content_w, hero_cover_w, hero_cover_h, hero_
                 return true  -- suppress: no per-book menu in select mode
             end
             if not Gestures.on("top_panel_hold") then return true end
-            self:_showBookDetail(b, { active = "edit" })
+            self:_showBookDetail(b)
         end,
         on_description_tap = function(b)
             if not Gestures.on("description") then return end
@@ -6566,7 +6566,7 @@ function BookshelfWidget:_shelfCallbacks()
                 return true  -- suppress: no per-book menu in select mode
             end
             if not Gestures.on("book_hold") then return true end
-            bw:_showBookDetail(b, { active = "edit" })
+            bw:_showBookDetail(b)
         end,
         on_series_tap     = function(s) bw:_expandSeries(s) end,
         on_series_hold    = function(s) if Gestures.on("group_hold") then bw:_openGroupMenu(s, "series") end end,
@@ -13859,7 +13859,7 @@ function BookshelfWidget:onBSKbHold()
             or self:_currentHeroBook()
         if book then
             self:_clearDpadFocus()
-            self:_showBookDetail(book, { active = "edit" })
+            self:_showBookDetail(book)
         end
         return true
     end
@@ -13889,7 +13889,7 @@ function BookshelfWidget:onBSKbHold()
             -- menu while bulk-selecting — same as touch).
             if self._selection and self._selection:isActive() then return true end
             self:_clearDpadFocus()
-            self:_showBookDetail(item, { active = "edit" })
+            self:_showBookDetail(item)
         else
             -- Stack / folder. Selection-mode shows the Pin / Add /
             -- Remove dialog rather than the chip-pin menu — both end
@@ -21522,11 +21522,14 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     local size_str = _fmt_size(size_bytes)
     if size_str then meta_parts[#meta_parts + 1] = size_str end
     if rich then
+        -- (the window's header: what the book is, briefly -- the format and
+        -- its length; the file's size and date are Book information's)
+        meta_parts = {}
+        if book.format then meta_parts[#meta_parts + 1] = book.format end
         local pages = tonumber(book.page_count)  -- nil for un-rendered EPUBs
         if pages and pages > 0 then
             meta_parts[#meta_parts + 1] = T(_("%1 pages"), pages)
         end
-        if added_str then meta_parts[#meta_parts + 1] = _("Added") .. " " .. added_str end
     else
         if added_str then meta_parts[#meta_parts + 1] = _("Added") .. " " .. added_str end
         if last_str  then meta_parts[#meta_parts + 1] = _("Read") .. " " .. last_str end
@@ -21544,10 +21547,13 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         local pct, _st, _rating, page_count, page_num = Repo.readProgress(book.filepath)
         pct = tonumber(pct)
         local parts = {}
+        -- With the status control in the header (opts.status), the line
+        -- says only how far in and when: the control says the status.
+        local seg_shown = opts and opts.status
         if status == "complete" then
-            parts[#parts + 1] = _("Finished")
+            if not seg_shown then parts[#parts + 1] = _("Finished") end
         elseif status == "abandoned" then
-            parts[#parts + 1] = _("On hold")
+            if not seg_shown then parts[#parts + 1] = _("On hold") end
             if pct and pct > 0 then parts[#parts + 1] = T(_("%1% read"), math.floor(pct * 100 + 0.5)) end
             reading_pct = pct
         elseif pct and pct > 0 then
@@ -21560,22 +21566,24 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         elseif last_str and status ~= "new" then
             -- Opened, no progress yet: "Unopened" beside a last-read date
             -- said two things at once.
-            parts[#parts + 1] = _("Not started")
-        else
+            if not seg_shown then parts[#parts + 1] = _("Not started") end
+        elseif not seg_shown then
             parts[#parts + 1] = _("Unopened")
         end
         if last_str and status ~= "new" then
             parts[#parts + 1] = T(_("Last read %1"), last_str)
         end
-        local rface, rbold = BFont:getFace("cfont", 20, { bold = true })
-        top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
-        top_stack[#top_stack + 1] = TextBoxWidget_:new{
-            bgcolor = band,
-            text  = table.concat(parts, "  \xC2\xB7  "),  -- middle-dot
-            face  = rface,
-            bold  = rbold,
-            width = text_w,
-        }
+        local rface, rbold = BFont:getFace("cfont", seg_shown and 18 or 20, { bold = not seg_shown })
+        if #parts > 0 then
+            top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
+            top_stack[#top_stack + 1] = TextBoxWidget_:new{
+                bgcolor = band,
+                text  = table.concat(parts, "  \xC2\xB7  "),  -- middle-dot
+                face  = rface,
+                bold  = rbold,
+                width = text_w,
+            }
+        end
         if reading_pct then
             local ProgressWidget = require("ui/widget/progresswidget")
             top_stack[#top_stack + 1] = VerticalSpan_:new{ width = Space.px(6) }
@@ -21623,7 +21631,11 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         fname = shown
     end
     if rich then
-        top_stack[#top_stack + 1] = _icon_row("\xEF\x80\x96", fname, true)  -- U+F016 file
+        -- (the file's path is Book information's and the Folder tag's: the
+        -- window's header keeps to the book)
+        if not (opts and opts.status) then
+            top_stack[#top_stack + 1] = _icon_row("\xEF\x80\x96", fname, true)  -- U+F016 file
+        end
     else
         top_stack[#top_stack + 1] = TextBoxWidget_:new{
             bgcolor = band,
@@ -21647,6 +21659,12 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- pill_specs -- the collection-manager call site for instance
     -- passes nil because it doesn't want nav-into-self affordances.
     local pill_group = VerticalGroup_:new{ align = "left" }
+    -- The reading status control at the foot of the text column, level with
+    -- the cover's bottom (opts.status = { pick = fn(key) }: the window's).
+    if rich and opts.status then
+        local seg = self:_buildBookStatusSegment(book, text_w, 17, opts.status.pick)
+        if seg then pill_group[#pill_group + 1] = seg end
+    end
     if pill_specs and #pill_specs > 0 then
         local pill_face, pill_bold = BFont:getFace("cfont", 13, { bold = true })
         local pill_pad_h  = Space.padding.default  -- L/R inner padding
@@ -21812,7 +21830,7 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     -- tall enough to let flex_h collapse to zero. Only enforced when
     -- pills exist; pill-less headers (collection manager's manage
     -- mode etc.) don't pay the gap.
-    local has_pills = pill_specs and #pill_specs > 0
+    local has_pills = (pill_specs and #pill_specs > 0) or #pill_group > 0
     local min_gap   = has_pills and Space.padding.large or 0
     local target_h  = thumb_widget and thumb_h or (top_h + min_gap + fp_h)
     local flex_h    = math.max(min_gap, target_h - top_h - fp_h)
@@ -22823,6 +22841,28 @@ function BookshelfWidget._favoriteGlyph(on)
     return on and "\xEE\xA7\x90" or "\xEE\xA7\x94"                    -- heart / heart-outline
 end
 
+-- _buildBookStatusSegment(book, width, font_size, on_pick) -> seg, focus:
+-- the reading status as one segmented control (Unopened · Reading · On hold
+-- · Finished), the book window's header shows it under the title. It draws
+-- its own rounded outline and dividers. A pick is saved, then on_pick(key).
+function BookshelfWidget:_buildBookStatusSegment(book, width, font_size, on_pick)
+    local BookList = require("ui/widget/booklist")
+    local items = {
+        { label = _("Unopened"), key = "new" },
+        { label = _("Reading"),  key = "reading" },
+        { label = _("On hold"),  key = "abandoned" },
+        { label = _("Finished"), key = "complete" },
+    }
+    return PopupKit.segmented{
+        items = items, active = BookList.getBookStatus(book.filepath),
+        face = Font:getFace("cfont", font_size), width = width,
+        on_pick = function(key)
+            self:_commitBookStatus(book, key)
+            if on_pick then on_pick(key) end
+        end,
+    }
+end
+
 -- _buildBookEditTab(book, modal, avail_w, avail_h, part): the Edit tab --
 -- the book's actions (cards), then its Hardcover link. part "status": only
 -- the Reading status and Ratings sections, unscrolled (vg, focus_tables),
@@ -22916,8 +22956,6 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
             end
         end)
     end }
-
-    local BookList = require("ui/widget/booklist")
 
     -- ── Remove from history ──────────────────────────────────────────────────
     local remove_history = { text = _("Remove from history"), callback = function()
@@ -23186,32 +23224,7 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
         -- Reading status and Ratings: the About tab's (part "status"); the
         -- Edit tab starts at its Actions.
         if status_only then
-        -- 1. Reading status: one segmented control. It draws its own rounded
-        -- outline and dividers, so it closes on itself instead of leaning on
-        -- the frame edge or the next row to finish it (book popup redesign:
-        -- the old full-width button grid left lines that ended nowhere).
-        vg[#vg + 1] = heading(_("Reading status"))
-        do
-            local items = {
-                { label = _("Unopened"), key = "new" },
-                { label = _("Reading"),  key = "reading" },
-                { label = _("On hold"),  key = "abandoned" },
-                { label = _("Finished"), key = "complete" },
-            }
-            local seg, seg_focus = PopupKit.segmented{
-                items = items, active = BookList.getBookStatus(book.filepath),
-                face = Font:getFace("cfont", font_size), width = content_w - 2 * inset,
-                on_pick = function(key)
-                    bw:_commitBookStatus(book, key)
-                    -- The header's reading line says the status too.
-                    if modal and modal.dropHeader then modal:dropHeader() end
-                    refreshInPlace()
-                end,
-            }
-            focus_tables[#focus_tables + 1] = focusRow(seg_focus)
-            vg[#vg + 1] = padded(seg, 0, 0)
-        end
-
+        -- (The reading status is the header's: _buildBookStatusSegment.)
         -- 2. Ratings: editable "Your rating" stars and, inline, the read-only
         -- Hardcover rating (same star glyphs + spacing; a half star where the
         -- rating lands on a half) plus the numeric value.
@@ -25023,7 +25036,9 @@ function BookshelfWidget:_showBookDetail(book, opts)
     -- ratings, the way to its Hardcover page and details, then its tags
     -- (_buildBookAboutTab). Reviews are on the book's Hardcover page.
     local desc_args = self:_descriptionArgs(book) or {}
-    local about_tab = { id = "description", label = _("About") }
+    -- (each tab's text at one size chosen for reading at arm's length on an
+    -- e-reader: no zoom keys in this window)
+    local about_tab = { id = "description", label = _("About"), font_size = 20 }
     if desc_args.tabs then
         about_tab.sources = {
             { label = desc_args.tabs[1].label, html = desc_args.tabs[1].html },
@@ -25049,7 +25064,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
     if hl_count > 0 then
         highlights_idx = #tabs + 1
         tabs[highlights_idx] = {
-            id = "highlights", label = _("Highlights"),
+            id = "highlights", label = _("Highlights"), font_size = 20,
             widget_builder = function(avail_w, avail_h, show_parent)
                 return Highlights.buildTab(self, book.filepath, show_parent or modal, avail_w, avail_h)
             end,
@@ -25058,6 +25073,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
 
     -- Edit last: the book's actions, the metadata editor, its Hardcover link.
     edit_idx = #tabs + 1
+    edit_tab.font_size = 20
     tabs[edit_idx] = edit_tab
 
     -- The cover picker (local sources / the device / an online search): no
@@ -25065,7 +25081,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
     -- (ReviewsModal's hidden tab), its ‹ goes back. Native, paginated grid.
     cover_idx = #tabs + 1
     tabs[cover_idx] = {
-        id = "cover", label = _("Cover"), hidden = true,
+        id = "cover", label = _("Cover"), hidden = true, font_size = 18,
         widget_builder = function(avail_w, avail_h, show_parent)
             local sp = show_parent or modal
             local back = PopupKit.headerButton{ text = _("Back"),
@@ -25090,11 +25106,12 @@ function BookshelfWidget:_showBookDetail(book, opts)
         end,
     }
 
-    -- Active tab: what was asked for, else the one the window was last
-    -- closed on (book_detail_tab: "description" (About), "highlights",
-    -- "edit"; Highlights only when this book has some), else About.
+    -- Active tab: what was asked for, else the one this book's window was
+    -- last closed on (book_detail_tabs[filepath]: "description" (About),
+    -- "highlights", "edit"), else About.
     local active_tab
-    local wanted = opts.active or BookshelfSettings.read("book_detail_tab")
+    local remembered = BookshelfSettings.read("book_detail_tabs")
+    local wanted = opts.active or (type(remembered) == "table" and remembered[book.filepath]) or nil
     if wanted == "edit" and edit_idx then
         active_tab = edit_idx
     elseif opts.active == "cover" and cover_idx then
@@ -25109,6 +25126,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
         tabs       = tabs,
         bw         = self,
         active_tab = active_tab,
+        no_zoom    = true,
         -- Flush the deferred genre-source invalidation (see
         -- genre_source_changed above) before the caller's own on_close --
         -- ReviewsModal:onClose runs this for BOTH the Close button and the
@@ -25117,11 +25135,21 @@ function BookshelfWidget:_showBookDetail(book, opts)
         on_close   = function()
             -- The tab it was closed on, to open on next time (the cover
             -- picker counts as the tab it was opened from).
-            if modal and modal._tabs then
+            -- Per book; About (the default) isn't stored, and the list
+            -- keeps the last 200 books.
+            if modal and modal._tabs and book.filepath then
                 local t = modal._tabs[modal._active_tab]
                 if t and t.hidden then t = modal._tabs[modal._return_tab or 1] end
-                if t and t.id and t.id ~= BookshelfSettings.read("book_detail_tab") then
-                    BookshelfSettings.save("book_detail_tab", t.id)
+                local id = t and t.id ~= "description" and t.id or nil
+                local map = BookshelfSettings.read("book_detail_tabs")
+                map = type(map) == "table" and map or {}
+                if map[book.filepath] ~= id then
+                    local order = map._order or {}
+                    for k = #order, 1, -1 do if order[k] == book.filepath then table.remove(order, k) end end
+                    if id then order[#order + 1] = book.filepath end
+                    while #order > 200 do map[table.remove(order, 1)] = nil end
+                    map[book.filepath], map._order = id, order
+                    BookshelfSettings.save("book_detail_tabs", map)
                 end
             end
             -- A shelf rebuild still waiting for the taps to pause: now.
@@ -25176,6 +25204,15 @@ function BookshelfWidget:_showBookDetail(book, opts)
                 on_cover = function()
                     if modal and modal.openHiddenTab then modal:openHiddenTab("cover") end
                 end,
+                status = {
+                    pick = function()
+                        if modal and not modal._dismissed then
+                            modal:dropHeader()
+                            modal:rebuildTab()
+                        end
+                        UIManager:nextTick(function() self:_rebuild(); UIManager:setDirty(self, "ui") end)
+                    end,
+                },
             })
         end,
     }

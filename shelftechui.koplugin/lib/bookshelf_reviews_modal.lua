@@ -423,6 +423,7 @@ local ReviewsModal = FocusManager:extend{
     header_builder = nil,
     on_refresh = nil,   -- optional callback fired by the Refresh button
     on_open    = nil,   -- optional; wires an "Open" footer button (opens the book)
+    no_zoom    = nil,   -- true: no font-size keys (tabs give their own font_size)
     on_close   = nil,   -- optional callback fired once when the modal is
                         -- genuinely dismissed (NOT on Refresh, which reopens).
                         -- Used to return to the caller (e.g. the book menu)
@@ -571,23 +572,26 @@ function ReviewsModal:init()
     -- re-renders the HTML in place and persists.
     -- Long-press either zoom button to reset to the default size (a quick way
     -- to find the baseline; not meant to be especially discoverable).
+    -- (no_zoom: the caller's tabs set their own sizes -- the book window)
     local function resetFontSize()
         self:_changeFontSize(DESC_FONT_DEFAULT - (self.font_size or DESC_FONT_DEFAULT))
     end
-    button_row[#button_row + 1] = {
-        text = ZOOM_OUT_GLYPH,
-        font_face = "symbols",
-        font_bold = false,
-        callback = function() self:_changeFontSize(-DESC_FONT_STEP) end,
-        hold_callback = resetFontSize,
-    }
-    button_row[#button_row + 1] = {
-        text = ZOOM_IN_GLYPH,
-        font_face = "symbols",
-        font_bold = false,
-        callback = function() self:_changeFontSize(DESC_FONT_STEP) end,
-        hold_callback = resetFontSize,
-    }
+    if not self.no_zoom then
+        button_row[#button_row + 1] = {
+            text = ZOOM_OUT_GLYPH,
+            font_face = "symbols",
+            font_bold = false,
+            callback = function() self:_changeFontSize(-DESC_FONT_STEP) end,
+            hold_callback = resetFontSize,
+        }
+        button_row[#button_row + 1] = {
+            text = ZOOM_IN_GLYPH,
+            font_face = "symbols",
+            font_bold = false,
+            callback = function() self:_changeFontSize(DESC_FONT_STEP) end,
+            hold_callback = resetFontSize,
+        }
+    end
     button_row[#button_row + 1] = {
         text = _("Close"),
         callback = function() self:onClose() end,
@@ -1122,6 +1126,9 @@ end
 -- (not a hardcoded default), so upgraders see no size change until they zoom
 -- a tab for the first time.
 function ReviewsModal:_readFontSize()
+    -- (a tab with its own size: that, always)
+    local t = self._tabs and self._tabs[self._active_tab]
+    if t and t.font_size then return t.font_size end
     local legacy = tonumber(Store.read(DESC_FONT_KEY, DESC_FONT_DEFAULT)) or DESC_FONT_DEFAULT
     local saved = tonumber(Store.read(self:_fontSizeKey(), legacy)) or legacy
     if saved < DESC_FONT_MIN then saved = DESC_FONT_MIN end

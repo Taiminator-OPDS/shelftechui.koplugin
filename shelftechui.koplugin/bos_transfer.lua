@@ -479,19 +479,44 @@ function M.show()
     local starting = not M.isRunning()
 
     local qr_cache = {}
+    -- The card's look (Material-like, in e-ink greys): each part of it in its
+    -- own rounded box -- the state with its switch, the QR code in a square
+    -- of its own beside the address and code, the help line, the settings
+    -- -- and keys as rounded pills.
+    local Blitbuffer = require("ffi/blitbuffer")
+    local TONE = Blitbuffer.COLOR_GRAY_E      -- a section's fill
+    local R = S(18)                           -- a section's corners
+    local function box(bb, x, y, w, h, opts)
+        opts = opts or {}
+        local r = math.min(opts.r or R, math.floor(math.min(w, h) / 2))
+        bb:paintRoundedRect(x, y, w, h, opts.fill or TONE, r)
+        if opts.border then bb:paintBorder(x, y, w, h, opts.border, opts.color or BLACK, r) end
+    end
+    -- a pill key: filled (the main action) or outlined; returns its rect
+    local function pill(bb, x, y, w, h, text, filled)
+        box(bb, x, y, w, h, { r = math.floor(h / 2), fill = filled and BLACK or WHITE,
+            border = (not filled) and math.max(1, S(2)) or nil })
+        Look.label(bb, text, x, y, w, h, 12, { align = "center", color = filled and WHITE or BLACK })
+        return Geom:new{ x = x, y = y, w = w, h = h }
+    end
     local function draw(self, bb, y, w)
         local x = self.pad
         local on = M.isRunning()
         local url = on and M.url(true)
         local shown = on and M.url()
-        -- [ON · turns off in 28 min]                         [TURN OFF]
-        local bw = S(150)
+        local inset = S(16)
+        local gap = S(12)
+
+        -- 1. the state, and the switch
+        local sh = S(64)
+        box(bb, x, y, w, sh)
         local state = starting and _("Starting…") or (on and _("On") or _("Off"))
         local left = on and M.minutesLeft()
         if on and left then state = T(_("On · off in %1 min"), left) end
-        Look.label(bb, state, x, y, w - bw - S(12), S(40), 15)
-        local r = Look.button(bb, x + w - bw - Look.SHADOW_SMALL, y, bw, S(40),
-            on and _("Turn off") or _("Turn on"), { size = 13, on = not on })
+        local bw = S(132)
+        Look.label(bb, state, x + inset, y, w - bw - 3 * inset, sh, 15)
+        local r = pill(bb, x + w - bw - inset, y + math.floor((sh - S(40)) / 2), bw, S(40),
+            on and _("Turn off") or _("Turn on"), not on)
         self:hit(r, function()
             if M.isRunning() then M.stop(true) else
                 local ok, err = M.start()
@@ -499,15 +524,17 @@ function M.show()
             end
             self:refresh("ui")
         end)
-        y = y + S(58)
+        y = y + sh + gap
 
-        -- the QR card
+        -- 2. connecting: the QR code in its own square, the address and code
         local card_h = S(232)
-        Look.box(bb, x, y, w - Look.SHADOW, card_h, { shadow = Look.SHADOW })
-        local q = S(186)
-        local qx, qy = x + S(22), y + math.floor((card_h - q) / 2)
-        local tx = qx + q + S(24)
-        local tw = x + w - Look.SHADOW - S(18) - tx
+        box(bb, x, y, w, card_h)
+        local q = S(176)
+        local qpad = S(10)
+        local qx, qy = x + inset, y + math.floor((card_h - q - 2 * qpad) / 2)
+        box(bb, qx, qy, q + 2 * qpad, q + 2 * qpad, { r = S(14), fill = WHITE })
+        local tx = qx + q + 2 * qpad + S(18)
+        local tw = x + w - inset - tx
         if url then
             if qr_cache.url ~= url then
                 if qr_cache.widget then qr_cache.widget:free() end
@@ -515,61 +542,63 @@ function M.show()
                 qr_cache.widget = ok and QRWidget:new{ text = url, width = q, height = q } or nil
                 qr_cache.url = url
             end
-            if qr_cache.widget then qr_cache.widget:paintTo(bb, qx, qy) end
-            Look.label(bb, _("Scan, or type in a browser"), tx, y + S(22), tw, S(20), 10, { color = Look.GRAY })
-            Page.wrap(bb, shown, Page.serif(20, true), tx, y + S(48), tw, 3, S(28))
+            if qr_cache.widget then qr_cache.widget:paintTo(bb, qx + qpad, qy + qpad) end
+            Look.label(bb, _("Scan, or type in a browser"), tx, y + S(18), tw, S(20), 10, { color = Look.GRAY })
+            Page.wrap(bb, shown, Page.serif(19, true), tx, y + S(42), tw, 3, S(26))
             -- (the network's name, when the device tells: the phone must be on this one)
             if qr_cache.net == nil then qr_cache.net = M.network() or false end
             Look.label(bb, qr_cache.net and T(_("Phone on Wi-Fi: %1"), qr_cache.net) or _("Same Wi-Fi as this device"),
-                tx, y + S(130), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
+                tx, y + S(124), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
             if M.code() then
-                -- typed in instead of scanning: the browser asks for this
-                Look.label(bb, _("Code"), tx, y + S(156), tw, S(20), 10, { color = Look.GRAY })
-                local big = require("ui/widget/textwidget"):new{ text = M.code(), face = Page.serif(26, true), fgcolor = BLACK }
-                big:paintTo(bb, tx, y + S(176))
+                -- typed in instead of scanning: the browser asks for this,
+                -- on a white chip of its own
+                Look.label(bb, _("Code"), tx, y + S(150), tw, S(20), 10, { color = Look.GRAY })
+                local big = require("ui/widget/textwidget"):new{ text = M.code(), face = Page.serif(24, true), fgcolor = BLACK }
+                local bsz = big:getSize()
+                box(bb, tx, y + S(172), bsz.w + S(24), bsz.h + S(8), { r = S(10), fill = WHITE })
+                big:paintTo(bb, tx + S(12), y + S(176))
                 big:free()
             end
-            -- what's coming in
-            if M.status then
-                Look.label(bb, M.status, x + S(22), y + card_h - S(30), w - Look.SHADOW - S(44), S(20), 10, { keep_case = true })
-            end
         else
-            Look.box(bb, qx, qy, q, q, { border = Look.LINE })
-            Look.fill(bb, qx + Look.LINE, qy + Look.LINE, q - 2 * Look.LINE, q - 2 * Look.LINE)
             local msg
             if starting then msg = _("Starting the server…")
             elseif not on then msg = why or _("Transfer is off. Turn it on to get an address.")
             else msg = _("No Wi-Fi address yet. Connect to Wi-Fi: the address appears here.") end
-            Page.wrap(bb, msg, Page.serif(17, false, true), tx, y + S(60), tw, 5, S(26))
+            Page.wrap(bb, msg, Page.serif(16, false, true), tx, y + S(50), tw, 6, S(25))
         end
-        y = y + card_h + Look.SHADOW + S(12)
-        -- (the usual reasons a phone says the page can't be reached, where
-        -- they'll be seen)
-        if on then
-            local tip = _("Phone can't open it? Same Wi-Fi, and any VPN off") .. "  \u{203A}"
-            Look.label(bb, tip, x, y, w, S(24), 10, { color = Look.GRAY })
-            self:hit(Geom:new{ x = x, y = y - S(4), w = w, h = S(32) }, function() phoneHelp() end)
-            y = y + S(24)
-        end
-        y = y + S(10)
+        y = y + card_h + gap
 
-        -- settings, each one row: NAME ........ [value]
-        -- (on the card, a line in place of the heading: the room is the card's)
-        bb:paintRect(x, y, w, 1, Look.LIGHT)
-        y = y + S(6)
-        local function row(name, value, fn)
-            local rh = S(46)
-            Look.label(bb, name, x, y, w * 0.45, rh, 12)
-            local vw = math.max(S(120), Look.textWidth(Look.case(value), 12) + S(28))
-            vw = math.min(vw, math.floor(w * 0.55))
-            local br = Look.button(bb, x + w - vw - Look.SHADOW_SMALL, y + S(4), vw, rh - S(12), value, { size = 12 })
-            self:hit(Geom:new{ x = x, y = y, w = w, h = rh }, fn)
-            bb:paintRect(x, y + rh, w, 1, Look.LIGHT)
-            y = y + rh + S(4)
-            return br
+        -- 3. what's coming in, or the usual reasons a phone can't reach it
+        local th = S(40)
+        if on and M.status then
+            box(bb, x, y, w, th)
+            Look.label(bb, M.status, x + inset, y, w - 2 * inset, th, 10, { keep_case = true })
+        else
+            box(bb, x, y, w, th, { fill = WHITE, border = math.max(1, S(1)) })
+            local tip = on and (_("Phone can't open it? Same Wi-Fi, and any VPN off") .. "  \u{203A}")
+                or (_("A phone can't open it?") .. "  \u{203A}")
+            Look.label(bb, tip, x + inset, y, w - 2 * inset, th, 10, { color = Look.GRAY })
+            self:hit(Geom:new{ x = x, y = y, w = w, h = th }, function() phoneHelp() end)
+        end
+        y = y + th + gap
+
+        -- 4. the settings, each a row: NAME ........ (value)
+        local rh = S(44)
+        local rows_h = 5 * rh + S(40) + 2 * S(8)
+        box(bb, x, y, w, rows_h)
+        local ry = y + S(8)
+        local function row(name, value, fn, last)
+            Look.label(bb, name, x + inset, ry, w * 0.5 - inset, rh, 12)
+            local vw = math.max(S(100), Look.textWidth(Look.case(value), 11) + S(28))
+            vw = math.min(vw, math.floor(w * 0.5) - inset)
+            box(bb, x + w - inset - vw, ry + S(7), vw, rh - S(14), { r = math.floor((rh - S(14)) / 2), fill = WHITE })
+            Look.label(bb, value, x + w - inset - vw, ry + S(7), vw, rh - S(14), 11, { align = "center" })
+            self:hit(Geom:new{ x = x, y = ry, w = w, h = rh }, fn)
+            if not last then bb:paintRect(x + inset, ry + rh, w - 2 * inset, 1, Look.LIGHT) end
+            ry = ry + rh
         end
         local folder = M.folder()
-        row(_("Opens in"), #folder > 26 and ("…" .. folder:sub(-25)) or folder, function()
+        row(_("Opens in"), #folder > 22 and ("…" .. folder:sub(-21)) or folder, function()
             pickFolder(function() apply(self, function() end) end)
         end)
         local stops = {}
@@ -587,24 +616,25 @@ function M.show()
             -- (a plain switch: what turning it off means is said below it)
             local off = not M.noPassword()
             apply(self, function() set("allow_no_password", off) end)
-        end)
+        end, true)
         Page.wrap(bb, M.noPassword()
             and _("Without a code, anyone on this Wi-Fi can open the page: it stays inside the folder it opens in.")
             or _("With a code, the page can reach every folder on the device."),
-            Page.serif(13, false, true), x, y, w, 2, S(18))
-        y = y + S(44)
+            Page.serif(12, false, true), x + inset, ry, w - 2 * inset, 2, S(18), Look.GRAY)
+        ry = ry + S(40)
+        bb:paintRect(x + inset, ry, w - 2 * inset, 1, Look.LIGHT)
         row(_("Port"), tostring(M.port()), function()
             askPort(function() apply(self, function() end) end)
         end)
         row(_("On when KOReader starts"), get("autostart", false) == true and _("Yes") or _("No"), function()
             set("autostart", not (get("autostart", false) == true))
             self:refresh("ui")
-        end)
+        end, true)
     end
 
     local page
     -- a large card over Home (or wherever it was opened), not a whole screen
-    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(730) },
+    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(740), radius = S(26) },
         on_close = function()
             M._page = nil
             if qr_cache.widget then qr_cache.widget:free() end
