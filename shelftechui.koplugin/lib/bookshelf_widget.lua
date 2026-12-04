@@ -21336,7 +21336,8 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         bold  = mtitle_bold,
         -- Title wraps before the top-right bookmark link (bm_reserve = 0
         -- when there's no link, so this is the full width otherwise).
-        width = text_w - bm_reserve,
+        -- (and before the Hardcover download key beside it, in the banner)
+        width = text_w - bm_reserve - ((banner_mode and opts.hc_download) and Screen:scaleBySize(48) or 0),
     }
     top_stack[#top_stack + 1] = title_box
     if book.author and book.author ~= "" then
@@ -21766,62 +21767,37 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
     local banner_h
     if banner_mode then
         -- The banner layout (the book window): the book's cover is the whole
-        -- header's background (the window paints it: result._banner), and
-        -- everything sits on it: ☰ (the reading status) at the top left, the
-        -- favourite heart at the top right beside the window's ×, the title
-        -- and its lines drawn straight onto the cover (no ground of their
-        -- own), the pencil (change the cover) at the bottom right, and how
-        -- far in as a wave right across the foot.
+        -- header's background, down behind the tab pills (the window paints
+        -- it: result._banner), and everything sits on it, drawn straight
+        -- onto it: ☰ (the reading status) at the top left (the window's ×
+        -- at the top right), the title with the Hardcover download key
+        -- beside it, its lines, then how far in as a wave right across the
+        -- foot. The favourite, Hardcover and cover keys are the window's
+        -- binder tabs.
         local OverlapGroup = require("ui/widget/overlapgroup")
-        local d = Screen:scaleBySize(30)
-        local function roundKey(glyph_text, on_tap)
-            local icon = TextWidget_:new{ text = glyph_text,
-                face = BFont:getFace("symbols", 18), fgcolor = Blitbuffer.COLOR_BLACK }
-            local isz = icon:getSize()
-            local key_box = FrameContainer:new{
-                bordersize = Size.border.thin, margin = 0, radius = math.floor(d / 2),
-                background = Blitbuffer.COLOR_WHITE,
-                padding_left = math.floor((d - isz.w) / 2), padding_right = math.ceil((d - isz.w) / 2),
-                padding_top = math.floor((d - isz.h) / 2), padding_bottom = math.ceil((d - isz.h) / 2),
-                icon,
+        -- a key on the cover: a large, heavy glyph, no ground of its own
+        local function plainKey(glyph_text, color)
+            local icon = TextWidget_:new{ text = glyph_text, bold = true,
+                face = BFont:getFace("symbols", 26), fgcolor = color or Blitbuffer.COLOR_BLACK }
+            local box = FrameContainer:new{ bordersize = 0, margin = 0, padding = Screen:scaleBySize(4), icon }
+            local ksz = box:getSize()
+            local key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, box }
+            key.ges_events = {
+                Tap  = { GestureRange:new{ ges = "tap",  range = function() return key.dimen end } },
+                Hold = { GestureRange:new{ ges = "hold", range = function() return key.dimen end } },
             }
-            local ksz = key_box:getSize()
-            local key = InputContainer:new{ dimen = Geom:new{ w = ksz.w, h = ksz.h }, key_box }
-            key.icon = icon
-            key.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = function() return key.dimen end } } }
-            key.onTap = function() on_tap(key) return true end
             return key
         end
-        -- (the window's × sits at the top right of the header: its width,
-        -- as bookshelf_reviews_modal draws it over a banner)
-        local close_w = Screen:scaleBySize(G_defaults:readSetting("DGENERIC_ICON_SIZE") * 0.6)
-            + 2 * Screen:scaleBySize(5) + 2 * Size.border.thin
         local keys = {}
-        local key_h = d + 2 * Size.border.thin
+        local key_h = 0
         if opts.status then
-            local menu_key = roundKey("\xEE\xA9\x9B", function() -- nf-md-menu
-                self:_showBookStatusMenu(book, opts.status.pick)
-            end)
-            menu_key.overlap_offset = { 0, Space.px(8) }
+            local menu_key = plainKey("\xEE\xA9\x9B") -- nf-md-menu
+            menu_key.onTap = function() self:_showBookStatusMenu(book, opts.status.pick) return true end
+            menu_key.overlap_offset = { 0, Space.px(6) }
             keys[#keys + 1] = menu_key
+            key_h = menu_key:getSize().h
         end
-        if opts.favorite then
-            local fav = opts.favorite
-            local heart = roundKey(BookshelfWidget._favoriteGlyph(fav.on), function(key)
-                key.icon:setText(BookshelfWidget._favoriteGlyph(not fav.on))
-                local box = key[1]
-                if box.dimen then
-                    UIManager:widgetRepaint(box, box.dimen.x, box.dimen.y)
-                    UIManager:setDirty(nil, "fast", box.dimen)
-                    UIManager:forceRePaint()
-                end
-                UIManager:nextTick(fav.toggle)
-            end)
-            heart.overlap_offset = { header_w - close_w - Space.px(10) - heart:getSize().w, Space.px(8) }
-            fav_badge = heart
-            keys[#keys + 1] = heart
-        end
-        keys.dimen = Geom:new{ w = header_w, h = Space.px(8) + key_h }
+        keys.dimen = Geom:new{ w = header_w, h = Space.px(6) + math.max(key_h, Screen:scaleBySize(40)) }
         local key_row = OverlapGroup:new(keys)
 
         -- the title and its lines, onto the cover: drawn once into a layer
@@ -21841,31 +21817,34 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         end
         text_tap.onHold = function() previewCover() return true end
         local mid_kids = { text_tap }
-        local mid_h = tsz.h
-        if opts.on_cover then
-            pencil = roundKey("\xEE\xAB\xAA", function() opts.on_cover() end) -- nf-md-pencil
-            local psz = pencil:getSize()
-            mid_h = math.max(mid_h, psz.h)
-            pencil.overlap_offset = { header_w - psz.w, mid_h - psz.h }
-            mid_kids[#mid_kids + 1] = pencil
+        if opts.hc_download then
+            -- the book's details from Hardcover: grey once it has them (a
+            -- tap then does nothing); held, the editions to take them from
+            local dl = opts.hc_download
+            local dkey = plainKey("\xEE\xA3\x99", dl.has and Blitbuffer.COLOR_GRAY_9 or nil) -- download
+            dkey.onTap = function() if not dl.has then dl.run(false) end return true end
+            dkey.onHold = function() dl.run(true) return true end
+            dkey.overlap_offset = { header_w - dkey:getSize().w, 0 }
+            mid_kids[#mid_kids + 1] = dkey
+            fav_badge = dkey
         end
-        mid_kids.dimen = Geom:new{ w = header_w, h = mid_h }
+        mid_kids.dimen = Geom:new{ w = header_w, h = tsz.h }
         local mid = OverlapGroup:new(mid_kids)
-        -- (the pencil, drawn over the text, is asked first for a tap)
+        -- (the key, over the text, is asked first for a tap)
         mid.handleEvent = function(g, ev)
             for k = #g, 1, -1 do
                 if g[k]:handleEvent(ev) then return true end
             end
             return false
         end
-        body = VerticalGroup_:new{ align = "left", key_row, VerticalSpan_:new{ width = Space.px(12) }, mid }
+        body = VerticalGroup_:new{ align = "left", key_row, VerticalSpan_:new{ width = Space.px(6) }, mid }
         local pct = select(1, Repo.readProgress(book.filepath))
         pct = tonumber(pct)
         if pct and pct > 0 then
             body[#body + 1] = VerticalSpan_:new{ width = Space.px(12) }
             body[#body + 1] = BookshelfWidget._waveProgress(header_w, math.min(1, pct))
         end
-        body[#body + 1] = VerticalSpan_:new{ width = Space.px(12) }
+        body[#body + 1] = VerticalSpan_:new{ width = Space.px(6) }
         banner_h = true
     elseif thumb_widget then
         -- text_stack now spans the cover's full height (top block of
@@ -23738,11 +23717,9 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
 end
 
 -- _buildBookAboutTab(book, modal, avail_w, avail_h, tab, tags_tab, modalRef):
--- the book window's first tab, what the book is. A controls strip that
--- stays put -- the description's source (Embedded | Hardcover, when it has
--- both), and, while Hardcover is in use, a key to the book's Hardcover page
--- and a small download key for its details from there (grey once it has
--- them; held: choose the edition to take them from) -- over a scroll of:
+-- the book window's first tab, what the book is. The description's source
+-- (Embedded | Hardcover, when it has both) on a strip that stays put, over
+-- a scroll of:
 --   the description
 --   Similar: books like it (ShelfTechUI's recommendations, one row)
 --   Reading status and Ratings (the Edit tab's own sections, part "status")
@@ -23759,12 +23736,6 @@ function BookshelfWidget:_buildBookAboutTab(book, modal, avail_w, avail_h, tab, 
     local bar_w = SnugScroll.widen(Screen:scaleBySize(3))
     local content_w = avail_w - bar_w
     local focus_tables = {}
-    local function closeThen(fn)
-        local m = modalRef and modalRef() or modal
-        if m and m.onClose then m:onClose() elseif m then UIManager:close(m) end
-        UIManager:nextTick(fn)
-    end
-
     -- The strip.
     local seg
     if tab.sources then
@@ -23782,32 +23753,9 @@ function BookshelfWidget:_buildBookAboutTab(book, modal, avail_w, avail_h, tab, 
         }
         if seg_rows and seg_rows[1] then focus_tables[#focus_tables + 1] = focusRow({ seg_rows[1] }) end
     end
+    -- (the book on Hardcover, and its details from there, are the window's
+    -- binder tab and header key now)
     local buttons = {}
-    local okH, HC = pcall(require, "bos_hardcover")
-    if okH and HC.get("tab_hidden") ~= true and not (book.is_kindle or book.is_kobo) then
-        buttons[#buttons + 1] = PopupKit.headerButton{ text = "Hardcover", -- (a name: not translated)
-            icon = "\xEE\xAB\x8B", -- open-in-new
-            font_size = font_size,
-            on_tap = function()
-                closeThen(function() require("bos_hardcover_ui").openForFile(book) end)
-            end }
-        if HC.signedIn() then
-            local Meta = require("bos_hardcover_meta")
-            local function details(edition)
-                closeThen(function()
-                    local a = book.authors or book.author
-                    if type(a) == "table" then a = a[1] end
-                    Meta.run(book.filepath, { title = book.title, author = a }, { edition = edition })
-                end)
-            end
-            buttons[#buttons + 1] = PopupKit.iconButton{ icon = "\xEE\xA3\x99", -- download
-                font_size = font_size,
-                enabled = not Meta.has(book.filepath),
-                on_tap = function() details(false) end,
-                on_hold = function() details(true) end,
-                hold_always = true }
-        end
-    end
     if #buttons > 0 then focus_tables[#focus_tables + 1] = focusRow({ buttons }) end
     local strip = (seg or #buttons > 0)
         and PopupKit.headerRow{ width = avail_w, inset = inset, left = seg, buttons = buttons } or nil
@@ -25234,6 +25182,26 @@ function BookshelfWidget:_showBookDetail(book, opts)
         active_tab = desc_idx
     end
 
+    -- The header's download key: the book's details from Hardcover (signed
+    -- in), grey once taken; held, a list of editions to take them from.
+    local hc_download
+    do
+        local okH2, HC2 = pcall(require, "bos_hardcover")
+        if okH2 and HC2.get("tab_hidden") ~= true and HC2.signedIn() and not (book.is_kindle or book.is_kobo) then
+            local Meta = require("bos_hardcover_meta")
+            hc_download = {
+                has = Meta.has(book.filepath),
+                run = function(edition)
+                    if modal then modal:onClose() end
+                    UIManager:nextTick(function()
+                        local a = book.authors or book.author
+                        if type(a) == "table" then a = a[1] end
+                        Meta.run(book.filepath, { title = book.title, author = a }, { edition = edition })
+                    end)
+                end,
+            }
+        end
+    end
     local args = {
         tabs       = tabs,
         bw         = self,
@@ -25313,20 +25281,7 @@ function BookshelfWidget:_showBookDetail(book, opts)
                     self:_openBook(book)
                     if modal and not modal._dismissed then modal:onClose() end
                 end,
-                favorite = {
-                    on = self:_isFavorite(book.filepath),
-                    toggle = function()
-                        self:_setFavorite(book.filepath, not self:_isFavorite(book.filepath))
-                        if modal and not modal._dismissed then
-                            modal:dropHeader()
-                            modal:rebuildTab()
-                        end
-                        UIManager:nextTick(function() self:_rebuild(); UIManager:setDirty(self, "ui") end)
-                    end,
-                },
-                on_cover = function()
-                    if modal and modal.openHiddenTab then modal:openHiddenTab("cover") end
-                end,
+                hc_download = hc_download,
                 status = {
                     pick = function()
                         if modal and not modal._dismissed then
@@ -25341,6 +25296,31 @@ function BookshelfWidget:_showBookDetail(book, opts)
     }
     -- The description-source choice (Embedded vs Hardcover) persists via the
     -- About tab's on_source_close (fired by the modal on dismiss).
+
+    -- A ring binder: index tabs out of the window's right side -- the
+    -- favourite mark (filled when it is one), the book on Hardcover (while
+    -- Hardcover is in use), and the cover picker.
+    local okH, SHC = pcall(require, "bos_hardcover")
+    local hc_on = okH and SHC.get("tab_hidden") ~= true and not (book.is_kindle or book.is_kobo)
+    local btabs = {
+        { glyph = function() return BookshelfWidget._favoriteGlyph(self:_isFavorite(book.filepath)) end,
+          on_tap = function()
+              self:_setFavorite(book.filepath, not self:_isFavorite(book.filepath))
+              UIManager:nextTick(function() self:_rebuild(); UIManager:setDirty(self, "ui") end)
+          end },
+    }
+    if hc_on then
+        btabs[#btabs + 1] = { glyph = "\xEE\x8A\x8A", -- nf-md-book-open: the book's page there
+            on_tap = function()
+                if modal then modal:onClose() end
+                UIManager:nextTick(function() require("bos_hardcover_ui").openForFile(book) end)
+            end }
+    end
+    btabs[#btabs + 1] = { glyph = "\xEE\xAB\xAA", -- nf-md-pencil: the cover picker
+        on_tap = function()
+            if modal and modal.openHiddenTab then modal:openHiddenTab("cover") end
+        end }
+    args.binder = { tabs = btabs }
 
     local ReviewsModal = require("lib/bookshelf_reviews_modal")
     modal = ReviewsModal:new(args)

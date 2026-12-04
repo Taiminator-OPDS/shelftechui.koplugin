@@ -459,6 +459,9 @@ local ReviewsModal = FocusManager:extend{
     no_footer  = nil,   -- true: no footer keys at all (closed with the ×)
     pill_tabs  = nil,   -- true: the tabs as separate rounded pills
     no_band    = nil,   -- true: no grey ground under the header (it has a banner)
+    binder     = nil,   -- { tabs = { { glyph = s|fn(), on_tap = fn() }, ... } }:
+                        -- a ring binder -- rings down the left edge, index
+                        -- tabs coming out of the right side (_binderWrap)
     on_close   = nil,   -- optional callback fired once when the modal is
                         -- genuinely dismissed (NOT on Refresh, which reopens).
                         -- Used to return to the caller (e.g. the book menu)
@@ -473,6 +476,10 @@ function ReviewsModal:init()
     local _perf_init_t0 = _gettime()
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     -- Near-fullscreen with the standard screen-edge inset (matches TextViewer).
+    if self.binder and not self.width then
+        -- (room beside the page for the rings and the index tabs)
+        self.width = screen_w - Space.px(30) - ReviewsModal.binderExtra()
+    end
     self.width  = self.width  or (screen_w - Space.px(30))
     self.height = self.height or (screen_h - Space.px(30))
     -- The header band: with a cover header (the book menu), the header and
@@ -789,6 +796,91 @@ end
 -- Build a FRESH book-detail header (cover + metadata) inset by the header pads,
 -- or nil if no header_builder. Fresh each call because the cover bb is one-shot
 -- (freed after paint); a reused header would paint garbage on the next layout.
+-- The ring binder (opts.binder): the page (the window's frame) with binder
+-- rings down its left edge, each through a punched hole, and index tabs
+-- coming out from behind its right side, one per binder.tabs entry: its
+-- glyph (a string, or a function giving it, asked again at each paint), a
+-- tap runs on_tap and repaints the tab.
+local function binderSizes()
+    return {
+        ring_out = Screen:scaleBySize(12),   -- how far a ring reaches past the edge
+        tab_w    = Screen:scaleBySize(44),   -- how far a tab comes out
+        tab_h    = Screen:scaleBySize(66),
+        tab_gap  = Screen:scaleBySize(10),
+        tab_r    = Screen:scaleBySize(10),
+    }
+end
+
+function ReviewsModal.binderExtra()
+    local b = binderSizes()
+    return b.ring_out + b.tab_w
+end
+
+function ReviewsModal:_binderWrap(frame)
+    local Widget = require("ui/widget/widget")
+    local b = binderSizes()
+    local fsz = frame:getSize()
+    local fw, fh = fsz.w, fsz.h
+    local line = math.max(2, Size.border.window)
+    local kids = {}
+    -- the tabs, first: the page is drawn over their inner ends
+    local tab_y = (self._header_widget and math.floor(self._header_widget:getSize().h * 0.25)) or Screen:scaleBySize(40)
+    for _i, spec in ipairs(self.binder.tabs or {}) do
+        local tab = InputContainer:new{ dimen = Geom:new{ w = b.tab_w + b.tab_r, h = b.tab_h } }
+        local face = BFont:getFace("symbols", 22)
+        function tab:paintTo(bb, x, y)
+            self.dimen.x, self.dimen.y = x, y
+            -- (it starts tab_r under the page, so its inner corners hide)
+            bb:paintRoundedRect(x, y, b.tab_w + b.tab_r, b.tab_h, Blitbuffer.COLOR_WHITE, b.tab_r)
+            bb:paintBorder(x, y, b.tab_w + b.tab_r, b.tab_h, line, Blitbuffer.COLOR_BLACK, b.tab_r)
+            local g = type(spec.glyph) == "function" and spec.glyph() or spec.glyph
+            local tw = TextWidget:new{ text = g or "", face = face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+            local tsz = tw:getSize()
+            tw:paintTo(bb, x + b.tab_r + math.floor((b.tab_w - tsz.w) / 2), y + math.floor((b.tab_h - tsz.h) / 2))
+            tw:free()
+        end
+        -- (taps only on the part that shows)
+        tab.ges_events = { TapTab = { GestureRange:new{ ges = "tap", range = function()
+            return Geom:new{ x = (tab.dimen.x or 0) + b.tab_r, y = tab.dimen.y or 0, w = b.tab_w, h = b.tab_h }
+        end } } }
+        tab.onTapTab = function()
+            spec.on_tap()
+            if tab.dimen.x then
+                UIManager:setDirty(self, function() return "ui", Geom:new{
+                    x = tab.dimen.x, y = tab.dimen.y, w = tab.dimen.w, h = tab.dimen.h } end)
+            end
+            return true
+        end
+        tab.overlap_offset = { b.ring_out + fw - b.tab_r, tab_y }
+        kids[#kids + 1] = tab
+        tab_y = tab_y + b.tab_h + b.tab_gap
+    end
+    frame.overlap_offset = { b.ring_out, 0 }
+    kids[#kids + 1] = frame
+    -- the rings: a punched hole near the edge, a ring through it round the edge
+    local rings = Widget:new{ dimen = Geom:new{ w = b.ring_out * 3, h = fh } }
+    function rings:paintTo(bb, x, y)
+        local n = math.max(4, math.floor(fh / Screen:scaleBySize(110)))
+        local step = fh / n
+        local rh = Screen:scaleBySize(14)
+        -- (the ring reaches as far into the page as past its edge, short of
+        -- the text's margin)
+        local rw = b.ring_out * 2 + Screen:scaleBySize(4)
+        local t = math.max(2, Screen:scaleBySize(3))
+        local hole = Screen:scaleBySize(8)
+        for k = 0, n - 1 do
+            local cy = y + math.floor(step * (k + 0.5))
+            local hx = x + b.ring_out + Screen:scaleBySize(3)
+            bb:paintRoundedRect(hx, cy - math.floor(hole / 2), hole, hole, Blitbuffer.COLOR_GRAY_9, math.floor(hole / 2))
+            bb:paintBorder(x, cy - math.floor(rh / 2), rw, rh, t, Blitbuffer.COLOR_BLACK, math.floor(rh / 2))
+        end
+    end
+    rings.overlap_offset = { 0, 0 }
+    kids[#kids + 1] = rings
+    kids.dimen = Geom:new{ w = b.ring_out + fw + b.tab_w, h = fh }
+    return OverlapGroup:new(kids)
+end
+
 -- The header's banner: the book's cover behind the whole header, scaled to
 -- cover it (its middle shown), lightened so the text drawn onto it reads,
 -- the window's top corners rounded off it. Made once, on first paint, kept
@@ -799,7 +891,8 @@ function ReviewsModal:_paintBanner(banner)
     local modal = self
     hw.paintTo = function(w, bb, x, y)
         local sz = w:getSize()
-        local bh = sz.h
+        -- (down behind the tab pills too: they're drawn over it)
+        local bh = sz.h + (modal._tab_row and modal._tab_row:getSize().h or 0)
         if modal._banner_bb and (modal._banner_bb:getWidth() ~= sz.w or modal._banner_bb:getHeight() ~= bh) then
             -- (the header changed height: a status line came or went)
             modal._banner_bb:free()
@@ -896,12 +989,13 @@ function ReviewsModal:_buildHeader()
             alpha = self._band and true or false },   -- on the band, not a white square (no == nil: cdata)
     }
     if banner then
-        -- over the banner: a round white key, as the header's other keys
-        x_box.background = Blitbuffer.COLOR_WHITE
-        x_box.bordersize = Size.border.thin
-        x_box.padding = Screen:scaleBySize(5)
-        x_box.radius = math.floor((icon_size + 2 * Screen:scaleBySize(5) + 2 * Size.border.thin) / 2)
-        x_box[1].alpha = true
+        -- over the banner: a large, heavy ×, drawn straight onto the cover
+        -- (no ground), as the header's other keys
+        x_box = FrameContainer:new{
+            bordersize = 0, margin = 0, padding = Screen:scaleBySize(4),
+            TextWidget:new{ text = "\xEE\xA1\x95", -- nf-md-close
+                face = BFont:getFace("symbols", 26), bold = true, fgcolor = Blitbuffer.COLOR_BLACK },
+        }
     end
     local x_btn = InputContainer:new{
         dimen = Geom:new{ w = x_box:getSize().w, h = x_box:getSize().h }, x_box }
@@ -1145,7 +1239,7 @@ function ReviewsModal:_assemble()
     -- Fixed, centred -- no MovableContainer, so it can't be dragged around.
     self[1] = CenterContainer:new{
         dimen = Geom:new{ w = self._screen_w, h = self._screen_h },
-        self.frame,
+        self.binder and self:_binderWrap(self.frame) or self.frame,
     }
 
     -- Focus layout: row of tab cells (if a tab bar), then the body's focusables,

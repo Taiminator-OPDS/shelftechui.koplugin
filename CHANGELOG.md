@@ -2,6 +2,13 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.38.0
+
+- Book window (hold a book) as a ring binder: rings down the left edge, and index tabs coming out of the right side for the favourite heart (filled when it's a favourite), the book on Hardcover, and changing the cover.
+- The cover banner now runs down behind the About / Highlights / Edit pills.
+- The Hardcover details download key sits beside the title (grey once the book has them; hold it to pick an edition). The About tab no longer has the Hardcover keys.
+- The header's keys (☰ and ×) have no white circles any more: they're larger, heavier glyphs drawn straight on the cover.
+
 ## 1.37.1
 
 - Book window header: the book's cover now fills the whole header behind everything (it was cut off after the top part), and the title, author and reading lines are drawn straight onto it with no white boxes behind them.
