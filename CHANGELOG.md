@@ -2,6 +2,13 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.35.0
+
+- Faster wake: after a long sleep, the Kindle's system services can take about ten seconds to answer, and Home froze that long waking up (and when a USB cable went in) because its status row asked them while drawing. The Wi-Fi switch and network name are now read in the background, and the battery level and charging state from the kernel's files, so nothing waits for them.
+- The book window (hold a book) opens on the tab you last closed it on: About, Highlights (when the book has some) or Edit.
+- Hardcover: tap a review or quote on a book's page to read it whole. Ones cut short to fit say "Read all ›".
+- Transfer opens as a large card over Home instead of a full screen. Tap outside it, or ×, to close.
+
 ## 1.34.0
 
 The book window (hold a book) is reorganised: two tabs, About and Edit (plus Highlights when the book has some).

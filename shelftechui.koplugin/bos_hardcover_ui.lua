@@ -1470,12 +1470,23 @@ local function drawBook(host, bb, x, y, w, bottom, o)
             local from, to = starts[o.pg], (starts[o.pg + 1] or (#items + 1)) - 1
             for k = from, to do
                 local it = items[k]
-                bb:paintRect(x, y + S(3), S(3), math.min(Page.wrap(nil, it.text, face, 0, 0, w - S(16), nil, nil), max_lines * lh) - S(2), BLACK)
+                local full_h = Page.wrap(nil, it.text, face, 0, 0, w - S(16), nil, nil)
+                local cut = full_h > max_lines * lh
+                bb:paintRect(x, y + S(3), S(3), math.min(full_h, max_lines * lh) - S(2), BLACK)
                 local h = Page.wrap(bb, it.text, face, x + S(16), y, w - S(16), max_lines, lh)
                 local by_line = (it.who and (it.who.name or it.who.username) or "")
                 if it.rating then by_line = "\u{2605} " .. string.format("%.1f", it.rating):gsub("%.0$", "") .. "  ·  " .. by_line end
                 if (it.likes or 0) > 0 then by_line = by_line .. "  ·  " .. T(it.likes == 1 and _("%1 like") or _("%1 likes"), it.likes) end
-                Look.label(bb, by_line, x + S(16), y + h + S(4), w - S(16), S(18), 9, { color = Look.GRAY })
+                -- a long one is cut to fit: "Read all ›" says so (a tap on
+                -- any of them shows it whole)
+                local more_w = 0
+                if cut then
+                    local more = _("Read all") .. " \u{203A}"
+                    more_w = Look.textWidth(more, 10) + S(8)
+                    Look.label(bb, more, x + w - more_w, y + h + S(4), more_w, S(18), 10, { align = "right", keep_case = true })
+                end
+                Look.label(bb, by_line, x + S(16), y + h + S(4), w - S(16) - more_w, S(18), 9, { color = Look.GRAY })
+                hit(Geom:new{ x = x, y = y - S(4), w = w, h = h + S(30) }, function() M.showWhole(it, o.section == "quotes", b) end)
                 y = y + h + S(34)
             end
         end
@@ -1503,6 +1514,25 @@ local function drawBook(host, bb, x, y, w, bottom, o)
             if not okS then logger.warn("ShelfTechUI: Hardcover to the store:", err) end
         end)
     end
+end
+
+--- A review or quote of a book, whole: in KOReader's text viewer, its
+--- author (and rating, likes) as the title.
+function M.showWhole(it, is_quote, b)
+    local who = it.who and (it.who.name ~= "" and it.who.name or it.who.username) or nil
+    local bits = {}
+    if it.rating then bits[#bits + 1] = "\u{2605} " .. (string.format("%.1f", it.rating):gsub("%.0$", "")) end
+    if who then bits[#bits + 1] = who end
+    if (it.likes or 0) > 0 then bits[#bits + 1] = T(it.likes == 1 and _("%1 like") or _("%1 likes"), it.likes) end
+    local title = #bits > 0 and table.concat(bits, "  ·  ")
+        or (is_quote and _("Quote") or _("Review"))
+    local text = tostring(it.text or ""):gsub("<[^>]+>", ""):gsub("\r", "")
+    if b and b.title then text = text .. "\n\n— " .. b.title .. (b.author and (", " .. b.author) or "") end
+    UIManager:show(require("ui/widget/textviewer"):new{
+        title = title,
+        text = text,
+        justified = false,
+    })
 end
 
 local function fetchBook(o, redraw)

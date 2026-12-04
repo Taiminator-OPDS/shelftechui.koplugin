@@ -45,29 +45,116 @@ end
 local _net = { t = 0, ssid_t = 0 }
 local MAX_AGE, MAX_AGE_BUSY = 4, 0.75
 
+-- A Kindle's system services (lipc) can take ten seconds to answer just
+-- after it wakes up: the screen froze that long when Home's status row asked
+-- them while drawing (seen in crash.log, every long sleep). So on a Kindle
+-- nothing here asks them while drawing: a property is read by a small
+-- background command (lipc-get-prop) into a file under /tmp, and the next
+-- look takes what it left. kindleProp(publisher, property, every) -> the
+-- last answer (a string), nil until there is one; asked again at most
+-- every `every` seconds.
+local _props = {}
+local function kindleProp(pub, prop, every)
+    local key = pub .. "." .. prop
+    local p = _props[key]
+    if not p then
+        p = { asked = 0, file = "/tmp/stui_prop_" .. key:gsub("[^%w]", "_") }
+        _props[key] = p
+    end
+    local f = io.open(p.file, "r")
+    if f then
+        local v = f:read("*l")
+        f:close()
+        if v and v ~= "" then p.value = v end
+    end
+    if now() - p.asked >= (every or 3) then
+        p.asked = now()
+        -- (written to .new then moved, so a half-written answer is never read)
+        os.execute(string.format(
+            "(lipc-get-prop %s %s > %s.new 2>/dev/null && mv %s.new %s) </dev/null >/dev/null 2>&1 &",
+            pub, prop, p.file, p.file, p.file))
+    end
+    return p.value
+end
+M._kindleProp = kindleProp
+
 -- A Kindle can keep its Wi-Fi interface loaded after the radio is switched
 -- off, so "the interface is there" (how KOReader asks) reads as on. The
 -- Kindle's own switch, the one KOReader sets to turn it off, says. nil:
--- not a Kindle, or it couldn't be asked.
-local kindle_lipc
+-- not a Kindle, or no answer yet.
 local function kindleRadio()
     if not Device:isKindle() then return nil end
-    if kindle_lipc == nil then
-        local ok, lipc = pcall(require, "liblipclua")
-        kindle_lipc = ok and lipc or false
-    end
-    if not kindle_lipc then return nil end
-    local v
-    pcall(function()
-        local h = kindle_lipc.init("com.github.koreader.shelftechui")
-        if h then
-            v = h:get_int_property("com.lab126.cmd", "wirelessEnable")
-            h:close()
-        end
-    end)
+    local v = tonumber(kindleProp("com.lab126.cmd", "wirelessEnable", 3))
     if v == nil then return nil end
     return v == 1
 end
+
+-- The joined network's name: on a Kindle its Wi-Fi service's (in the
+-- background, as above), elsewhere KOReader's.
+local function currentNetworkName(NM)
+    if Device:isKindle() then
+        local v = kindleProp("com.lab126.wifid", "currentEssid", 2)
+        return (v and v ~= "") and v or nil
+    end
+    local nw = NM:getCurrentNetwork()
+    local name = type(nw) == "table" and nw.ssid or nil
+    return (type(name) == "string" and name ~= "") and name or nil
+end
+
+--- The Wi-Fi network's name, when the device says (nil otherwise).
+function M.networkName()
+    local ok, name = pcall(currentNetworkName, require("ui/network/manager"))
+    return ok and name or nil
+end
+
+-- KOReader reads a Kindle's battery through the same services (battLevel,
+-- isCharging): the first read after waking could hold the screen as long.
+-- Where the kernel's battery files are there (the newer Kindles' power
+-- supply class), they are read instead: instant, and the same numbers.
+-- Otherwise KOReader's own reading is left as it is.
+function M.kindleBatteryFromFiles()
+    if not Device:isKindle() or M._battery_files then return end
+    local okL, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not okL then return end
+    local base = "/sys/class/power_supply"
+    local bat
+    pcall(function()
+        for name in lfs.dir(base) do
+            if name ~= "." and name ~= ".." then
+                local f = io.open(base .. "/" .. name .. "/type", "r")
+                local t = f and f:read("*l")
+                if f then f:close() end
+                if t == "Battery" then
+                    local c = io.open(base .. "/" .. name .. "/capacity", "r")
+                    if c then c:close() bat = base .. "/" .. name break end
+                end
+            end
+        end
+    end)
+    if not bat then return end
+    local okP, pd = pcall(function() return Device:getPowerDevice() end)
+    if not (okP and pd) then return end
+    M._battery_files = bat
+    local orig_cap, orig_chg = pd.getCapacityHW, pd.isChargingHW
+    local function readFile(name)
+        local f = io.open(bat .. "/" .. name, "r")
+        if not f then return nil end
+        local v = f:read("*l")
+        f:close()
+        return v
+    end
+    pd.getCapacityHW = function(this)
+        local v = tonumber(readFile("capacity"))
+        if v then return v end
+        return orig_cap(this)
+    end
+    pd.isChargingHW = function(this)
+        local st = readFile("status")
+        if st then return st == "Charging" end
+        return orig_chg(this)
+    end
+end
+pcall(M.kindleBatteryFromFiles)
 
 local function readNet(max_age)
     if now() - _net.t < max_age then return end
@@ -91,9 +178,7 @@ local function readNet(max_age)
             if not was or now() - _net.ssid_t >= wait then
                 _net.ssid_t = now()
                 _net.ssid_tries = (_net.ssid_tries or 0) + 1
-                local nw = NM:getCurrentNetwork()
-                local name = type(nw) == "table" and nw.ssid or nil
-                _net.ssid = (type(name) == "string" and name ~= "") and name or nil
+                _net.ssid = currentNetworkName(NM)
             end
         end
     end)

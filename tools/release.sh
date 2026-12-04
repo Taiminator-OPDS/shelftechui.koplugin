@@ -5,6 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 LJ=/home/claude/kor/lib/koreader/luajit
 export LD_LIBRARY_PATH=/home/claude/kor/lib/koreader/libs
+# (no KOReader emulator here: the system's LuaJIT does the same checks)
+[ -x "$LJ" ] || LJ=$(command -v luajit)
 python3 tools/build.py shelftechui.koplugin dist/shelftechui.koplugin
 (cd shelftechui.koplugin && find . -name '*.lua') | $LJ tools/verify.lua shelftechui.koplugin dist/shelftechui.koplugin
 (cd shelftechui.koplugin && find . -name '*.po') | $LJ tools/verify_po.lua shelftechui.koplugin dist/shelftechui.koplugin

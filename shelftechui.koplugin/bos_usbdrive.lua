@@ -41,7 +41,47 @@ function M.available()
     return Device:isKindle() or os.getenv("STUI_USBDRIVE_TEST") ~= nil
 end
 
+-- Whether a cable is in: the kernel's charger and USB port files (any power
+-- supply but the battery online, or the port configured by a computer).
+-- KOReader's isCharging asks the Kindle's power service, which can take ten
+-- seconds to answer while USB is being set up; only where there are no such
+-- files is it asked.
 local function plugged()
+    local found = false
+    local okL, lfs = pcall(require, "libs/libkoreader-lfs")
+    local function read(path)
+        local f = io.open(path, "r")
+        if not f then return nil end
+        local v = f:read("*l")
+        f:close()
+        return v
+    end
+    if okL and not os.getenv("STUI_USBDRIVE_TEST") then
+        local on = false
+        pcall(function()
+            for name in lfs.dir("/sys/class/power_supply") do
+                if name ~= "." and name ~= ".." then
+                    local dir = "/sys/class/power_supply/" .. name
+                    local t = read(dir .. "/type")
+                    local o = read(dir .. "/online")
+                    if t and o then
+                        found = true
+                        if o == "1" and t ~= "Battery" and t ~= "USB_WET" then on = true end
+                    end
+                end
+            end
+            for name in lfs.dir("/sys/class/udc") do
+                if name ~= "." and name ~= ".." then
+                    local st = read("/sys/class/udc/" .. name .. "/state")
+                    if st then
+                        found = true
+                        if st == "configured" then on = true end
+                    end
+                end
+            end
+        end)
+        if found then return on end
+    end
     local ok, on = pcall(function() return Device:getPowerDevice():isCharging() end)
     return ok and on
 end

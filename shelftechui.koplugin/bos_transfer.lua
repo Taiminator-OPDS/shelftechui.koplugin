@@ -29,7 +29,6 @@ local _ = require("gettext")
 
 local Look = require("bos_look")
 local Server = require("bos_transfer_server")
-local Screen = Device.screen
 local BLACK, WHITE = Look.BLACK, Look.WHITE
 local S = Look.S
 
@@ -279,12 +278,9 @@ end
 
 --- The Wi-Fi network's name, when the device tells (nil otherwise).
 function M.network()
-    local name
-    pcall(function()
-        local net = require("ui/network/manager"):getCurrentNetwork()
-        if type(net) == "table" and type(net.ssid) == "string" and net.ssid ~= "" then name = net.ssid end
-    end)
-    return name
+    -- (bos_status asks a Kindle in the background: its Wi-Fi service can
+    -- take seconds to answer)
+    return require("bos_status").networkName()
 end
 
 local stop_at
@@ -485,7 +481,6 @@ function M.show()
     local qr_cache = {}
     local function draw(self, bb, y, w)
         local x = self.pad
-        local W = Screen:getWidth()
         local on = M.isRunning()
         local url = on and M.url(true)
         local shown = on and M.url()
@@ -507,9 +502,9 @@ function M.show()
         y = y + S(58)
 
         -- the QR card
-        local card_h = S(250)
+        local card_h = S(232)
         Look.box(bb, x, y, w - Look.SHADOW, card_h, { shadow = Look.SHADOW })
-        local q = S(196)
+        local q = S(186)
         local qx, qy = x + S(22), y + math.floor((card_h - q) / 2)
         local tx = qx + q + S(24)
         local tw = x + w - Look.SHADOW - S(18) - tx
@@ -526,12 +521,12 @@ function M.show()
             -- (the network's name, when the device tells: the phone must be on this one)
             if qr_cache.net == nil then qr_cache.net = M.network() or false end
             Look.label(bb, qr_cache.net and T(_("Phone on Wi-Fi: %1"), qr_cache.net) or _("Same Wi-Fi as this device"),
-                tx, y + S(140), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
+                tx, y + S(130), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
             if M.code() then
                 -- typed in instead of scanning: the browser asks for this
-                Look.label(bb, _("Code"), tx, y + S(170), tw, S(20), 10, { color = Look.GRAY })
+                Look.label(bb, _("Code"), tx, y + S(156), tw, S(20), 10, { color = Look.GRAY })
                 local big = require("ui/widget/textwidget"):new{ text = M.code(), face = Page.serif(26, true), fgcolor = BLACK }
-                big:paintTo(bb, tx, y + S(192))
+                big:paintTo(bb, tx, y + S(176))
                 big:free()
             end
             -- what's coming in
@@ -559,8 +554,9 @@ function M.show()
         y = y + S(10)
 
         -- settings, each one row: NAME ........ [value]
-        Page.heading(bb, _("Settings"), x, y, w)
-        y = y + S(30)
+        -- (on the card, a line in place of the heading: the room is the card's)
+        bb:paintRect(x, y, w, 1, Look.LIGHT)
+        y = y + S(6)
         local function row(name, value, fn)
             local rh = S(46)
             Look.label(bb, name, x, y, w * 0.45, rh, 12)
@@ -607,7 +603,8 @@ function M.show()
     end
 
     local page
-    page = Page:new{ caption = _("Transfer"), draw = draw,
+    -- a large card over Home (or wherever it was opened), not a whole screen
+    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(730) },
         on_close = function()
             M._page = nil
             if qr_cache.widget then qr_cache.widget:free() end

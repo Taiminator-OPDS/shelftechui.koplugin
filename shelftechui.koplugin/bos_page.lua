@@ -9,6 +9,12 @@ pages are built on it.
                         on_more = function(self, rect) ... end, on_swipe = function(self, dir) end }
     p:show()
 
+With `card = { h = <height> }` the page is a large card over what's under it
+(Home stays in view around it): a framed panel, its caption at the top left
+and × at the right; a tap outside it closes it. The draw function is the
+same: self.pad is the body's left edge, and w its width, wherever the card
+sits.
+
 Helpers for page bodies: Page.coverRow (a row of covers on a line shelf),
 Page.chips (wrapped chips), Page.stars, Page.wrap (text in lines).
 --]]
@@ -37,6 +43,7 @@ local Page = InputContainer:extend{
     home = true,      -- the ⌂ key at the top right (false: pages of the book, X-Ray)
     on_swipe = nil,   -- function(self, "west"|"east")
     on_close = nil,
+    card = nil,       -- { h = height }: a card over the screen, not the whole of it
 }
 
 Page.HEADER_H = S(44)
@@ -45,6 +52,16 @@ function Page:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
     self.pad = S(16)
+    if self.card then
+        -- centred, a margin all round, as tall as it asks for (at most the
+        -- screen less its margins)
+        local m = S(24)
+        local cw = math.min(W - 2 * m, S(640))
+        local ch = math.min(H - 2 * m, self.card.h or S(700))
+        self.covers_fullscreen = false
+        self.card_rect = Geom:new{ x = math.floor((W - cw) / 2), y = math.floor((H - ch) / 2), w = cw, h = ch }
+        self.pad = self.card_rect.x + S(20)
+    end
     local all = function() return self.dimen end
     self.ges_events = {
         PageTap = { GestureRange:new{ ges = "tap", range = all } },
@@ -63,7 +80,39 @@ function Page:hit(rect, fn, hold, key)
     table.insert(self.hits, { rect = rect, fn = fn, hold = hold, key = key })
 end
 
+-- The card: a framed panel with a shadow; the caption at its top left, × at
+-- its top right, a line under them; the body below.
+function Page:paintCard(bb)
+    local r = self.card_rect
+    self.hits = {}
+    -- (a tap anywhere outside the card closes it: first, so the card's own
+    -- keys are found before it)
+    self:hit(Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }, function(p) p:onClose() end)
+    self:hit(r, function() end)
+    bb:paintRect(r.x, r.y, r.w + Look.SHADOW, r.h + Look.SHADOW, WHITE)
+    Look.box(bb, r.x, r.y, r.w, r.h, { shadow = Look.SHADOW, border = Look.LINE })
+    local hh = Page.HEADER_H + S(8)
+    local kw = S(44)
+    local inner = r.w - Look.LINE * 2
+    Look.label(bb, tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE, inner - kw - S(20), hh, 15, { bold = true })
+    local kx = r.x + r.w - kw - S(6)
+    Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
+    self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)
+    if self.on_more then
+        local mx = kx - kw
+        Look.label(bb, "\u{22EF}", mx, r.y + Look.LINE, kw, hh, 18, { align = "center" })
+        self:hit(Geom:new{ x = mx - S(4), y = r.y, w = kw + S(4), h = hh },
+            function(p) p.on_more(p, Geom:new{ x = mx, y = r.y, w = kw, h = hh }) end)
+    end
+    bb:paintRect(r.x + S(12), r.y + hh, r.w - S(24), 1, Look.LIGHT or BLACK)
+    if self.draw then
+        local ok, err = pcall(self.draw, self, bb, r.y + hh + S(14), r.w - S(40))
+        if not ok then logger.warn("ShelfTechUI: page draw:", err) end
+    end
+end
+
 function Page:paintTo(bb, x, y)
+    if self.card_rect then return self:paintCard(bb) end
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.hits = {}
     bb:paintRect(0, 0, W, H, WHITE)
@@ -140,12 +189,19 @@ end
 
 function Page:onPageSwipe(_, ges)
     if self.on_swipe then self.on_swipe(self, ges.direction) return true end
+    if self.card_rect then
+        -- (a card: swiped down or away, it goes)
+        if ges.direction == "south" or ges.direction == "east" then self:onClose() end
+        return true
+    end
     if ges.direction == "east" then self:onClose() end
     return true
 end
 
 function Page:refresh(mode, rect)
-    UIManager:setDirty(self, mode or "ui", rect)
+    UIManager:setDirty(self, mode or "ui", rect or self.card_rect and Geom:new{
+        x = self.card_rect.x, y = self.card_rect.y,
+        w = self.card_rect.w + Look.SHADOW, h = self.card_rect.h + Look.SHADOW })
 end
 
 function Page:show()
@@ -154,6 +210,7 @@ function Page:show()
 end
 
 function Page:onShow()
+    if self.card_rect then self:refresh("ui") return true end
     UIManager:setDirty(self, "full")
     return true
 end
@@ -161,6 +218,12 @@ end
 function Page:onCloseWidget()
     self.closed = true
     if self.on_close then pcall(self.on_close, self) end
+    if self.card_rect then
+        -- (what's under the card is drawn again where the card was)
+        local r = self.card_rect
+        UIManager:setDirty(nil, "ui", Geom:new{ x = r.x, y = r.y, w = r.w + Look.SHADOW, h = r.h + Look.SHADOW })
+        return
+    end
     UIManager:setDirty(nil, "full")
 end
 

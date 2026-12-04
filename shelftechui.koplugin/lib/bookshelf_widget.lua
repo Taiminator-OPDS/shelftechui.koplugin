@@ -25090,13 +25090,16 @@ function BookshelfWidget:_showBookDetail(book, opts)
         end,
     }
 
-    -- Active tab: what was asked for, else About.
+    -- Active tab: what was asked for, else the one the window was last
+    -- closed on (book_detail_tab: "description" (About), "highlights",
+    -- "edit"; Highlights only when this book has some), else About.
     local active_tab
-    if opts.active == "edit" and edit_idx then
+    local wanted = opts.active or BookshelfSettings.read("book_detail_tab")
+    if wanted == "edit" and edit_idx then
         active_tab = edit_idx
     elseif opts.active == "cover" and cover_idx then
         active_tab = cover_idx
-    elseif opts.active == "highlights" and highlights_idx then
+    elseif wanted == "highlights" and highlights_idx then
         active_tab = highlights_idx
     else
         active_tab = desc_idx
@@ -25112,6 +25115,15 @@ function BookshelfWidget:_showBookDetail(book, opts)
         -- Open button (Open routes through onClose first), so the shelf is
         -- caught up whichever way the popup closes.
         on_close   = function()
+            -- The tab it was closed on, to open on next time (the cover
+            -- picker counts as the tab it was opened from).
+            if modal and modal._tabs then
+                local t = modal._tabs[modal._active_tab]
+                if t and t.hidden then t = modal._tabs[modal._return_tab or 1] end
+                if t and t.id and t.id ~= BookshelfSettings.read("book_detail_tab") then
+                    BookshelfSettings.save("book_detail_tab", t.id)
+                end
+            end
             -- A shelf rebuild still waiting for the taps to pause: now.
             if modal and modal._shelf_owed and modal._shelf_fire then
                 UIManager:unschedule(modal._shelf_fire)
