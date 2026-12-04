@@ -2,6 +2,12 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.38.2
+
+- Book window: the binder rings are gone; it's a stack of pages, and each side tab comes out of its own page (the heart from the top page, Hardcover from the one under it, the cover pencil from the bottom one).
+- The window's border now follows its rounded corners (the content's square corners were drawn over it).
+- Scroll bars are black and a little wider, so they stand out.
+
 ## 1.38.1
 
 - Book window binder: the rings and the side tabs now draw as soon as the window opens (only the page itself was being refreshed, so they appeared only once touched), and every later refresh includes them.

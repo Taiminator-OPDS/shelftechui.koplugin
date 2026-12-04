@@ -796,33 +796,33 @@ end
 -- Build a FRESH book-detail header (cover + metadata) inset by the header pads,
 -- or nil if no header_builder. Fresh each call because the cover bb is one-shot
 -- (freed after paint); a reused header would paint garbage on the next layout.
--- The ring binder (opts.binder): the page (the window's frame) with binder
--- rings down its left edge, each through a punched hole, and index tabs
--- coming out from behind its right side, one per binder.tabs entry: its
--- glyph (a string, or a function giving it, asked again at each paint), a
--- tap runs on_tap and repaints the tab.
+-- The stack of pages (opts.binder): the window's frame is the top page of
+-- a stack of rounded pages, the ones under it showing a little down and to
+-- the right, and each binder.tabs entry is an index tab coming out of the
+-- right side of its own page (the first from the top page, the next from
+-- the page under it...): its glyph (a string, or a function giving it, asked
+-- at each paint); a tap runs on_tap and repaints the tab.
 local function binderSizes()
     return {
-        ring_out = Screen:scaleBySize(12),   -- how far a ring reaches past the edge
         tab_w    = Screen:scaleBySize(44),   -- how far a tab comes out
         tab_h    = Screen:scaleBySize(66),
         tab_gap  = Screen:scaleBySize(10),
         tab_r    = Screen:scaleBySize(10),
-        page_off = Screen:scaleBySize(5),    -- each page under the top one, down and right
+        page_off = Screen:scaleBySize(6),    -- each page under the top one, down and right
     }
 end
 
 function ReviewsModal.binderExtra()
     local b = binderSizes()
-    return b.ring_out + b.tab_w + 2 * b.page_off
+    return b.tab_w + 2 * b.page_off
 end
 
--- The window's corners: a binder's page is well rounded, others as before.
+-- The window's corners: the binder's page is well rounded, others as before.
 function ReviewsModal:_radius()
     return self.binder and Screen:scaleBySize(18) or Space.radius.window
 end
 
--- What a repaint of the window covers: with the binder, its rings, pages
+-- What a repaint of the window covers: with the stack of pages, its pages
 -- and tabs beside the frame too (they're outside it: a refresh of the frame
 -- alone left them undrawn until touched).
 function ReviewsModal:_outerRect()
@@ -835,15 +835,16 @@ function ReviewsModal:_binderWrap(frame)
     local fsz = frame:getSize()
     local fw, fh = fsz.w, fsz.h
     local line = math.max(2, Size.border.window)
-    local kids = {}
-    -- the tabs, first: the page is drawn over their inner ends
-    local tab_y = (self._header_widget and math.floor(self._header_widget:getSize().h * 0.25)) or Screen:scaleBySize(40)
-    for _i, spec in ipairs(self.binder.tabs or {}) do
+    local radius = self:_radius()
+    local tabs = self.binder.tabs or {}
+    local n_pages = math.max(3, #tabs)
+    local tab_y0 = (self._header_widget and math.floor(self._header_widget:getSize().h * 0.3)) or Screen:scaleBySize(40)
+    local function makeTab(spec)
         local tab = InputContainer:new{ dimen = Geom:new{ w = b.tab_w + b.tab_r, h = b.tab_h } }
         local face = BFont:getFace("symbols", 22)
         function tab:paintTo(bb, x, y)
             self.dimen.x, self.dimen.y = x, y
-            -- (it starts tab_r under the page, so its inner corners hide)
+            -- (it starts tab_r under its page, so its inner corners hide)
             bb:paintRoundedRect(x, y, b.tab_w + b.tab_r, b.tab_h, Blitbuffer.COLOR_WHITE, b.tab_r)
             bb:paintBorder(x, y, b.tab_w + b.tab_r, b.tab_h, line, Blitbuffer.COLOR_BLACK, b.tab_r)
             local g = type(spec.glyph) == "function" and spec.glyph() or spec.glyph
@@ -864,46 +865,60 @@ function ReviewsModal:_binderWrap(frame)
             end
             return true
         end
-        tab.overlap_offset = { b.ring_out + fw + 2 * b.page_off - b.tab_r, tab_y }
-        kids[#kids + 1] = tab
-        tab_y = tab_y + b.tab_h + b.tab_gap
+        return tab
     end
-    -- a stack of pages: two more under the top one, each a little down and
-    -- to the right, so the edges show
-    local radius = self:_radius()
-    local pages = Widget:new{ dimen = Geom:new{ w = fw + 2 * b.page_off, h = fh + 2 * b.page_off } }
-    function pages:paintTo(bb, x, y)
-        for k = 2, 1, -1 do
-            local px, py = x + k * b.page_off, y + k * b.page_off
-            bb:paintRoundedRect(px, py, fw, fh, Blitbuffer.COLOR_WHITE, radius)
-            bb:paintBorder(px, py, fw, fh, Size.border.window, Blitbuffer.COLOR_BLACK, radius)
+    local function makePage(k)
+        local page = Widget:new{ dimen = Geom:new{ w = fw, h = fh } }
+        function page:paintTo(bb, x, y)
+            bb:paintRoundedRect(x, y, fw, fh, Blitbuffer.COLOR_WHITE, radius)
+            bb:paintBorder(x, y, fw, fh, line, Blitbuffer.COLOR_BLACK, radius)
         end
+        page.overlap_offset = { k * b.page_off, k * b.page_off }
+        return page
     end
-    pages.overlap_offset = { b.ring_out, 0 }
-    kids[#kids + 1] = pages
-    frame.overlap_offset = { b.ring_out, 0 }
+    -- bottom up: a page's tab, then that page over its inner end
+    local kids = {}
+    for k = n_pages - 1, 0, -1 do
+        local spec = tabs[k + 1]
+        if spec then
+            local tab = makeTab(spec)
+            tab.overlap_offset = { fw + k * b.page_off - b.tab_r, tab_y0 + k * (b.tab_h + b.tab_gap) + k * b.page_off }
+            kids[#kids + 1] = tab
+        end
+        if k > 0 then kids[#kids + 1] = makePage(k) end
+    end
+    -- the top page: the window itself. Its content is square; the corners
+    -- outside its rounding are given back what was under them, and its
+    -- rounded border drawn again over the content's edges.
+    local paint_frame = frame.paintTo
+    frame.paintTo = function(f, bb, x, y)
+        local r = radius
+        local corners = { { x, y }, { x + fw - r, y }, { x, y + fh - r }, { x + fw - r, y + fh - r } }
+        local saved = {}
+        for i, c in ipairs(corners) do
+            local sb = Blitbuffer.new(r, r, bb:getType())
+            sb:blitFrom(bb, 0, 0, c[1], c[2], r, r)
+            saved[i] = sb
+        end
+        paint_frame(f, bb, x, y)
+        for j = 0, r - 1 do
+            -- how far in the curve is on row j from the top (j from the
+            -- bottom for the lower corners)
+            local dx = r - math.floor(math.sqrt(math.max(0, r * r - (r - j) * (r - j))) + 0.5)
+            if dx > 0 then
+                local top, bot = j, r - 1 - j
+                bb:blitFrom(saved[1], corners[1][1], corners[1][2] + top, 0, top, dx, 1)
+                bb:blitFrom(saved[2], corners[2][1] + r - dx, corners[2][2] + top, r - dx, top, dx, 1)
+                bb:blitFrom(saved[3], corners[3][1], corners[3][2] + bot, 0, bot, dx, 1)
+                bb:blitFrom(saved[4], corners[4][1] + r - dx, corners[4][2] + bot, r - dx, bot, dx, 1)
+            end
+        end
+        for _i, sb in ipairs(saved) do sb:free() end
+        bb:paintBorder(x, y, fw, fh, line, Blitbuffer.COLOR_BLACK, r)
+    end
+    frame.overlap_offset = { 0, 0 }
     kids[#kids + 1] = frame
-    -- the rings: a punched hole near the edge, a ring through it round the edge
-    local rings = Widget:new{ dimen = Geom:new{ w = b.ring_out * 3, h = fh } }
-    function rings:paintTo(bb, x, y)
-        local n = math.max(4, math.floor(fh / Screen:scaleBySize(110)))
-        local step = fh / n
-        local rh = Screen:scaleBySize(14)
-        -- (the ring reaches as far into the page as past its edge, short of
-        -- the text's margin)
-        local rw = b.ring_out * 2 + Screen:scaleBySize(4)
-        local t = math.max(2, Screen:scaleBySize(3))
-        local hole = Screen:scaleBySize(8)
-        for k = 0, n - 1 do
-            local cy = y + math.floor(step * (k + 0.5))
-            local hx = x + b.ring_out + Screen:scaleBySize(3)
-            bb:paintRoundedRect(hx, cy - math.floor(hole / 2), hole, hole, Blitbuffer.COLOR_GRAY_9, math.floor(hole / 2))
-            bb:paintBorder(x, cy - math.floor(rh / 2), rw, rh, t, Blitbuffer.COLOR_BLACK, math.floor(rh / 2))
-        end
-    end
-    rings.overlap_offset = { 0, 0 }
-    kids[#kids + 1] = rings
-    kids.dimen = Geom:new{ w = b.ring_out + fw + 2 * b.page_off + b.tab_w, h = fh + 2 * b.page_off }
+    kids.dimen = Geom:new{ w = fw + (n_pages - 1) * b.page_off + b.tab_w, h = fh + (n_pages - 1) * b.page_off }
     local group = OverlapGroup:new(kids)
     local modal = self
     local paint = group.paintTo
@@ -963,15 +978,7 @@ function ReviewsModal:_paintBanner(banner)
         else
             bb:paintRect(x, y, sz.w, bh, Blitbuffer.COLOR_GRAY_E)
         end
-        -- the window's rounded top corners, cut out of the banner
-        local r = math.max(0, modal:_radius() - Size.border.window)
-        for j = 0, r - 1 do
-            local dx = r - math.floor(math.sqrt(r * r - (r - j) * (r - j)) + 0.5)
-            if dx > 0 then
-                bb:paintRect(x, y + j, dx, 1, Blitbuffer.COLOR_WHITE)
-                bb:paintRect(x + sz.w - dx, y + j, dx, 1, Blitbuffer.COLOR_WHITE)
-            end
-        end
+        -- (the window's rounded corners are cut afterwards: _binderWrap)
         return paint(w, bb, x, y)
     end
 end

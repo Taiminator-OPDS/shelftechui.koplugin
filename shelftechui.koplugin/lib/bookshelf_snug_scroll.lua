@@ -18,17 +18,17 @@
 local Geom                = require("ui/geometry")
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
 
--- A shade lighter than the rule and the frame it sits against, so the thumb
--- reads as the thumb and not as more border (maintainer).
+-- Black, and wider than the rule beside it, so the thumb stands out (it was
+-- a dark grey, which read too faintly on e-ink).
 local ok_bb, Blitbuffer = pcall(require, "ffi/blitbuffer")
-local THUMB = ok_bb and Blitbuffer and Blitbuffer.COLOR_DARK_GRAY or nil
+local THUMB = ok_bb and Blitbuffer and Blitbuffer.COLOR_BLACK or nil
 
--- widen(w) -> a caller's bar width, a couple of pixels wider: the stock widths
+-- widen(w) -> a caller's bar width, a few pixels wider: the stock widths
 -- read as a line beside the frame's border rather than as a bar.
 local function widen(w)
     local ok_d, Device = pcall(require, "device")
     local extra = (ok_d and Device and Device.screen and Device.screen.scaleBySize)
-                  and Device.screen:scaleBySize(1.5) or 2
+                  and Device.screen:scaleBySize(3) or 4
     return (type(w) == "number" and w or 0) + extra
 end
 

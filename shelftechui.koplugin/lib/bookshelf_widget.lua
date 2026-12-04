@@ -21773,7 +21773,7 @@ function BookshelfWidget:_buildBookMenuHeader(book, override_width, pill_specs, 
         -- at the top right), the title with the Hardcover download key
         -- beside it, its lines, then how far in as a wave right across the
         -- foot. The favourite, Hardcover and cover keys are the window's
-        -- binder tabs.
+        -- stack-of-pages tabs.
         local OverlapGroup = require("ui/widget/overlapgroup")
         -- a key on the cover: a large, heavy glyph, no ground of its own
         local function plainKey(glyph_text, color)
@@ -25297,9 +25297,9 @@ function BookshelfWidget:_showBookDetail(book, opts)
     -- The description-source choice (Embedded vs Hardcover) persists via the
     -- About tab's on_source_close (fired by the modal on dismiss).
 
-    -- A ring binder: index tabs out of the window's right side -- the
-    -- favourite mark (filled when it is one), the book on Hardcover (while
-    -- Hardcover is in use), and the cover picker.
+    -- A stack of pages, an index tab coming out of each page's right side --
+    -- the favourite mark (filled when it is one) on the top page, the book on
+    -- Hardcover (while Hardcover is in use), and the cover picker.
     local okH, SHC = pcall(require, "bos_hardcover")
     local hc_on = okH and SHC.get("tab_hidden") ~= true and not (book.is_kindle or book.is_kobo)
     local btabs = {
