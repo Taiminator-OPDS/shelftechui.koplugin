@@ -497,9 +497,8 @@ end
 --
 -- BOTH layouts ask here. Breadcrumb mode used to ask only for the reader's
 -- custom pair, so with none set on a dark shelf the currently-reading button
--- and its pointer fell back to inverting: a black cell with a white glyph and
--- a black roof, against the white cell, dark glyph and white roof the same
--- button shows at top level. Reported on a drilled-in shelf.
+-- fell back to inverting: a black cell with a white glyph, against the white
+-- cell and dark glyph the same button shows at top level. Reported on a drilled-in shelf.
 local function _activeChipColors()
     local fill, ink = _selectedChipColors()
     if type(fill) ~= "nil" then return fill, ink end
@@ -549,105 +548,6 @@ local ChipBar = InputContainer:extend{
     show_parent       = nil,   -- window-level widget, used as setDirty target
 }
 
--- Small triangular pointer that protrudes ABOVE the chip body, base on
--- the chip's top edge, apex pointing upward. Used by selected action
--- chips (currently-reading) so the chip "points at" what it represents
--- in the hero region above the strip. Same color as the chip's bg, so
--- the triangle reads as an extension of the chip's silhouette rather
--- than a separate marker. Painted via OverlapGroup overlap_offset with
--- a negative y so the pixels land in the area above the chip strip's
--- top edge — within the bookshelf widget's bounds, so refreshes work.
-local UpTrianglePointer = require("ui/widget/widget"):extend{
-    width   = nil,
-    height  = nil,
-    color   = nil,
-    -- Outline colour for the two sloped edges, matching the strip's own
-    -- border. nil draws the bare fill, which is what a black chip on a black
-    -- border wants (the outline would be invisible either way).
-    outline = nil,
-    border  = 1,
-}
-function UpTrianglePointer:init()
-    self.dimen = Geom:new{ w = self.width, h = self.height }
-end
-function UpTrianglePointer:paintTo(bb, x, y)
-    local w, h = self.width, self.height
-    -- paintRect flattens a colour to the buffer's native format, which on a
-    -- colour panel means the Rec.601 LUMINANCE of the fill -- a custom teal
-    -- chip pointer came out grey (#294). paintRectRGB32 preserves the real
-    -- colour and is correct on B&W buffers too, so it is used unconditionally
-    -- when available -- the same lesson as the cover progress bar (#184).
-    local function rgb32Of(c)
-        return bb.paintRectRGB32 and c and c.getColorRGB32 and c:getColorRGB32() or nil
-    end
-    local fill_rgb32    = rgb32Of(self.color)
-    local outline_rgb32 = rgb32Of(self.outline)
-    local function row(dy, off, wid, c, rgb32)
-        if wid <= 0 then return end
-        if rgb32 then bb:paintRectRGB32(x + off, y + dy, wid, 1, rgb32)
-        else          bb:paintRect(x + off, y + dy, wid, 1, c) end
-    end
-    -- Linear taper: apex (1px wide) at the top, full base at bottom.
-    local function span(dy)
-        local row_w   = math.max(1, math.floor(w * (dy + 1) / h + 0.5))
-        return math.floor((w - row_w) / 2), row_w
-    end
-    if not self.outline then
-        for dy = 0, h - 1 do
-            local off, wid = span(dy)
-            row(dy, off, wid, self.color, fill_rgb32)
-        end
-        return
-    end
-    -- Outlined: the whole taper in the outline colour, then the fill as the
-    -- SAME taper shifted down and inset by the border width. Drawing the edge
-    -- per-row instead would leave a dotted staircase, because this triangle is
-    -- far wider than it is tall and each row steps several pixels sideways.
-    local b = math.max(1, self.border or 1)
-    for dy = 0, h - 1 do
-        local off, wid = span(dy)
-        row(dy, off, wid, self.outline, outline_rgb32)
-    end
-    for dy = b, h - 1 do
-        local off, wid = span(dy - b)
-        row(dy, off + b, wid - 2 * b, self.color, fill_rgb32)
-    end
-end
-
--- A short rule in a chip's own fill, painted over the top border row of the
--- frame a pointer sits on. Only the breadcrumb currently-reading button needs
--- it: its pointer is lifted from the FRAME's top rather than from a cell's
--- content top, so it lands one border clear and the border shows through as a
--- line across the join. `inset` keeps that many pixels at each end, so the
--- frame's corners survive and the pointer's outline still meets the box's.
-local PointerJoin = require("ui/widget/widget"):extend{
-    width  = nil,
-    height = nil,
-    color  = nil,
-    inset  = 0,
-}
-function PointerJoin:init()
-    self.dimen = Geom:new{ w = self.width, h = self.height }
-end
-function PointerJoin:paintTo(bb, x, y)
-    local w = self.width - 2 * self.inset
-    if w <= 0 then return end
-    -- paintRectRGB32 where it exists, for the reason the pointer uses it:
-    -- paintRect flattens a custom fill to its luminance (#294), and this rule
-    -- has to be the SAME colour as the pointer above it or the join shows.
-    local rgb32 = bb.paintRectRGB32 and self.color and self.color.getColorRGB32
-                  and self.color:getColorRGB32() or nil
-    if rgb32 then bb:paintRectRGB32(x + self.inset, y, w, self.height, rgb32)
-    else          bb:paintRect(x + self.inset, y, w, self.height, self.color) end
-end
-
--- The roof's height. Shared, because the refresh that repaints a tapped chip
--- has to cover it: scoped to the cell alone, the rectangle repainted in one
--- frame and the triangle above it in the next.
-local function _pointerHeight(h)
-    return math.max(Screen:scaleBySize(5), math.floor(h * 0.25))
-end
-
 -- _EdgeRing -- the outline around a chip that is a BUTTON.
 --
 -- Not a FrameContainer, because the four sides do not all belong in the same
@@ -681,7 +581,7 @@ function EdgeRing:paintTo(bb, x, y)
     local y1     = y + self.height + self.out_b
     local rw, rh = x1 - x0, y1 - y0
     if rw <= 0 or rh <= 0 or bw <= 0 then return end
-    -- paintRectRGB32 for the reason the pointer gives (#294): paintRect
+    -- paintRectRGB32 (#294): paintRect
     -- flattens a custom colour to its luminance.
     local rgb32 = bb.paintRectRGB32 and self.color and self.color.getColorRGB32
                   and self.color:getColorRGB32() or nil
@@ -701,7 +601,7 @@ end
 -- The currently-reading and micro-modules buttons, in ONE place. Both chip
 -- layouts draw them: the strip as a cell in the row, the breadcrumb as a
 -- fixed-width box before the pills. They were built twice and drifted three
--- times in a week -- the theme colours, the outline, the roof's join -- so
+-- times in a week -- the theme colours, the outline -- so
 -- they are built here instead and the callers pass only what actually
 -- differs between them.
 --
@@ -710,7 +610,6 @@ end
 --   o.fill      body background; nil leaves the ground (or a wallpaper) showing
 --   o.invert    invert the body's rect, which is the default selected look
 --   o.border    the outline's colour
---   o.pointer   nil, or { color =, outline = } to put a roof on it
 local function _actionButton(o)
     local b   = Size.border.thin
     local out = o.out or {}
@@ -742,53 +641,27 @@ local function _actionButton(o)
         body,
         ring,
     }
-    if not o.pointer then return group end
-    -- The roof, pointing up at the hero slot this button controls. Anchored
-    -- with a negative y so it paints above the button without taking layout
-    -- space, and NOT lifted clear of the outline: the join below covers that
-    -- top edge so the two read as one silhouette rather than a triangle
-    -- stacked on a box.
-    local pointer_h = _pointerHeight(o.h)
-    local pointer = UpTrianglePointer:new{
-        width   = o.w + ol + ort,
-        height  = pointer_h,
-        color   = o.pointer.color,
-        outline = o.pointer.outline,
-        border  = b,
-    }
-    pointer.overlap_offset = { -ol, -pointer_h - ot }
-    -- Over the ring's top edge, wherever that landed, and a border short at
-    -- each end so the ring still turns its two top corners. After the
-    -- pointer, because an outlined pointer draws its whole taper in the
-    -- outline colour before insetting the fill: its base row would otherwise
-    -- leave a few dark pixels at each end of the join.
-    local join = PointerJoin:new{
-        width  = o.w + ol + ort,
-        height = b,
-        inset  = b,
-        color  = o.pointer.color,
-    }
-    join.overlap_offset = { -ol, -ot }
-    group[#group + 1] = pointer
-    group[#group + 1] = join
     return group
 end
 
--- Breadcrumb pill rendered as a black-outlined tag (white interior) with
--- an arrow tip on the right. Pills CHAIN by overlapping the right tip
--- of one with the left "notch" (empty space) of the next. The widget's
--- placement_w deliberately EXCLUDES the right tip — when a chained next
--- pill is laid out adjacently in a HorizontalGroup, its notch occupies
--- exactly the same x-range as the previous tip, and because the next
--- pill (chained=true) paints nothing in the notch area, the previous
--- tip remains visible.
+-- A breadcrumb pill: a rounded, outlined pill with white inside. A chained
+-- pill (one after another) starts with a chevron, in the room where the old
+-- arrow-tag tips used to overlap; text labels get that tip_w of extra left
+-- padding so they sit inside the pill.
 --
--- Text labels in chained pills get an extra `tip_w` of left padding so
--- the text doesn't visually sit on top of the previous tip's apex.
---
--- Returns (widget, placement_w, tip_w). `placement_w` is what
--- HorizontalGroup uses for layout (notch + body, NOT including tip);
--- the tip overhangs into the next slot.
+-- Returns (widget, placement_w, tip_w): placement_w is what the
+-- HorizontalGroup lays out; tip_w the chevron's room.
+-- A ">" drawn centred in a w by h box (between two crumbs).
+local function _chevron(bb, x, y, w, h, color)
+    local t = math.max(2, Size.border.thin + 1)
+    local a = math.floor(h * 0.16)
+    local cx, cy = x + math.floor(w / 2) + math.floor(a / 2), y + math.floor(h / 2)
+    for i = 0, a do
+        bb:paintRect(cx - a + i, cy - a + i, t, t, color)
+        bb:paintRect(cx - a + i, cy + a - i, t, t, color)
+    end
+end
+
 local function arrowPillFrame(label, h, chained, glyph)
     -- glyph (optional): a UTF-8 string (typically a nerd-font icon) shown
     -- in the pill. Three render modes depending on which of label/glyph
@@ -864,73 +737,23 @@ local function arrowPillFrame(label, h, chained, glyph)
     local placement_w = body_w
     local b = Size.border.thin
 
-    -- notch_x_at(dy): right edge of the notch at row dy. Triangular,
-    -- 0 at top/bottom, tip_w at the vertical centre. Used by both the
-    -- BLACK body fill and the WHITE inner-knockout so the body's
-    -- silhouette respects the notch shape — the previous pill's tip
-    -- (painted into our notch area) remains visible.
-    local hh = (h - 1) / 2
-    local function notch_x_at(dy)
-        if not chained then return 0 end
-        local from_center = math.abs(dy - hh)
-        local x = math.floor(tip_w * (1 - from_center / hh) + 0.5)
-        if x < 0 then return 0 end
-        if x > tip_w then return tip_w end
-        return x
-    end
-
+    -- A rounded pill (the theme's corners, at most a stadium). A chained
+    -- pill keeps its old footprint: the tip_w at its left, where the
+    -- previous pill's arrow tip used to overlap, now holds a chevron
+    -- between the two.
+    local Look = require("bos_look")
     local ArrowBg = Widget:extend{}
     function ArrowBg:init()
         self.dimen = Geom:new{ w = placement_w, h = h }
     end
     function ArrowBg:paintTo(bb, x, y)
         local BLACK = Blitbuffer.COLOR_BLACK
-        local WHITE = Blitbuffer.COLOR_WHITE
-        -- Black body: per-row, starting at notch_x_at(dy) so the
-        -- silhouette has the triangular notch on the left.
-        for dy = 0, h - 1 do
-            local nl = notch_x_at(dy)
-            if body_w > nl then
-                bb:paintRect(x + nl, y + dy, body_w - nl, 1, BLACK)
-            end
-        end
-        -- Right tip: tapered triangle past body_w.
-        for dy = 0, h - 1 do
-            local from_center = math.abs(dy - hh)
-            local row_w = math.max(0, math.floor(tip_w * (1 - from_center / hh) + 0.5))
-            if row_w > 0 then
-                bb:paintRect(x + body_w, y + dy, row_w, 1, BLACK)
-            end
-        end
-        -- Inner WHITE knockout. Per-row: starts at notch_x_at(dy) +
-        -- (b for unchained, 0 for chained) so chained pills have no
-        -- separate left-border line — the previous pill's tip butts
-        -- straight up against pure white interior.
-        local inner_h = h - 2 * b
-        if inner_h <= 0 then return end
-        for dy = b, h - b - 1 do
-            local nl = notch_x_at(dy)
-            local left_inset = chained and 0 or b
-            local row_start = nl + left_inset
-            if body_w > row_start then
-                bb:paintRect(x + row_start, y + dy, body_w - row_start, 1, WHITE)
-            end
-        end
-        -- Right tip inner. Measured from the OUTER taper less the border,
-        -- not from a taper of its own. Two tapers, each rounded on its own
-        -- terms, agreed on the row width often enough to leave the outline
-        -- with HOLES in it: on a PW5 the rows either side of the apex had no
-        -- black at all and the tip was open, with single stray pixels
-        -- further up and down the slope. Taking the border off the row the
-        -- black actually painted leaves exactly b of it on every row.
-        for dy = b, h - b - 1 do
-            local from_center = math.abs(dy - hh)
-            local outer_w = math.max(0, math.floor(tip_w * (1 - from_center / hh) + 0.5))
-            local row_w = outer_w - b
-            if row_w > 0 then
-                bb:paintRect(x + body_w, y + dy, row_w, 1, WHITE)
-            end
-        end
+        local x0 = chained and tip_w or 0
+        local w = placement_w - x0
+        local r = math.min(Look.RADIUS > 0 and Look.RADIUS or math.floor(h / 2), math.floor(h / 2))
+        bb:paintRoundedRect(x + x0, y, w, h, Blitbuffer.COLOR_WHITE, r)
+        bb:paintBorder(x + x0, y, w, h, b, BLACK, r)
+        if chained then _chevron(bb, x, y, tip_w, h, BLACK) end
     end
 
     -- Text positioning: x_local = left_text_pad (no notch_w offset
@@ -1298,7 +1121,7 @@ function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_
 
     -- Left to right whatever the language. KOReader reverses a HorizontalGroup
     -- in a right-to-left UI (Arabic), but a tap is matched to a chip by the
-    -- offsets recorded below, and so are the pending flash, the roof and the
+    -- offsets recorded below, and so are the pending flash and the
     -- focus ring: mirrored, a tap opened the chip across the bar (issue 559).
     local row = HorizontalGroup:new{ allow_mirroring = false }
     self._chip_dimens = {}
@@ -1459,7 +1282,7 @@ function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_
         -- second, lighter line around the first -- "a white border outside
         -- the black border". Landing on the edge replaces it, and the body
         -- inside still measures exactly w by self.height.
-        -- EVERY filled chip, not just the ones with a roof. The selected
+        -- EVERY filled chip, not just the action ones. The selected
         -- shelf reads as a button in exactly the way the currently-reading
         -- one does, and the maintainer asked for the same border on it.
         local wants_button = is_active and not chip._page_dir
@@ -1489,18 +1312,6 @@ function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_
                     no_l = _isButton(render_chips[i - 1]),
                     no_r = _isButton(render_chips[i + 1]),
                 },
-                -- ...but only an ACTION chip points at the hero. A shelf chip
-                -- is a destination, not a control over what is above.
-                pointer = chip.action and {
-                    -- The pointer is an extension of the chip's silhouette,
-                    -- so it follows the chip's own fill (#294). Black is what
-                    -- the invert path produces, hence the default.
-                    color   = has_custom and fill_c or Blitbuffer.COLOR_BLACK,
-                    -- Only for a custom fill: the default fill is the same
-                    -- black as the border, so an outline would draw black on
-                    -- black and change nothing.
-                    outline = has_custom and Blitbuffer.COLOR_BLACK or nil,
-                } or nil,
             }
         else
             chip_body = InvertedFrame:new{
@@ -1686,7 +1497,7 @@ function ChipBar:_gotoPage(p)
 end
 
 -- setCurrentSelected(sel): flip the currently-reading action chip's fill
--- (and its up-pointer) in place, rebuilding just this bar's row -- the
+-- in place, rebuilding just this bar's row -- the
 -- same in-place pattern _gotoPage uses. Lets the host restyle the strip
 -- at a preview boundary without a full shelf rebuild, in the SAME cycle
 -- as the hero swap (the deferred rebuild made the chip visibly lag the
@@ -1813,15 +1624,10 @@ function ChipBar:_initBreadcrumb()
             fill    = act_has and act_fill or Blitbuffer.COLOR_WHITE,
             invert  = current_chip.selected and not act_has,
             border  = act_has and Blitbuffer.COLOR_BLACK or _stripInk(),
-            -- Its outline IS the band's edge here, so it reaches nowhere.
-            -- The pill to its right carries one too, and one of the two has
-            -- to give way or the divider between them comes out 2px.
-            out     = { no_r = true },
-            pointer = current_chip.selected and {
-                color   = act_has and act_fill or Blitbuffer.COLOR_BLACK,
-                outline = act_has and Blitbuffer.COLOR_BLACK or nil,
-            } or nil,
         }
+        -- a rounded key of its own, a little apart from the pills
+        current_widget = require("bos_look").rounded(current_widget, Size.border.thin,
+            act_has and Blitbuffer.COLOR_BLACK or _stripInk())
     end
 
     -- Arrow-left prefix is reserved for the explicit Back pill in search
@@ -1892,10 +1698,8 @@ function ChipBar:_initBreadcrumb()
         deepest_w = deepest_widget:getSize().w
     end
 
-    -- Layout helper. Pills lay out adjacently in HorizontalGroup but
-    -- the chained pills' placement_w EXCLUDES the right tip, so each
-    -- pill's tip overhangs into the next pill's notch area — pills
-    -- visually overlap by tip_w and chain together.
+    -- Layout helper: the pills side by side, each chained one opening
+    -- with its chevron.
     local function build(visible_pills)
         -- The BAND: the currently-reading button and the pill trail, inside
         -- the same framed, grounded strip the chips row gets. The deepest
@@ -1916,6 +1720,8 @@ function ChipBar:_initBreadcrumb()
             -- so the same code path runs in both chip-bar modes.
             zones[#zones + 1] = { x = cursor, w = current_w, depth = -2 }
             cursor = cursor + current_w
+            row[#row + 1] = HorizontalSpan:new{ width = Space.padding.small }
+            cursor = cursor + Space.padding.small
         end
         if has_back then
             row[#row + 1] = back_pill
@@ -1938,7 +1744,10 @@ function ChipBar:_initBreadcrumb()
             -- tip apex, mirroring the breathing room a chained pill
             -- gives its own text via the extra-tip_w left padding.
             local gap_w = pill_tip_w + Space.padding.large
-            outer[#outer + 1] = HorizontalSpan:new{ width = gap_w }
+            local ink = deepest_widget.fgcolor
+            local gap = Widget:new{ dimen = Geom:new{ w = gap_w, h = band_h } }
+            function gap:paintTo(bb, x, y) _chevron(bb, x, y, pill_tip_w, band_h, ink) end
+            outer[#outer + 1] = gap
             cursor = cursor + gap_w
             outer[#outer + 1] = deepest_widget
             -- Register a tap zone for the deepest crumb. The previous
@@ -2054,13 +1863,9 @@ function ChipBar:flashPending(key)
     -- The chip's cell plus the border band around it: a button's outline is
     -- drawn a border outside the cell and a region scoped to the cell alone
     -- left it unrepainted.
-    --
-    -- And no further. It is tempting to take in the roof above the strip as
-    -- well, but "fast" is A2 -- two tones, nothing in between -- and that is
-    -- only safe over the strip's own solid ground. Extended over the band
-    -- above it, the wallpaper up there came back as a white block on a PW5.
-    -- The roof does not need it anyway: it appears when the chip's selected
-    -- state changes, which is the rebuild's business, not this flash's.
+    -- And no further: "fast" is A2 -- two tones, nothing in between -- and
+    -- that is only safe over the strip's own solid ground (over the wallpaper
+    -- above it, it came back as a white block on a PW5).
     local b = Size.border.thin
     -- "fast" is A2: two tones, nothing in between. Over plain paper that is
     -- the point -- the ring is pure black -- but over a wallpaper, a page

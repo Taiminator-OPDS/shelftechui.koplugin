@@ -585,7 +585,7 @@ function M.show()
 
         -- 4. the settings, each a row: NAME ........ (value)
         local rh = S(44)
-        local rows_h = 5 * rh + S(40) + 2 * S(8)
+        local rows_h = 3 * rh + S(40) + 2 * S(8)
         box(bb, x, y, w, rows_h)
         local ry = y + S(8)
         local function row(name, value, fn, last)
@@ -622,20 +622,12 @@ function M.show()
             and _("Without a code, anyone on this Wi-Fi can open the page: it stays inside the folder it opens in.")
             or _("With a code, the page can reach every folder on the device."),
             Page.serif(12, false, true), x + inset, ry, w - 2 * inset, 2, S(18), Look.GRAY)
-        ry = ry + S(40)
-        bb:paintRect(x + inset, ry, w - 2 * inset, 1, Look.LIGHT)
-        row(_("Port"), tostring(M.port()), function()
-            askPort(function() apply(self, function() end) end)
-        end)
-        row(_("On when KOReader starts"), get("autostart", false) == true and _("Yes") or _("No"), function()
-            set("autostart", not (get("autostart", false) == true))
-            self:refresh("ui")
-        end, true)
+        return y + rows_h
     end
 
     local page
     -- a large card over Home (or wherever it was opened), not a whole screen
-    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(740), radius = S(26) },
+    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(650), radius = S(26) },
         on_close = function()
             M._page = nil
             if qr_cache.widget then qr_cache.widget:free() end
@@ -643,6 +635,14 @@ function M.show()
         on_more = function(self, rect)
             require("bos_ui").openList({
                 { text = _("A phone can't open it?"), callback = function() phoneHelp()
+                end },
+                -- (set once and left: here, not on the card)
+                { text = T(_("Port: %1"), M.port()), callback = function()
+                    askPort(function() apply(self, function() end) end)
+                end },
+                { text = T(_("On when KOReader starts: %1"), get("autostart", false) == true and _("Yes") or _("No")),
+                  callback = function()
+                    set("autostart", not (get("autostart", false) == true))
                 end },
                 { text = _("About Transfer"), callback = function()
                     UIManager:show(InfoMessage:new{ text = _("Transfer is a small web server inside KOReader, on only while you want it: a browser on the same Wi-Fi can send books, download them and delete them. The page opens in the folder you choose and, while a code is asked for, can go to any folder on the device (and show hidden ones). Nothing goes over the internet. It takes the place of FilebrowserPlus, keeping its folder, port and timer.") })

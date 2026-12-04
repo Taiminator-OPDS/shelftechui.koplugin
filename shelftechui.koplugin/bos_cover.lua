@@ -16,7 +16,7 @@ local logger = require("logger")
 
 local M = {}
 
--- (Dash on home shows up to ~30 covers at once)
+-- (the store and home show up to ~30 covers at once)
 local MAX = 40
 local cache, order = {}, {}
 

@@ -57,7 +57,7 @@ function Page:init()
         -- screen less its margins)
         local m = S(24)
         local cw = math.min(W - 2 * m, S(640))
-        local ch = math.min(H - 2 * m, self.card.h or S(700))
+        local ch = math.min(H - 2 * m, self.card.fit or self.card.h or S(700))
         self.covers_fullscreen = false
         self.card_rect = Geom:new{ x = math.floor((W - cw) / 2), y = math.floor((H - ch) / 2), w = cw, h = ch }
         self.pad = self.card_rect.x + S(20)
@@ -111,8 +111,16 @@ function Page:paintCard(bb)
         local bx, by = kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2)
         bb:paintRoundedRect(bx, by, d, d, WHITE, math.floor(d / 2))
         bb:paintBorder(bx, by, d, d, math.max(1, S(1)), BLACK, math.floor(d / 2))
+        -- the × drawn, not a glyph: a font's × sits off its box's centre
+        local t, a = math.max(2, S(2.5)), math.floor(d * 0.2)
+        local cx, cy = bx + math.floor(d / 2), by + math.floor(d / 2)
+        for i = -a, a do
+            bb:paintRect(cx + i - math.floor(t / 2), cy + i - math.floor(t / 2), t, t, BLACK)
+            bb:paintRect(cx - i - math.floor(t / 2), cy + i - math.floor(t / 2), t, t, BLACK)
+        end
+    else
+        Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
     end
-    Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
     self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)
     if self.on_more then
         local mx = kx - kw
@@ -124,6 +132,16 @@ function Page:paintCard(bb)
     if self.draw then
         local ok, err = pcall(self.draw, self, bb, r.y + hh + S(14), r.w - S(40))
         if not ok then logger.warn("ShelfTechUI: page draw:", err) end
+        -- (a card's body says where it ended: taller than the card, as with a
+        -- larger interface size, the card grows to hold it, once)
+        local need = ok and type(err) == "number" and (err + S(20) - r.y)
+        if need and need > r.h and need ~= self.card.fit and r.h < Screen:getHeight() - S(48) then
+            self.card.fit = need
+            UIManager:nextTick(function()
+                self:init()
+                UIManager:setDirty("all", "ui")
+            end)
+        end
     end
 end
 

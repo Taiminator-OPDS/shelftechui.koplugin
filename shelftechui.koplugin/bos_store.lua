@@ -1454,26 +1454,15 @@ function M.mine(q, max)
     return out
 end
 
---- Every one of your books that matches: Bookshelf's own results view on
---- the Shelf layout (its groups by author, series and genre too); a page of
---- covers on Dash.
+--- Every one of your books that matches: Bookshelf's own results view (its
+--- groups by author, series and genre too).
 function Store:allMine(v)
     local q = (v.query or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    local mine = v.mine or {}
     self:close()
     UIManager:nextTick(function()
         local ok, err = pcall(function()
-            local Layouts = require("bos_layouts")
             local bw = require("bos_shelf").shelfWidget()
-            if Layouts.id() == "shelf" and bw and bw._searchAndDrill then
-                bw:_searchAndDrill(q)
-                return
-            end
-            local books = {}
-            for _i, b in ipairs(mine) do
-                books[#books + 1] = { filepath = b.filepath, title = b.title, author = b.authors and b.authors[1], pct = b.pct }
-            end
-            Layouts.showList({ label = T(_("In your library: “%1”"), q), books = books })
+            if bw and bw._searchAndDrill then bw:_searchAndDrill(q) end
         end)
         if not ok then logger.warn("ShelfTechUI: your library's results:", err) end
     end)

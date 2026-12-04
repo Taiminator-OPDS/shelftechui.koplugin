@@ -917,33 +917,12 @@ function Page.sections(plugin)
         end
     end
 
-    local home = { id = "stui_home", name = _("Home"), icon = "home", items = { { heading = _("Home layout") } } }
-    -- one tap each: what home shows
-    do
-        local L = require("bos_layouts")
-        for _i, id in ipairs(L.ORDER) do
-            table.insert(home.items, {
-                text = L.NAMES[id], radio = true,
-                description = L.DESC[id] .. " " .. _("(To switch from home itself, add the Layout chip to the home bar: Status bar, below.)"),
-                checked_func = function() return L.id() == id end,
-                callback = function() L.set(id) end,
-            })
-        end
-    end
+    local home = { id = "stui_home", name = _("Home"), icon = "home", items = {} }
     table.insert(home.items, { heading = _("Home screen") })
     pick(home.items, { _("Status bar"), _("Swipe down on home"), _("Reading summary"),
         _("Edge swipes on home"), _("Start menu entries"), _("Settings in the start menu") })
     local home_more = {}
     pick(home_more, { _("Swipe down from any screen") })
-    table.insert(home_more, {
-        text = _("Time and battery line on Dash"),
-        description = _("The line across the top of Dash with the time, the date and the battery. Off: Dash starts with its keys and your home bar (put the Time and Battery chips on it, Status bar above, to keep them in view)."),
-        checked_func = function() return Store.get("dash_top_line") ~= false end,
-        callback = function()
-            Store.set("dash_top_line", Store.get("dash_top_line") == false and nil or false)
-            pcall(function() require("bos_home").refresh() end)
-        end,
-    })
     table.insert(home.items, moreOptions(home_more))
     Page.foldShelves(home, tabs, used, pick)
     home.rename_as = "stui_home_fm"

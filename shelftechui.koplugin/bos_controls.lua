@@ -263,14 +263,6 @@ local CATALOGUE = {
                  qs = _("Use the Kindle as a USB drive: KOReader closes, and opens again when you eject it.") },
     },
     {
-        -- the home layout (bos_layouts): Shelf or Dash
-        id = "layout", name = _("Layout"), glyph = UI.GLYPH.grid_large,
-        available = function() return true end,
-        home = { tap = function(ctx) require("bos_layouts").choose(ctx and ctx.anchor) end },
-        hold = { home = function() require("bos_layouts").cycle() end, name_home = _("the next layout") },
-        says = { home = _("Home as Shelf or Dash.") },
-    },
-    {
         id = "settings", name = _("Settings"), glyph = UI.GLYPH.cog,
         available = function() return true end,
         home = { tap = function() require("bos_settings").open() end },

@@ -1883,9 +1883,16 @@ end
 -- instead of doing nothing. Either way the tap is still consumed here (the
 -- return value doesn't change) -- this only changes what an outside-frame
 -- tap DOES, not whether it dismisses the popup.
+--
+-- The book window (binder) is the exception: a tap beyond its pages and
+-- tabs closes it, as a card does.
 function ReviewsModal:onTapClose(_arg, ges)
     if ges and ges.pos and self.frame and self.frame.dimen
             and not ges.pos:intersectWith(self.frame.dimen) then
+        if self.binder and not ges.pos:intersectWith(self:_outerRect()) then
+            self:onClose()
+            return true
+        end
         self:_tryPassthrough(ges)
         return true
     end

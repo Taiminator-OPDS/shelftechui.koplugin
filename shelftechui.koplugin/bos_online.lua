@@ -342,7 +342,7 @@ function M.refreshInBackground(force)
     return true
 end
 
---- The one list of recommendations (the Dash layout's row; FOR YOU on home
+--- The one list of recommendations (FOR YOU on home
 --- shows today's picks from it: M.daily).
 -- (one shelf since 1.8.0: more in your series, more by your authors and
 -- popular in your genres, taken in turn)

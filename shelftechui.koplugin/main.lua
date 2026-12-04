@@ -347,20 +347,6 @@ function BookshelfOS:init()
         for _i, id in ipairs(Controls.ids("home")) do table.insert(ids, id) end
         Controls.setIds("home", ids)
     end)
-    -- home layouts (Shelf, Dash): after the edge swipes, so theirs pass through
-    pcall(function() require("bos_layouts").install() end)
-    -- 1.4.0 put the Layout chip on the home bar unasked; it's now yours to add
-    -- (Settings → Home → Status bar), so take that one back off, once
-    local LStore = require("bos_settings_store")
-    if LStore.get("layout_chip_seeded") and not LStore.get("layout_chip_unseeded") then
-        pcall(function()
-            local Controls = require("bos_controls")
-            local ids = {}
-            for _i, id in ipairs(Controls.ids("home")) do if id ~= "layout" then table.insert(ids, id) end end
-            Controls.setIds("home", ids)
-        end)
-        LStore.set("layout_chip_unseeded", true)
-    end
     self:warnReplaced()
 end
 
@@ -403,9 +389,6 @@ function BookshelfOS:onDispatcherRegisterActions()
             category = "none", event = "StuiUsbDrive", title = _("ShelfTechUI: USB drive"), general = true,
         })
     end
-    Dispatcher:registerAction("stui_home_layout", {
-        category = "none", event = "StuiHomeLayout", title = _("ShelfTechUI: next home layout"), general = true,
-    })
     Dispatcher:registerAction("stui_wrapped", {
         category = "none", event = "StuiWrapped", title = _("ShelfTechUI: Wrapped (your year in books)"), general = true,
     })
@@ -533,11 +516,6 @@ end
 
 function BookshelfOS:onStuiWrapped()
     require("bos_wrapped").open()
-    return true
-end
-
-function BookshelfOS:onStuiHomeLayout()
-    require("bos_layouts").cycle()
     return true
 end
 

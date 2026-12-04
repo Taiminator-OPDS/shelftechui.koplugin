@@ -78,7 +78,7 @@ function Home.install()
     BW._rebuild = function(self, ...)
         Home.live = self
         Home.h = 0
-        Home.bar, Home.above = nil, nil
+        Home.bar = nil
         local bar
         if enabled() then
             local okB, b = pcall(buildBar, self)
@@ -179,23 +179,11 @@ function Home.sync()
     if not bar:onTop() then return end
     local ok, sig = pcall(bar.signature, bar)
     if not ok then return end
-    -- (Dash has a line of its own above the bar: the time and the battery)
-    local above = false
-    if Home.above then
-        local okA, v = pcall(Home.above)
-        above = okA and v or false
-    end
-    if sig == bar._sig and not above then Home.tried = nil return end
+    if sig == bar._sig then Home.tried = nil return end
     -- (asked for once per change: if the shelf isn't painting just now, it
     -- isn't asked again and again)
-    local what = sig .. (above and os.date("%H%M") or "")
-    if Home.tried == what then return end
-    Home.tried = what
-    if above then
-        local Geom = require("ui/geometry")
-        UIManager:setDirty(shelf, "ui", Geom:new{ x = 0, y = 0, w = shelf.width, h = bar.dimen.y + bar.dimen.h })
-        return
-    end
+    if Home.tried == sig then return end
+    Home.tried = sig
     -- what's behind the bar was kept when the shelf last painted: put back
     -- and the bar drawn on it, without painting the shelf (~100 ms on a PW5)
     if bar:quickRepaint() then return end
