@@ -2,6 +2,11 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.38.1
+
+- Book window binder: the rings and the side tabs now draw as soon as the window opens (only the page itself was being refreshed, so they appeared only once touched), and every later refresh includes them.
+- The page has well-rounded corners and sits on a stack of two more pages, their edges showing down and to the right.
+
 ## 1.38.0
 
 - Book window (hold a book) as a ring binder: rings down the left edge, and index tabs coming out of the right side for the favourite heart (filled when it's a favourite), the book on Hardcover, and changing the cover.

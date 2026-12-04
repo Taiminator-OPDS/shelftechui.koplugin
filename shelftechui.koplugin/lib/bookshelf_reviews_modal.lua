@@ -808,12 +808,25 @@ local function binderSizes()
         tab_h    = Screen:scaleBySize(66),
         tab_gap  = Screen:scaleBySize(10),
         tab_r    = Screen:scaleBySize(10),
+        page_off = Screen:scaleBySize(5),    -- each page under the top one, down and right
     }
 end
 
 function ReviewsModal.binderExtra()
     local b = binderSizes()
-    return b.ring_out + b.tab_w
+    return b.ring_out + b.tab_w + 2 * b.page_off
+end
+
+-- The window's corners: a binder's page is well rounded, others as before.
+function ReviewsModal:_radius()
+    return self.binder and Screen:scaleBySize(18) or Space.radius.window
+end
+
+-- What a repaint of the window covers: with the binder, its rings, pages
+-- and tabs beside the frame too (they're outside it: a refresh of the frame
+-- alone left them undrawn until touched).
+function ReviewsModal:_outerRect()
+    return self._binder_rect or self.frame.dimen
 end
 
 function ReviewsModal:_binderWrap(frame)
@@ -851,10 +864,23 @@ function ReviewsModal:_binderWrap(frame)
             end
             return true
         end
-        tab.overlap_offset = { b.ring_out + fw - b.tab_r, tab_y }
+        tab.overlap_offset = { b.ring_out + fw + 2 * b.page_off - b.tab_r, tab_y }
         kids[#kids + 1] = tab
         tab_y = tab_y + b.tab_h + b.tab_gap
     end
+    -- a stack of pages: two more under the top one, each a little down and
+    -- to the right, so the edges show
+    local radius = self:_radius()
+    local pages = Widget:new{ dimen = Geom:new{ w = fw + 2 * b.page_off, h = fh + 2 * b.page_off } }
+    function pages:paintTo(bb, x, y)
+        for k = 2, 1, -1 do
+            local px, py = x + k * b.page_off, y + k * b.page_off
+            bb:paintRoundedRect(px, py, fw, fh, Blitbuffer.COLOR_WHITE, radius)
+            bb:paintBorder(px, py, fw, fh, Size.border.window, Blitbuffer.COLOR_BLACK, radius)
+        end
+    end
+    pages.overlap_offset = { b.ring_out, 0 }
+    kids[#kids + 1] = pages
     frame.overlap_offset = { b.ring_out, 0 }
     kids[#kids + 1] = frame
     -- the rings: a punched hole near the edge, a ring through it round the edge
@@ -877,8 +903,19 @@ function ReviewsModal:_binderWrap(frame)
     end
     rings.overlap_offset = { 0, 0 }
     kids[#kids + 1] = rings
-    kids.dimen = Geom:new{ w = b.ring_out + fw + b.tab_w, h = fh }
-    return OverlapGroup:new(kids)
+    kids.dimen = Geom:new{ w = b.ring_out + fw + 2 * b.page_off + b.tab_w, h = fh + 2 * b.page_off }
+    local group = OverlapGroup:new(kids)
+    local modal = self
+    local paint = group.paintTo
+    group.paintTo = function(g, bb, x, y)
+        modal._binder_rect = Geom:new{ x = x, y = y, w = g.dimen.w, h = g.dimen.h }
+        return paint(g, bb, x, y)
+    end
+    -- (known before the first paint too: centred on the screen)
+    self._binder_rect = Geom:new{
+        x = math.floor((self._screen_w - kids.dimen.w) / 2), y = math.floor((self._screen_h - kids.dimen.h) / 2),
+        w = kids.dimen.w, h = kids.dimen.h }
+    return group
 end
 
 -- The header's banner: the book's cover behind the whole header, scaled to
@@ -927,7 +964,7 @@ function ReviewsModal:_paintBanner(banner)
             bb:paintRect(x, y, sz.w, bh, Blitbuffer.COLOR_GRAY_E)
         end
         -- the window's rounded top corners, cut out of the banner
-        local r = math.max(0, Space.radius.window - Size.border.window)
+        local r = math.max(0, modal:_radius() - Size.border.window)
         for j = 0, r - 1 do
             local dx = r - math.floor(math.sqrt(r * r - (r - j) * (r - j)) + 0.5)
             if dx > 0 then
@@ -1110,7 +1147,7 @@ function ReviewsModal:_buildSourceChips(tab)
             if sel and self.layout[sel.y] and self.layout[sel.y][sel.x] then
                 self:moveFocusTo(sel.x, sel.y, FocusManager.FORCED_FOCUS)
             end
-            UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+            UIManager:setDirty(self, function() return "ui", self:_outerRect() end)
         end,
     }
     -- On the tab's controls strip; .seg lets a tab with its own button (My
@@ -1231,7 +1268,7 @@ function ReviewsModal:_assemble()
     self._vgroup = vg
     self.frame = FrameContainer:new{
         background  = Blitbuffer.COLOR_WHITE,
-        radius      = Space.radius.window,
+        radius      = self:_radius(),
         bordersize  = Size.border.window,
         padding     = 0,
         vg,
@@ -1363,7 +1400,7 @@ function ReviewsModal:_changeFontSize(delta)
     -- self.font_size) pick up the new size too.
     self:_renderHtml(self:_activeHtml())
     self:_assemble()
-    UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+    UIManager:setDirty(self, function() return "ui", self:_outerRect() end)
 end
 
 -- _activeHtml(): the HTML body to display -- the active tab's, or the single
@@ -1477,7 +1514,7 @@ end
 function ReviewsModal:rebuildTab()
     if self._dismissed then return end
     self:_assemble()
-    UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+    UIManager:setDirty(self, function() return "ui", self:_outerRect() end)
 end
 
 -- _switchTab(i): show tab i's body and move the active highlight. HTML tabs
@@ -1500,7 +1537,7 @@ function ReviewsModal:_switchTab(i)
         self:_renderHtml(self:_activeHtml())
     end
     self:_assemble()
-    UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+    UIManager:setDirty(self, function() return "ui", self:_outerRect() end)
 end
 
 function ReviewsModal:onShow()
@@ -1510,7 +1547,7 @@ function ReviewsModal:onShow()
     -- closing over us).
     ReviewsModal._live = self
     UIManager:setDirty(self, function()
-        return "ui", self.frame.dimen
+        return "ui", self:_outerRect()
     end)
     return true
 end
@@ -1525,7 +1562,7 @@ function ReviewsModal:refreshTabBar()
     if self._dismissed then return end
     self._tab_row = self:_buildTabRow()
     self:_assemble()
-    UIManager:setDirty(self, function() return "ui", self.frame.dimen end)
+    UIManager:setDirty(self, function() return "ui", self:_outerRect() end)
 end
 
 function ReviewsModal:onCloseWidget()
@@ -1569,7 +1606,7 @@ function ReviewsModal:onCloseWidget()
     -- ~190 ms of the close, ahead of the shelf's repaint under the popup.
     UIManager:scheduleIn(1, function() collectgarbage("collect") end)
     UIManager:setDirty(nil, function()
-        return "ui", self.frame.dimen
+        return "ui", self:_outerRect()
     end)
 end
 
