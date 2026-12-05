@@ -400,6 +400,9 @@ end
 -- previews in the chooser menu. Same fallback chain the token picker uses.
 function Settings:_previewContext()
     local book, state
+    -- (ShelfTechUI's settings search reading the menus: no preview)
+    local hub = package.loaded["bos_settings_ui"]
+    if hub and hub.indexing then return nil, nil end
     if self._bw then
         book = self._bw._preview_book
         local ok_repo, Repo = pcall(require, "lib/bookshelf_book_repository")

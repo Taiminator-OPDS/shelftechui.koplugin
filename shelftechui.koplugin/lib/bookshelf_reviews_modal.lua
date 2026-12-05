@@ -839,6 +839,27 @@ local function binderSizes()
     }
 end
 
+--- The body's height again, after the header or the pills changed (a
+--- window filled in as its answers come: a line or a row of pills more made
+--- it taller than the screen). The HTML tab is laid out again to fit.
+function ReviewsModal:relayout()
+    local header_h = 0
+    if self.header_builder then
+        local probe = self:_buildHeader()
+        header_h = probe and probe:getSize().h or 0
+    end
+    self._tab_row = self:_buildTabRow()
+    local tabs_h = self._tab_row and self._tab_row:getSize().h or 0
+    local buttons_h = self:_buildButtons():getSize().h
+    self._body_h = math.max(Screen:scaleBySize(80), self.height - header_h - buttons_h - tabs_h)
+    -- (the HTML tab's scroller is made again at the new height)
+    if self._scroller_opts then self._scroller_opts.height = self._body_h end
+    if self.scroll_html then
+        pcall(function() self.scroll_html:handleEvent(Event:new("CloseWidget")) end)
+        self.scroll_html = nil
+    end
+end
+
 function ReviewsModal.binderExtra()
     local b = binderSizes()
     return b.tab_w + 2 * b.page_off

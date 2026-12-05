@@ -894,7 +894,13 @@ function HubScreen:indexBuilder()
         if coroutine.status(co) == "dead" then return true, index end
         local TM = require("ui/time")
         budget_end = ms and (TM.now() + TM.ms(ms)) or nil
+        -- (while it reads the menus, rows that draw a live preview of a
+        -- book -- the list and hero lines -- keep to their names: their
+        -- previews open the current book's statistics and the device's state,
+        -- which is how a search crashed KOReader on a Kindle)
+        HubScreen.indexing = true
         local ok, err = coroutine.resume(co)
+        HubScreen.indexing = nil
         if not ok then logger.warn("ShelfTechUI: settings index:", err) return true, index end
         return coroutine.status(co) == "dead", index
     end

@@ -308,12 +308,10 @@ function M.window(spec)
                     modal.binder.glyphs[nt.id] = GLYPHS[nt.id] or GLYPHS.description
                 end
             end
-            modal:_renderHtml(modal:_activeHtml())
         end
-        if t.pills then
-            modal.action_pills = t.pills
-            modal._tab_row = modal:_buildTabRow()
-        end
+        if t.pills then modal.action_pills = t.pills end
+        -- (the header and the pills may be taller now: the body fits again)
+        modal:relayout()
         modal:rebuildTab()
         -- (its height may have changed: what was around it is drawn again)
         UIManager:setDirty("all", "ui")
