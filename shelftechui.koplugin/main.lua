@@ -496,7 +496,8 @@ function BookshelfOS:onFrontlightStateChanged() pokeHome() end
 function BookshelfOS:onToggleNightMode() pokeHome() end
 function BookshelfOS:onTimeFormatChanged() pokeHome() end
 
---- Wrapped's card, only over home itself (not a book, not a dialog).
+--- Wrapped's card, only over home itself (not a book, not a dialog); else
+--- a book read as more than one copy, if one has just come in.
 function BookshelfOS.wrappedNote()
     pcall(function()
         local W = require("bos_wrapped")
@@ -504,7 +505,7 @@ function BookshelfOS.wrappedNote()
         local top = stack and stack[#stack] and stack[#stack].widget
         local okS, Shelf = pcall(require, "bos_shelf")
         local home = okS and Shelf.shelfWidget and Shelf.shelfWidget()
-        if home and top == home then W.maybeNotify() end
+        if home and top == home and not W.maybeNotify() then W.copies() end
     end)
 end
 

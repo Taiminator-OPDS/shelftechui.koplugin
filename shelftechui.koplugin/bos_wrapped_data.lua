@@ -44,18 +44,18 @@ local function dbPath(name)
     return require("datastorage"):getSettingsDir() .. "/" .. name
 end
 
-local function withDB(name, fn)
+local function withDB(name, fn, rw)
     local path = dbPath(name)
     if lfs.attributes(path, "mode") ~= "file" then return nil end
     local SQ3 = require("lua-ljsqlite3/init")
-    local ok_o, conn = pcall(SQ3.open, path, "ro")
+    local ok_o, conn = pcall(SQ3.open, path, not rw and "ro" or nil)
     if not ok_o or not conn then return nil end
     local ok, res = pcall(function()
         conn:exec("PRAGMA busy_timeout=500;")
         return fn(conn)
     end)
     conn:close()
-    if not ok then logger.warn("ShelfTechUI: Wrapped could not read " .. name .. ":", res) return nil end
+    if not ok then logger.warn("ShelfTechUI: could not " .. (rw and "write " or "read ") .. name .. ":", res) return nil end
     return res
 end
 
@@ -452,6 +452,107 @@ function M.secondsIn(year)
         stmt:close()
         return tonumber(row and row[1]) or 0
     end) or 0
+end
+
+-- ---------------------------------------------------------------- one book, many copies
+
+-- KOReader counts each file as its own book (by its md5): three copies of
+-- Inferno are three books in the statistics. Copies are books with the same
+-- author and the same title, give or take a subtitle, a bracket, an article
+-- or the author's name in front ("Dante's Inferno").
+local function shortTitle(title, author)
+    local t = tostring(title or ""):lower():gsub("%b()", " "):gsub("%b[]", " ")
+    t = t:gsub(" %- .*", ""):gsub(" \u{2013} .*", ""):gsub(" \u{2014} .*", ""):gsub(":.*", "")
+    t = " " .. norm(t) .. " "
+    for _i = 1, 2 do
+        t = t:gsub("^ the ", " "):gsub("^ an? ", " ")
+        for w in author:gmatch("%S%S%S+") do t = t:gsub("^ " .. w .. " s ", " ") end
+    end
+    return norm(t)
+end
+
+local function authorKey(authors)
+    local words = {}
+    for w in norm(tostring(authors or ""):match("[^\n]*")):gmatch("%S+") do words[#words + 1] = w end
+    table.sort(words)
+    return table.concat(words, " ")
+end
+
+--- The newest book id in the statistics (cheap: a new copy needs a new id).
+function M.lastBookId()
+    return withDB("statistics.sqlite3", function(conn)
+        return tonumber(conn:rowexec("SELECT max(id) FROM book;")) or 0
+    end) or 0
+end
+
+--- Books read as more than one copy: { { sig, { id, title, authors, secs,
+--- pages, last_open } (most recently opened first) } }.
+function M.copies()
+    local rows = withDB("statistics.sqlite3", function(conn)
+        local out = {}
+        local st = conn:prepare("SELECT id, title, authors, total_read_time, total_read_pages, last_open FROM book;")
+        local r = st:step()
+        while r do
+            out[#out + 1] = { id = tonumber(r[1]), title = r[2], authors = r[3], secs = tonumber(r[4]) or 0,
+                pages = tonumber(r[5]) or 0, last_open = tonumber(r[6]) or 0 }
+            r = st:step()
+        end
+        st:close()
+        return out
+    end) or {}
+    local by, order = {}, {}
+    for _i, b in ipairs(rows) do
+        local a = authorKey(b.authors)
+        local t = a ~= "" and shortTitle(b.title, a) or ""
+        if t ~= "" and (b.secs > 0 or b.pages > 0) then
+            local k = a .. "|" .. t
+            if not by[k] then by[k] = {} order[#order + 1] = k end
+            table.insert(by[k], b)
+        end
+    end
+    local out = {}
+    for _i, k in ipairs(order) do
+        local g = by[k]
+        if #g > 1 then
+            table.sort(g, function(x, y) return x.last_open > y.last_open end)
+            local ids = {}
+            for i, b in ipairs(g) do ids[i] = b.id end
+            table.sort(ids)
+            out[#out + 1] = { sig = table.concat(ids, ","), books = g }
+        end
+    end
+    return out
+end
+
+--- One book from its copies: `keep` (an id) takes the others' reading
+--- (drop = false), or keeps only its own and theirs is deleted (drop =
+--- true). The other copies leave the statistics. The database is copied
+--- first, beside it (statistics.sqlite3.stui-backup). true | nil.
+function M.joinCopies(keep, ids, drop)
+    local others = {}
+    for _i, id in ipairs(ids) do if id ~= keep then others[#others + 1] = tonumber(id) end end
+    if #others == 0 then return true end
+    local list = table.concat(others, ",")
+    return withDB("statistics.sqlite3", function(conn)
+        conn:exec("PRAGMA busy_timeout=3000;")
+        local backup = dbPath("statistics.sqlite3.stui-backup")
+        os.remove(backup)
+        conn:exec("VACUUM INTO '" .. backup:gsub("'", "''") .. "';")
+        conn:exec("BEGIN;")
+        local ok, err = pcall(conn.exec, conn, (drop and "" or ([[
+            UPDATE OR IGNORE page_stat_data SET id_book = %d WHERE id_book IN (%s);
+            UPDATE book SET last_open = (SELECT max(last_open) FROM book WHERE id IN (%d, %s)) WHERE id = %d;
+        ]]):format(keep, list, keep, list, keep)) .. ([[
+            DELETE FROM page_stat_data WHERE id_book IN (%s);
+            DELETE FROM book WHERE id IN (%s);
+            UPDATE book SET (total_read_pages, total_read_time) =
+                (SELECT count(DISTINCT page), sum(duration) FROM page_stat WHERE id_book = book.id)
+            WHERE id = %d;
+        ]]):format(list, list, keep))
+        if not ok then conn:exec("ROLLBACK;") error(err) end
+        conn:exec("COMMIT;")
+        return true
+    end, true)
 end
 
 return M

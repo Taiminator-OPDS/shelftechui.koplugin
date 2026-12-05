@@ -6,7 +6,9 @@ Wrapped: your year in books, as a story of full-screen cards.
   M.maybeNotify()     on home: from 1 December the year's card ("Your year is
                       ready"), once; in January, last year's once more if it
                       was never opened. Never over a book.
-  M.settingsItems()   Settings → Reading → Wrapped
+  M.settingsItems()   Settings → Reading → Wrapped (and statistics)
+  M.copies(manual)    books read as more than one copy, one at a time: merge
+                      their reading, keep one copy's, or leave them
 
 The cards, in order: the year, time read, books finished, the long haul (only
 when a book started in an earlier year was finished this one), the book of
@@ -892,6 +894,112 @@ function M.maybeNotify(now)
     return true
 end
 
+-- ---------------------------------------------------------------- copies
+
+local function dur(secs)
+    local m = math.floor((secs or 0) / 60 + 0.5)
+    if m < 60 then return T(_("%1 min"), m) end
+    local h = math.floor(m / 60)
+    return m % 60 == 0 and T(_("%1 h"), h) or T(_("%1 h %2 min"), h, m % 60)
+end
+
+--- Books read as more than one copy, asked about one at a time. On its own
+--- (manual = nil), only when a book has come into the statistics since the
+--- last look (one tiny query), never over a book, and with nothing new to
+--- ask once you've answered; from Settings, every such book.
+function M.copies(manual)
+    if readerOpen() then
+        if manual then UIManager:show(InfoMessage:new{ text = _("Close the book first: its reading is being counted."), timeout = 3 }) end
+        return false
+    end
+    local last
+    if not manual then
+        if Store.get("copies_later") == os.date("%Y-%m-%d") then return false end
+        last = Data.lastBookId()
+        if last <= (Store.get("copies_seen_id") or 0) then return false end
+    end
+    local no = Store.get("copies_no") or {}
+    local groups = {}
+    for _i, g in ipairs(Data.copies()) do
+        if manual or not no[g.sig] then groups[#groups + 1] = g end
+    end
+    if #groups == 0 then
+        if manual then UIManager:show(InfoMessage:new{ text = _("No book was read as more than one copy."), timeout = 3 }) end
+        if last then Store.set("copies_seen_id", last) end
+        return false
+    end
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local i, dlg = 0
+    local ask
+    local function done(msg)
+        if msg then UIManager:show(InfoMessage:new{ text = msg, timeout = 3 }) end
+        UIManager:scheduleIn(msg and 1 or 0, ask)
+    end
+    ask = function()
+        i = i + 1
+        local g = groups[i]
+        if not g then
+            if last then Store.set("copies_seen_id", last) end
+            return
+        end
+        local ids, lines, total = {}, {}, 0
+        for k, b in ipairs(g.books) do
+            ids[k] = b.id
+            total = total + b.secs
+            lines[k] = "\u{2022} " .. tostring(b.title or "?") .. "  \u{2014}  " .. dur(b.secs)
+        end
+        local who = tostring(g.books[1].authors or ""):match("[^\n]*")
+        local function close() UIManager:close(dlg) end
+        local keep_buttons = {}
+        for _k, b in ipairs(g.books) do
+            keep_buttons[#keep_buttons + 1] = { { text = tostring(b.title or "?") .. "  \u{2014}  " .. dur(b.secs), callback = function()
+                UIManager:close(dlg)
+                UIManager:show(require("ui/widget/confirmbox"):new{
+                    text = T(_("Keep the reading of “%1” (%2) and delete the other copies' (%3)? This can't be undone."),
+                        b.title or "?", dur(b.secs), dur(total - b.secs)),
+                    ok_text = _("Delete the rest"),
+                    ok_callback = function()
+                        done(Data.joinCopies(b.id, ids, true) and T(_("Kept: %1."), b.title or "?") or _("The statistics couldn't be changed."))
+                    end,
+                    cancel_callback = function() i = i - 1 done() end,
+                })
+            end } }
+        end
+        local buttons = {
+            { { text = _("Merge their reading"), callback = function()
+                close()
+                done(Data.joinCopies(g.books[1].id, ids, false) and T(_("One book now: %1 read."), dur(total)) or _("The statistics couldn't be changed."))
+            end } },
+            { { text = _("Keep one copy's reading…"), callback = function()
+                close()
+                dlg = ButtonDialog:new{ title = _("Keep the reading of which copy? The others' is deleted."), title_align = "left",
+                    buttons = keep_buttons }
+                table.insert(keep_buttons, { { text = _("Back"), callback = function() close() i = i - 1 done() end } })
+                UIManager:show(dlg)
+            end } },
+            { { text = _("They're different books"), callback = function()
+                close()
+                no[g.sig] = true
+                Store.set("copies_no", no)
+                done()
+            end },
+              { text = manual and _("Skip") or _("Later"), callback = function()
+                close()
+                if manual then return done() end
+                Store.set("copies_later", os.date("%Y-%m-%d"))
+            end } },
+        }
+        dlg = ButtonDialog:new{
+            title = T(_("Read as %1 copies of one book? (%2)"), #g.books, who) .. "\n\n" .. table.concat(lines, "\n")
+                .. "\n\n" .. _("KOReader counts each file as its own book. Merged, Insights and Wrapped count them as one."),
+            title_align = "left", buttons = buttons,
+        }
+        UIManager:show(dlg)
+    end
+    ask()
+    return true
+end
+
 -- ---------------------------------------------------------------- Settings → Reading
 
 function M.settingsItems()
@@ -911,6 +1019,12 @@ function M.settingsItems()
             description = _("On home from 1 December, once: your year is ready. If you haven't opened it by New Year, once more in January."),
             checked_func = function() return Store.get("wrapped_notify") ~= false end,
             callback = function() Store.set("wrapped_notify", Store.get("wrapped_notify") == false and true or false) end,
+        },
+        { heading = _("Reading statistics") },
+        {
+            text = _("Books read as more than one copy"),
+            description = _("Another edition or a better file of the same book counts as a new book. Merge their reading, or keep one copy's. You're asked on its own when it happens."),
+            callback = function() M.copies(true) end,
         },
     }
 end
