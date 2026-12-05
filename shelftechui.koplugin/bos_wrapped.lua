@@ -12,8 +12,9 @@ The cards, in order: the year, time read, books finished, the long haul (only
 when a book started in an earlier year was finished this one), the book of
 the year, authors and genres, when you read, your reader type, what you
 marked, the year on one page (save it as a picture, or as your sleep
-screen), and sharing: a QR code for your phone, either the picture (served
-from this device on the Wi-Fi, bos_wrapped_share) or the year as text.
+screen), and sharing: a QR code for your phone, either the cards (the phone
+draws them from the year the link carries, bos_wrapped_share) or the year
+as text.
 Tap the right of the screen for the next card, the left to go back; swipe
 down or ‹ (top left) to close; ⌂ goes home. Each card is one full refresh, so nothing of the
 last one stays behind.
@@ -452,57 +453,30 @@ function CARDS.share(c, bb, x, y, w, h)
     -- Picture | Text
     local gap = S(12)
     local tw = math.floor((w - gap - Look.SHADOW_SMALL) / 2)
-    local mode = c.share_mode or "picture"
-    local rect = Look.button(bb, x, cy, tw, S(46), _("Pictures"), { size = 12, on = mode == "picture" })
-    c:hit(rect, function() c:shareMode("picture") end)
+    local mode = c.share_mode or "phone"
+    local rect = Look.button(bb, x, cy, tw, S(46), _("Cards"), { size = 12, on = mode == "phone" })
+    c:hit(rect, function() c:shareMode("phone") end)
     rect = Look.button(bb, x + tw + gap, cy, tw, S(46), _("Text"), { size = 12, on = mode == "text" })
     c:hit(rect, function() c:shareMode("text") end)
     cy = cy + S(46) + S(22)
-    -- the QR card
+    -- the QR card (the cards' one is dense: it carries the whole year)
     local bw2 = w - Look.SHADOW
-    local q = math.min(S(330), bw2 - S(60))
+    -- (as big as the card leaves room for: the words under it and the keys)
+    local room = (y + h - S(60) - S(16)) - cy - S(40) - S(18) - S(84)
+    local q = math.min(mode == "phone" and S(420) or S(330), bw2 - S(40), room)
     local box_h = q + S(40)
     Look.box(bb, x, cy, bw2, box_h, { shadow = Look.SHADOW })
     local qx, qy = x + math.floor((bw2 - q) / 2), cy + S(20)
-    local lines = {}
+    local lines
     if mode == "text" then
         local wdg = qrWidget(Share.text(c.r), q)
         if wdg then wdg:paintTo(bb, qx, qy) end
-        lines = { { _("Scan it with your phone's camera: your year as text, ready to paste anywhere."), serifI(17) },
-            { _("Works without Wi-Fi."), serifI(15) } }
-    elseif c.share_url then
-        local wdg = qrWidget(c.share_url, q)
-        if wdg then wdg:paintTo(bb, qx, qy) end
-        local opened = Share.state.opened or 0
-        lines = {
-            { T(_("Scan it with your phone's camera (same Wi-Fi). All %1 cards open on the phone: hold one to save or share it, or save them all."), #(c.share_files or {})), serifI(17) },
-            { c.share_url, Look.serif(14) },
-            { opened > 0 and T(opened == 1 and _("Opened on 1 phone · on for %1 more min") or _("Opened on %2 phones · on for %1 more min"),
-                Share.minutesLeft(), opened) or T(_("On for %1 min, on this Wi-Fi only"), Share.minutesLeft()), serifI(14) },
-        }
+        lines = { { _("Scan it with your phone's camera: your year as text, ready to paste anywhere."), serifI(17) } }
     else
-        -- no Wi-Fi (or nothing could be served)
-        local wifi_busy = false
-        if c.share_err == "wifi" then pcall(function() wifi_busy = require("bos_status").wifiBusy() end) end
-        local why = wifi_busy and require("bos_status").wifiText()
-            or c.share_err == "wifi" and _("Connect to Wi-Fi, then scan the code with your phone to get every card as a picture.")
-            or _("The cards couldn't be served. Try Text instead.")
-        wrap(bb, why, serifI(18), x + S(30), qy + math.floor(q / 2) - S(60), bw2 - S(60), 3, S(28))
-        if c.share_err == "wifi" and not wifi_busy then
-            local kw = S(220)
-            local r2 = Look.button(bb, x + math.floor((bw2 - kw) / 2), qy + math.floor(q / 2) + S(30), kw, S(48), _("Turn on Wi-Fi"), { size = 12, on = true })
-            c:hit(r2, function()
-                local ok, NetworkMgr = pcall(require, "ui/network/manager")
-                pcall(function()
-                    local Status = require("bos_status")
-                    Status.wifiAsked(true)
-                    UIManager:setDirty(c, "ui")
-                    Status.watchWifi(function() if UIManager:isWidgetShown(c) then UIManager:setDirty(c, "ui") end end,
-                        function() return UIManager:isWidgetShown(c) end)
-                end)
-                if ok then NetworkMgr:runWhenConnected(function() c:shareMode("picture") end) end
-            end)
-        end
+        c.share_link = c.share_link or Share.link(c.r)
+        local wdg = qrWidget(c.share_link, q)
+        if wdg then wdg:paintTo(bb, qx, qy) end
+        lines = { { _("Scan it with your phone's camera: your phone draws every card, to save or share. Nothing is sent from this device, and it needs no Wi-Fi here."), serifI(16) } }
     end
     cy = cy + box_h + S(18)
     for _i, l in ipairs(lines) do
@@ -623,33 +597,13 @@ end
 
 function Story:go(i)
     self.i = math.max(1, math.min(#self.cards, i))
-    if self.cards[self.i] == "share" and not self.share_mode then
-        self:shareMode(require("bos_wrapped_share").ip() and "picture" or "text", true)
-    end
     UIManager:setDirty(self, "full")
 end
 
---- Picture: save it and serve it (once there's Wi-Fi); Text: nothing to start.
-function Story:shareMode(mode, quiet)
+--- Cards (the link the phone draws them from) or Text.
+function Story:shareMode(mode)
     self.share_mode = mode
-    if mode == "picture" then
-        local Share = require("bos_wrapped_share")
-        if not self.share_files then
-            local msg = InfoMessage:new{ text = _("Getting your cards ready…") }
-            UIManager:show(msg)
-            UIManager:forceRePaint()
-            self.share_files = M.renderAll(self)
-            UIManager:close(msg)
-        end
-        if #self.share_files > 0 then
-            self.share_url, self.share_err = Share.start(self.share_files, self.r, function()
-                if UIManager:isWidgetShown(self) and self.cards[self.i] == "share" then UIManager:setDirty(self, "ui") end
-            end)
-        else
-            self.share_url, self.share_err = nil, "picture"
-        end
-    end
-    if not quiet then UIManager:setDirty(self, "full") end
+    UIManager:setDirty(self, "full")
 end
 
 local function inside(p, r) return p and r and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h end
@@ -682,7 +636,13 @@ function Story:onPrev() if self.i > 1 then self:go(self.i - 1) end return true e
 
 function Story:onShow() UIManager:setDirty(self, "full") return true end
 function Story:onCloseWidget()
-    pcall(function() require("bos_wrapped_share").stop() end)
+    -- (home's Wrapped key: seen now, light)
+    UIManager:nextTick(function()
+        pcall(function()
+            local bw = require("bos_shelf").shelfWidget()
+            if bw then bw:_rebuild() UIManager:setDirty(bw, "ui") end
+        end)
+    end)
     M._freeQR()
     UIManager:setDirty(nil, "full")
 end
@@ -723,20 +683,6 @@ end
 
 --- Every card of the story (all but the share card), in order, as PNGs in
 --- screenshots/wrapped-<year>/; returns { { name, path }, … }.
-function M.renderAll(story)
-    local dir = T("%1/wrapped-%2", shotDir(), story.r.year)
-    require("util").makePath(dir)
-    local files = {}
-    for _i, id in ipairs(story.cards) do
-        if id ~= "share" then
-            local name = string.format("%02d-%s.png", #files + 1, id:gsub("_", "-"))
-            local path = dir .. "/" .. name
-            if writeCard(story, id, path) then table.insert(files, { name = name, path = path }) end
-        end
-    end
-    return files
-end
-
 function M.savePicture(story)
     local path = M.renderPicture(story)
     if not path then
@@ -882,6 +828,26 @@ end
 --- On home, from 1 December: this year's card, once. In January: last
 --- year's, once more, if it was never opened. Only with an hour of reading
 --- or more to wrap.
+--- The Wrapped that's ready now, for home's key: this year's from 1
+--- December, last year's until 10 January (with an hour of reading in it).
+--- Returns year, seen (opened once) -- or nil.
+local ready_memo = {}
+function M.ready(now)
+    if Store.get("wrapped_notify") == false then return nil end
+    local d = os.date("*t", now or os.time())
+    local year
+    if d.month == 12 then year = d.year
+    elseif d.month == 1 and d.day < 10 then year = d.year - 1
+    else return nil end
+    -- (the hour of reading asked once a day: it reads the statistics)
+    local day = os.date("%Y-%m-%d", now or os.time())
+    if ready_memo.day ~= day then
+        ready_memo.day, ready_memo.ok = day, Data.secondsIn(year) >= 3600
+    end
+    if not ready_memo.ok then return nil end
+    return year, Store.get("wrapped_opened_" .. year) and true or false
+end
+
 function M.maybeNotify(now)
     if Store.get("wrapped_notify") == false or readerOpen() then return false end
     local d = os.date("*t", now or os.time())
@@ -894,7 +860,7 @@ function M.maybeNotify(now)
     else
         return false
     end
-    if Store.get(key) then return false end
+    if Store.get(key) or Store.get("wrapped_opened_" .. year) then return false end
     if Data.secondsIn(year) < 3600 then return false end
     Store.set(key, true)
     UIManager:show(Note:new{ year = year, again = again })

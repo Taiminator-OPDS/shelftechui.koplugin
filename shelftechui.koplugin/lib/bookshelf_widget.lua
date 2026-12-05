@@ -1353,6 +1353,19 @@ function BookshelfWidget:_rebuild()
         end
         active_chips[#active_chips + 1] = { key = tab.id, label = display }
     end
+    -- Wrapped, at the RIGHT edge, the size of the book key: there while the
+    -- year's Wrapped is ready (from 1 December to 9 January), dark until
+    -- you've opened it, light after (bos_wrapped.ready).
+    local okW, wrapped_year, wrapped_seen = pcall(function() return require("bos_wrapped").ready() end)
+    if okW and wrapped_year then
+        active_chips[#active_chips + 1] = {
+            key        = "wrapped",
+            nerd_glyph = "\xEF\x81\xAB",  -- fa-gift (U+F06B)
+            action     = true,
+            selected   = not wrapped_seen,
+            wrapped_year = wrapped_year,
+        }
+    end
     -- Hide the strip when 0 or 1 chips are enabled (a single full-width
     -- chip is just a non-interactive label) AND no drill-down is active
     -- (the breadcrumb still needs the strip's slot for back-navigation).
@@ -1831,6 +1844,11 @@ function BookshelfWidget:_rebuild()
             -- search THAT. _opdsEffectiveTab is the same "is this view a
             -- feed" test every other OPDS path uses, so the two searches
             -- can never both apply. Every non-OPDS view is unchanged.
+            if key == "wrapped" then
+                local okY, year = pcall(function() return require("bos_wrapped").ready() end)
+                if okY and year then require("bos_wrapped").open(year) end
+                return
+            end
             if key == "search" then
                 local opds_tab = self:_opdsEffectiveTab()
                 if opds_tab then

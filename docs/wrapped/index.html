@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My year in books · ShelfTechUI Wrapped</title>
+<style>
+  :root { --ink:#111; --paper:#fff; --gray:#666; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#ececec; color:var(--ink); font:16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding:20px 18px 6px; max-width:560px; margin:0 auto; }
+  h1 { font:700 22px/1.2 Georgia, "Times New Roman", serif; margin:0 0 4px; }
+  p.lead { margin:0; color:var(--gray); font-size:14px; }
+  .keys { display:flex; gap:10px; padding:14px 18px; max-width:560px; margin:0 auto; position:sticky; top:0; background:#ececec; z-index:2; }
+  button { flex:1; font:600 15px/1 -apple-system, "Segoe UI", Roboto, sans-serif; padding:13px 10px; border:2px solid var(--ink); border-radius:999px; background:var(--paper); color:var(--ink); }
+  button.on { background:var(--ink); color:var(--paper); }
+  main { max-width:560px; margin:0 auto; padding:0 18px 40px; display:grid; gap:16px; }
+  main img { width:100%; border-radius:18px; border:2px solid var(--ink); display:block; background:#fff; }
+  .note { text-align:center; color:var(--gray); font-size:13px; padding:8px 18px 30px; }
+  .err { max-width:560px; margin:40px auto; padding:0 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">My year in books</h1>
+  <p class="lead">Hold a card to save or share it, or use the keys below. Everything here was drawn on your phone from the link you scanned; nothing was sent anywhere.</p>
+</header>
+<div class="keys"><button id="share" class="on">Share all</button><button id="save">Save all</button></div>
+<main id="cards"></main>
+<p class="note">Wrapped with ShelfTechUI for KOReader</p>
+<script>
+(async function () {
+  const W = 1080, H = 1350, PAD = 90;
+  const INK = "#111", PAPER = "#fff", GRAY = "#666", LIGHT = "#d9d9d9";
+  const SERIF = 'Georgia, "Times New Roman", serif';
+  const SANS = '-apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const MONTHS = ["J","F","M","A","M","J","J","A","S","O","N","D"];
+  const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+
+  function fail(msg) {
+    document.querySelector(".keys").remove();
+    document.getElementById("cards").outerHTML = '<div class="err"><p>' + msg + '</p></div>';
+  }
+  function b64(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const bin = atob(s), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function decode(hash) {
+    const kind = hash.charAt(0), bytes = b64(hash.slice(1));
+    if (kind === "j") return JSON.parse(new TextDecoder().decode(bytes));
+    if (kind === "z") {
+      if (!("DecompressionStream" in window)) throw new Error("old");
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+      return JSON.parse(await new Response(stream).text());
+    }
+    throw new Error("none");
+  }
+
+  let d;
+  try { d = await decode(location.hash.slice(1)); }
+  catch (e) {
+    return fail(e.message === "old"
+      ? "This browser is too old to open your year. Try the latest Safari or Chrome."
+      : "There's no year in this link. Open Wrapped on your Kindle (ShelfTechUI) and scan its code.");
+  }
+  document.getElementById("title").textContent = "My " + d.y + " in books";
+  document.title = "My " + d.y + " in books";
+
+  // ---- drawing helpers
+  function card() {
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    g.fillStyle = PAPER; g.fillRect(0, 0, W, H);
+    g.strokeStyle = INK; g.lineWidth = 6; round(g, 30, 30, W - 60, H - 60, 44); g.stroke();
+    g.fillStyle = INK; g.textBaseline = "top";
+    // the year, small, top left; the footer
+    g.font = "600 30px " + SANS; g.fillText("WRAPPED " + d.y, PAD, 74);
+    g.fillStyle = GRAY; g.font = "26px " + SANS; g.textAlign = "right";
+    g.fillText("ShelfTechUI", W - PAD, H - 110); g.textAlign = "left"; g.fillStyle = INK;
+    return [c, g];
+  }
+  function round(g, x, y, w, h, r) {
+    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+  function lines(g, text, maxw) {
+    const words = String(text).split(/\s+/), out = []; let cur = "";
+    for (const w of words) {
+      const t = cur ? cur + " " + w : w;
+      if (g.measureText(t).width > maxw && cur) { out.push(cur); cur = w; } else cur = t;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  function text(g, t, x, y, font, maxw, lh, max, color) {
+    g.font = font; g.fillStyle = color || INK;
+    lh = lh || Math.round(parseInt(font.match(/(\d+)px/)[1], 10) * 1.3);
+    let ls = lines(g, t, maxw || (W - 2 * PAD));
+    if (max && ls.length > max) { ls = ls.slice(0, max); ls[max - 1] += "…"; }
+    ls.forEach((l, i) => g.fillText(l, x, y + i * lh));
+    return ls.length * lh;
+  }
+  function big(g, value, label, y) {
+    g.fillStyle = INK; g.font = "700 190px " + SERIF; g.fillText(String(value), PAD, y);
+    g.font = "500 46px " + SANS; g.fillText(label, PAD, y + 205);
+    return y + 290;
+  }
+  function pill(g, t, x, y, inv) {
+    g.font = "600 34px " + SANS; const w = g.measureText(t).width + 60;
+    round(g, x, y, w, 70, 35);
+    if (inv) { g.fillStyle = INK; g.fill(); g.fillStyle = PAPER; } else { g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); g.fillStyle = INK; }
+    g.fillText(t, x + 30, y + 17); g.fillStyle = INK;
+    return w;
+  }
+  function stars(r) { if (!r) return ""; let s = ""; for (let i = 1; i <= 5; i++) s += r >= i ? "★" : (r >= i - 0.5 ? "⯪" : "☆"); return s; }
+  function hours(h) { return h >= 10 ? Math.round(h) : h; }
+  function hourName(h) { const ap = h < 12 ? "am" : "pm"; const n = h % 12 || 12; return n + ap; }
+
+  const cards = [];
+  // 1. the year
+  { const [c, g] = card();
+    g.font = "700 150px " + SERIF; g.fillText("My " + d.y, PAD, 300); g.fillText("in books", PAD, 460);
+    let y = 760;
+    y += text(g, hours(d.h) + " hours of reading", PAD, y, "500 52px " + SANS);
+    text(g, d.f + (d.f === 1 ? " book finished" : " books finished"), PAD, y + 20, "500 52px " + SANS);
+    cards.push(c); }
+  // 2. time
+  { const [c, g] = card();
+    let y = big(g, hours(d.h), "hours of reading", 220);
+    if (d.dr) y = big(g, d.dr, "days with a book", y + 20);
+    if (d.st > 1) text(g, "Longest streak: " + d.st + " days in a row", PAD, y + 40, "italic 46px " + SERIF);
+    cards.push(c); }
+  // 3. books
+  { const [c, g] = card();
+    let y = big(g, d.f, d.f === 1 ? "book finished" : "books finished", 220);
+    if (d.p) y = big(g, Number(d.p).toLocaleString(), "pages", y + 20);
+    if (d.lg) text(g, "The longest: " + d.lg[0] + (d.lg[1] ? ", " + d.lg[1] + " pages" : ""), PAD, y + 40, "italic 44px " + SERIF, null, 58, 3);
+    cards.push(c); }
+  // 4. the long haul
+  if (d.lh) { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("THE LONG HAUL", PAD, 220);
+    let y = 300 + text(g, d.lh[0], PAD, 300, "700 84px " + SERIF, null, 100, 4);
+    text(g, "Finished at last, " + d.lh[1] + " days after you opened it.", PAD, y + 40, "italic 48px " + SERIF, null, 64, 3);
+    cards.push(c); }
+  // 5. book of the year
+  if (d.t) { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("BOOK OF THE YEAR", PAD, 220);
+    let y = 300 + text(g, d.t[0], PAD, 300, "700 92px " + SERIF, null, 106, 4);
+    if (d.t[1]) y += text(g, d.t[1], PAD, y + 10, "italic 54px " + SERIF, null, 66, 2) + 10;
+    y += 50; if (d.t[2]) { g.font = "500 46px " + SANS; g.fillText(hours(d.t[2]) + " hours with it", PAD, y); y += 70; }
+    if (d.t[3]) { g.font = "64px " + SERIF; g.fillText(stars(d.t[3]), PAD, y); }
+    cards.push(c); }
+  // 6. authors and genres
+  if ((d.a && d.a.length) || (d.g && d.g.length)) { const [c, g] = card();
+    let y = 200;
+    if (d.a && d.a.length) {
+      g.font = "600 40px " + SANS; g.fillText("YOUR AUTHORS", PAD, y); y += 80;
+      d.a.forEach((a, i) => { y += text(g, (i + 1) + ". " + a[0], PAD, y, (i ? "500 54px " : "700 70px ") + SERIF, null, i ? 66 : 84, 2);
+        g.fillStyle = GRAY; g.font = "36px " + SANS; g.fillText(a[1] + (a[1] === 1 ? " book" : " books"), PAD + 46, y); g.fillStyle = INK; y += 70; });
+      y += 30;
+    }
+    if (d.g && d.g.length) {
+      g.font = "600 40px " + SANS; g.fillText("YOUR GENRES", PAD, y); y += 80;
+      let x = PAD;
+      d.g.forEach((gn, i) => { const t = gn[0] + (gn[1] ? " · " + gn[1] + "%" : ""); g.font = "600 34px " + SANS;
+        if (x + g.measureText(t).width + 60 > W - PAD) { x = PAD; y += 90; } x += pill(g, t, x, y, i === 0) + 18; });
+    }
+    cards.push(c); }
+  // 7. when you read
+  { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("WHEN YOU READ", PAD, 200);
+    const max = Math.max(1, ...(d.m || []));
+    const bx = PAD, by = 300, bw = W - 2 * PAD, bh = 460, slot = bw / 12;
+    (d.m || []).forEach((v, i) => { const h = Math.max(6, Math.round(bh * v / max));
+      round(g, bx + i * slot + 8, by + bh - h, slot - 16, h, 10); g.fillStyle = INK; g.fill();
+      g.font = "32px " + SANS; g.textAlign = "center"; g.fillText(MONTHS[i], bx + i * slot + slot / 2, by + bh + 20); g.textAlign = "left"; });
+    let y = by + bh + 110;
+    if (d.ph != null) y += text(g, "Most often around " + hourName(d.ph) + ".", PAD, y, "italic 48px " + SERIF, null, 64) + 14;
+    if (d.bd) text(g, "Your day: " + DAYS[d.bd - 1] + ".", PAD, y, "italic 48px " + SERIF, null, 64);
+    cards.push(c); }
+  // 8. reader type
+  if (d.pe) { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("YOUR READER TYPE", PAD, 220);
+    let y = 300 + text(g, d.pe[0], PAD, 300, "700 100px " + SERIF, null, 114, 3) + 50;
+    (d.pe[1] || []).forEach(f => { y += text(g, "— " + f, PAD, y, "44px " + SERIF, null, 58, 3) + 24; });
+    cards.push(c); }
+  // 9. what you marked
+  if (d.hi || d.no || d.wo || d.q) { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("WHAT YOU MARKED", PAD, 200);
+    let x = PAD, y = 290;
+    [[d.hi, "highlights"], [d.no, "notes"], [d.wo, "words looked up"]].forEach(([v, l]) => { if (!v) return;
+      g.font = "700 110px " + SERIF; g.fillText(String(v), PAD, y); g.font = "500 40px " + SANS; g.fillText(l, PAD, y + 120); y += 190; });
+    if (d.q) { y += 20; y += text(g, "“" + d.q[0] + "”", PAD, y, "italic 46px " + SERIF, null, 62, 6) + 16;
+      if (d.q[1]) text(g, "— " + d.q[1], PAD, y, "36px " + SANS, null, 48, 2, GRAY); }
+    cards.push(c); }
+  // 10. the shelf
+  if (d.b && d.b.length) { const [c, g] = card();
+    g.font = "600 40px " + SANS; g.fillText("THE " + d.y + " SHELF", PAD, 200);
+    let y = 290; const each = Math.min(80, Math.floor(820 / d.b.length));
+    d.b.forEach(b => { g.font = "600 " + Math.round(each * 0.5) + "px " + SERIF;
+      let t = b[0]; while (g.measureText(t).width > W - 2 * PAD - 190 && t.length > 4) t = t.slice(0, -2);
+      if (t !== b[0]) t += "…"; g.fillText(t, PAD, y);
+      if (b[2]) { g.font = Math.round(each * 0.42) + "px " + SERIF; g.textAlign = "right"; g.fillText(stars(b[2]), W - PAD, y + 4); g.textAlign = "left"; }
+      y += each; });
+    cards.push(c); }
+  // 11. the year on one page
+  { const [c, g] = card();
+    g.font = "700 96px " + SERIF; g.fillText(d.y, PAD, 170);
+    const cells = [[hours(d.h), "hours"], [d.f, "books"], [d.p ? Number(d.p).toLocaleString() : "—", "pages"], [d.st || 0, "day streak"]];
+    cells.forEach((cl, i) => { const x = PAD + (i % 2) * 460, y = 330 + Math.floor(i / 2) * 230;
+      round(g, x, y, 420, 200, 26); g.lineWidth = 4; g.strokeStyle = INK; g.stroke();
+      g.fillStyle = INK; g.font = "700 84px " + SERIF; g.fillText(String(cl[0]), x + 30, y + 26); g.font = "500 34px " + SANS; g.fillText(cl[1], x + 30, y + 130); });
+    let y = 820;
+    if (d.t) y += text(g, "Book of the year: " + d.t[0], PAD, y, "italic 44px " + SERIF, null, 58, 2) + 14;
+    if (d.a && d.a[0]) y += text(g, "Top author: " + d.a[0][0], PAD, y, "italic 44px " + SERIF, null, 58, 2) + 14;
+    if (d.pe) text(g, "I'm " + d.pe[0] + ".", PAD, y, "italic 44px " + SERIF, null, 58, 2);
+    cards.push(c); }
+
+  // ---- onto the page, as pictures (hold one to save or share it)
+  const blobs = await Promise.all(cards.map(c => new Promise(res => c.toBlob(res, "image/png"))));
+  const files = blobs.map((b, i) => new File([b], "wrapped-" + d.y + "-" + String(i + 1).padStart(2, "0") + ".png", { type: "image/png" }));
+  const main = document.getElementById("cards");
+  files.forEach(f => { const img = new Image(); img.src = URL.createObjectURL(f); img.alt = "Wrapped " + d.y + " card"; main.appendChild(img); });
+
+  const share = document.getElementById("share"), save = document.getElementById("save");
+  if (!(navigator.canShare && navigator.canShare({ files }))) share.remove();
+  share && share.addEventListener("click", () => navigator.share({ files, title: "My " + d.y + " in books" }).catch(() => {}));
+  save.addEventListener("click", () => files.forEach((f, i) => setTimeout(() => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+  }, i * 250)));
+})();
+</script>
+</body>
+</html>

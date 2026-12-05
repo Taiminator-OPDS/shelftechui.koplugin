@@ -1,31 +1,17 @@
 --[[
 Wrapped's sharing: your year on a phone, by a QR code.
 
-  M.text(r)            the year as a few lines of text (the Text QR: needs
-                       nothing, the phone reads the text straight from it)
-  M.start(files, r)    a small web server for the cards' pictures
-                       ({ { name, path }, … }), on this Wi-Fi only, at a link
-                       with a random part nobody can guess; returns the link
-                       (nil without Wi-Fi). The page shows every card in
-                       order (hold one to save or share it), Save all, and
-                       the text with a Copy key. It stops by itself after 10
-                       minutes, and when Wrapped closes.
-  M.stop()
-  M.state              { url, opened = phones that opened the page }
-
-Nothing leaves this Wi-Fi: the phone fetches the picture from the device.
+  M.link(r)    a link to the project's Wrapped page with your year packed
+               into it (after the #): the phone draws every card itself --
+               to save or share them -- with no Wi-Fi on this device and
+               nothing sent from it
+  M.text(r)    the year as a few lines of text (the Text QR)
 --]]
 
-local Device = require("device")
-local UIManager = require("ui/uimanager")
-local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local M = { state = {} }
-
-local LIFETIME = 10 * 60
-local PORTS = { 8090, 8091, 8092, 8093, 8094, 8095 }
+local M = {}
 
 local function hours(secs)
     local h = secs / 3600
@@ -53,179 +39,70 @@ function M.text(r)
     return table.concat(lines, "\n")
 end
 
-local function esc(s)
-    return (tostring(s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
-end
+-- ---------------------------------------------------------------- the year, in a link
 
-local function page(r, text, files)
-    local imgs, names = {}, {}
-    for i, f in ipairs(files) do
-        table.insert(imgs, '<figure><img src="' .. esc(f.name) .. '" alt="' .. esc(T(_("Card %1"), i)) .. '" loading="lazy">'
-            .. '<a class="w" href="' .. esc(f.name) .. '" download="wrapped-' .. r.year .. '-' .. esc(f.name) .. '">'
-            .. esc(T(_("Save card %1"), i)) .. "</a></figure>")
-        table.insert(names, '"' .. f.name .. '"')
+--- Where the phone draws the cards: a page of this project's (on GitHub
+--- Pages), which reads the year from the link's #part. A #part never leaves
+--- the phone -- browsers don't send it to the server -- so the page sees the
+--- numbers only on the phone that opened it.
+M.PAGE = "https://taiminator-opds.github.io/shelftechui.koplugin/wrapped/"
+
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+local function base64url(data)
+    local out, n = {}, #data
+    for i = 1, n, 3 do
+        local a, b, c = data:byte(i, i + 2)
+        local v = a * 65536 + (b or 0) * 256 + (c or 0)
+        local k = { math.floor(v / 262144) % 64, math.floor(v / 4096) % 64, math.floor(v / 64) % 64, v % 64 }
+        out[#out + 1] = B64:sub(k[1] + 1, k[1] + 1) .. B64:sub(k[2] + 1, k[2] + 1)
+            .. (b and B64:sub(k[3] + 1, k[3] + 1) or "") .. (c and B64:sub(k[4] + 1, k[4] + 1) or "")
     end
-    return table.concat({
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        "<title>", esc(T(_("My %1 in books"), r.year)), "</title>",
-        "<style>body{margin:0;background:#fff;color:#000;font:16px/1.5 ui-monospace,Menlo,monospace}",
-        "main{max-width:560px;margin:0 auto;padding:16px}h1{font-size:18px;text-transform:uppercase;margin:8px 0 12px}",
-        "img{width:100%;height:auto;border:2px solid #000;box-sizing:border-box;-webkit-touch-callout:default}",
-        "p{margin:10px 0;color:#444;font-size:14px}textarea{width:100%;box-sizing:border-box;height:12em;",
-        "font:inherit;border:2px solid #000;padding:8px;resize:vertical}",
-        "a,button{display:inline-block;border:2px solid #000;background:#000;color:#fff;font:inherit;",
-        "text-transform:uppercase;font-size:14px;padding:10px 16px;margin:6px 8px 6px 0;text-decoration:none;cursor:pointer}",
-        "a.w{background:#fff;color:#000}figure{margin:0 0 22px}</style></head><body><main>",
-        "<h1>", esc(T(_("My %1 in books"), r.year)), "</h1>",
-        "<p>", esc(T(_("%1 cards. Hold one to save or share it, or save them all."), #files)), "</p>",
-        '<button id="all">', esc(_("Save all")), "</button>",
-        table.concat(imgs),
-        '<textarea id="t" readonly>', esc(text), "</textarea>",
-        '<button id="c">', esc(_("Copy the text")), "</button>",
-        "<script>document.getElementById('c').onclick=function(){var t=document.getElementById('t');",
-        "t.select();t.setSelectionRange(0,99999);try{document.execCommand('copy');this.textContent='",
-        esc(_("Copied")), "'}catch(e){}};",
-        "document.getElementById('all').onclick=function(){var n=[", table.concat(names, ","), "],i=0;",
-        "(function next(){if(i>=n.length)return;var a=document.createElement('a');a.href=n[i];",
-        "a.download='wrapped-", r.year, "-'+n[i];document.body.appendChild(a);a.click();a.remove();i++;setTimeout(next,600)})()};",
-        "</script></main></body></html>",
-    })
+    return table.concat(out)
 end
 
---- This device's address on the Wi-Fi (nil when not connected).
-function M.ip()
-    local ok, info = pcall(function() return Device.retrieveNetworkInfo and Device:retrieveNetworkInfo() end)
-    if not ok or not info then return nil end
-    local ip
-    if type(info) == "table" then ip = info.ip else ip = tostring(info):match("(%d+%.%d+%.%d+%.%d+)") end
-    if ip == "127.0.0.1" then return nil end
-    return ip
+local function cut(t, n)
+    t = tostring(t or "")
+    if #t <= n then return t end
+    return t:sub(1, n):gsub("[\128-\191]*$", ""):gsub("[\192-\255]$", "") .. "…"
 end
 
-local function firewall(port, open)
-    if not Device:isKindle() then return end
-    local flag = open and "-A" or "-D"
-    os.execute(string.format("iptables %s INPUT -p tcp --dport %d -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT 2>/dev/null", flag, port))
-    os.execute(string.format("iptables %s OUTPUT -p tcp --sport %d -m conntrack --ctstate ESTABLISHED -j ACCEPT 2>/dev/null", flag, port))
-end
-
-local function token()
-    local chars = "abcdefghjkmnpqrstuvwxyz23456789"
-    local t = {}
-    math.randomseed(os.time() + math.floor(os.clock() * 1e6))
-    for i = 1, 8 do local k = math.random(#chars) t[i] = chars:sub(k, k) end
-    return table.concat(t)
-end
-
-local function reply(c, status, ctype, body)
-    c:send(table.concat({ "HTTP/1.0 ", status, "\r\nContent-Type: ", ctype, "\r\nContent-Length: ", #body,
-        "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" }))
-    local i = 1
-    while i <= #body do
-        local last, err, partial = c:send(body, i, math.min(#body, i + 65535))
-        if not last then
-            if err == "timeout" and partial and partial >= i then i = partial + 1 else break end
-        else
-            i = last + 1
-        end
+--- The year, small: what the page's cards need, short keys.
+function M.payload(r)
+    local function hrs(secs) return math.floor((secs or 0) / 360 + 0.5) / 10 end
+    local d = { v = 1, y = r.year, h = hrs(r.secs), dr = r.days_read, f = #(r.finished or {}), p = r.pages,
+        hi = r.highlights, no = r.notes, wo = r.words, ab = r.abandoned }
+    if r.streak and r.streak.n then d.st = r.streak.n end
+    d.m = {}
+    for i = 1, 12 do d.m[i] = hrs(r.months and r.months[i]) end
+    if r.peak_hour then d.ph = r.peak_hour end
+    if r.busiest_day then d.bd = r.busiest_day.wday end
+    if r.longest and r.longest.title then d.lg = { cut(r.longest.title, 60), r.longest.pages } end
+    if r.long_haul and r.long_haul[1] then d.lh = { cut(r.long_haul[1].title, 60), r.long_haul[1].days } end
+    if r.top and r.top.title then d.t = { cut(r.top.title, 70), cut(r.top.author, 40), hrs(r.top.secs), r.top.rating } end
+    d.a = {}
+    for i = 1, math.min(3, #(r.authors or {})) do d.a[i] = { cut(r.authors[i].name, 40), r.authors[i].books } end
+    d.g = {}
+    for i = 1, math.min(3, #(r.genres or {})) do d.g[i] = { cut(r.genres[i].name, 30), r.genres[i].pct } end
+    if r.quote and r.quote.text then d.q = { cut(r.quote.text, 180), cut(r.quote.title, 50) } end
+    if r.persona then
+        d.pe = { r.persona.name, {} }
+        for i, f in ipairs(r.persona.facts or {}) do d.pe[2][i] = cut(f.text or f.label, 90) end
     end
+    d.b = {}
+    for i = 1, math.min(12, #(r.finished or {})) do
+        local b = r.finished[i]
+        d.b[i] = { cut(b.title, 50), cut(b.author, 30), b.rating }
+    end
+    return d
 end
 
-local function serve(c)
-    local s = M.state
-    c:settimeout(3)
-    local line = c:receive("*l")
-    if not line then return end
-    repeat local h = c:receive("*l") until not h or h == ""
-    local path = line:match("^GET (%S+)") or ""
-    path = path:gsub("%?.*$", "")
-    local base = "/" .. s.token .. "/"
-    if path == "/" .. s.token then
-        reply(c, "301 Moved Permanently\r\nLocation: " .. base, "text/plain", "")
-    elseif path == base or path == base .. "index.html" then
-        s.opened = (s.opened or 0) + 1
-        reply(c, "200 OK", "text/html; charset=utf-8", s.html)
-        if s.on_open then pcall(s.on_open) end
-    elseif s.files[path:sub(#base + 1)] then
-        reply(c, "200 OK", "image/png", s.files[path:sub(#base + 1)])
-    else
-        reply(c, "404 Not Found", "text/plain", "Not found")
-    end
-end
-
-local function poll()
-    local s = M.state
-    if not s.server then return end
-    if os.time() >= s.until_t then M.stop() if s.on_open then pcall(s.on_open) end return end
-    for _i = 1, 4 do
-        local c = s.server:accept()
-        if not c then break end
-        local ok, err = pcall(serve, c)
-        if not ok then logger.warn("ShelfTechUI: Wrapped share:", err) end
-        pcall(function() c:close() end)
-    end
-    UIManager:scheduleIn(0.25, poll)
-end
-
---- Serve the cards' pictures (with r's text); returns the link, or nil and
---- why.
-function M.start(list, r, on_open)
-    local ip = M.ip()
-    if not ip then return nil, "wifi" end
-    local s = M.state
-    local files, served = {}, {}
-    for _i, f in ipairs(list) do
-        local fh = io.open(f.path, "rb")
-        if fh then
-            files[f.name] = fh:read("*a")
-            fh:close()
-            table.insert(served, f)
-        end
-    end
-    if #served == 0 then return nil, "picture" end
-    local html = page(r, M.text(r), served)
-    if s.server then
-        -- already on: the new pictures and text, same link
-        s.files, s.html, s.on_open, s.until_t = files, html, on_open, os.time() + LIFETIME
-        s.url = T("http://%1:%2/%3/", ip, s.port, s.token)
-        return s.url
-    end
-    local socket = require("socket")
-    local server, port
-    for _i, p in ipairs(PORTS) do
-        -- (IPv4 by name: see bos_transfer_server)
-        local srv = (socket.tcp4 or socket.tcp)()
-        srv:setoption("reuseaddr", true)
-        if srv:bind("0.0.0.0", p) and srv:listen(8) then server, port = srv, p break end
-        srv:close()
-    end
-    if not server then return nil, "port" end
-    server:settimeout(0)
-    firewall(port, true)
-    M.state = { server = server, port = port, token = token(), files = files, html = html,
-        until_t = os.time() + LIFETIME, opened = 0, on_open = on_open }
-    M.state.url = T("http://%1:%2/%3/", ip, port, M.state.token)
-    UIManager:scheduleIn(0.25, poll)
-    return M.state.url
-end
-
-function M.stop()
-    local s = M.state
-    if s.server then
-        pcall(function() s.server:close() end)
-        firewall(s.port, false)
-    end
-    UIManager:unschedule(poll)
-    M.state = { opened = s.opened }
-end
-
-function M.running() return M.state.server ~= nil end
-
-function M.minutesLeft()
-    local s = M.state
-    if not s.server then return 0 end
-    return math.max(1, math.ceil((s.until_t - os.time()) / 60))
+--- The link the QR holds: the page, and the year after its # (zlib, then
+--- base64url: "z…"; "j…" when it couldn't be squeezed).
+function M.link(r)
+    local json = require("rapidjson").encode(M.payload(r))
+    local ok, z = pcall(function() return require("ffi/zlib").zlib_compress(json) end)
+    if ok and type(z) == "string" and #z < #json then return M.PAGE .. "#z" .. base64url(z) end
+    return M.PAGE .. "#j" .. base64url(json)
 end
 
 return M
