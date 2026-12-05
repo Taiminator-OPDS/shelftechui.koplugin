@@ -2,6 +2,11 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.40.1
+
+- Store and Hardcover book windows no longer run off the screen: the window fits itself again as its details, the source line and more pills, come in.
+- Settings search: reading the settings to search them no longer draws the live book previews of the list and hero line rows, where a search crashed KOReader on a Kindle.
+
 ## 1.40.0
 
 A big simplification: home, the store and Hardcover now work as one.
