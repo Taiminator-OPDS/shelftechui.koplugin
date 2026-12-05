@@ -70,9 +70,13 @@
   document.title = "My " + d.y + " in books";
 
   // ---- drawing helpers
+  // drawn at the phone's own sharpness: 2-3 times 1080 x 1350 (a 1080-wide
+  // card is a little soft on a 3x screen, and a picture saved for printing
+  // wants more than that)
+  const SCALE = Math.min(3, Math.max(2, Math.round(window.devicePixelRatio || 2)));
   function card() {
-    const c = document.createElement("canvas"); c.width = W; c.height = H;
-    const g = c.getContext("2d");
+    const c = document.createElement("canvas"); c.width = W * SCALE; c.height = H * SCALE;
+    const g = c.getContext("2d"); g.scale(SCALE, SCALE);
     g.fillStyle = PAPER; g.fillRect(0, 0, W, H);
     g.strokeStyle = INK; g.lineWidth = 6; round(g, 30, 30, W - 60, H - 60, 44); g.stroke();
     g.fillStyle = INK; g.textBaseline = "top";
@@ -198,12 +202,12 @@
     cards.push(c); }
   // 10. the shelf
   if (d.b && d.b.length) { const [c, g] = card();
-    g.font = "600 40px " + SANS; g.fillText("THE " + d.y + " SHELF", PAD, 200);
-    let y = 290; const each = Math.min(80, Math.floor(820 / d.b.length));
-    d.b.forEach(b => { g.font = "600 " + Math.round(each * 0.5) + "px " + SERIF;
-      let t = b[0]; while (g.measureText(t).width > W - 2 * PAD - 190 && t.length > 4) t = t.slice(0, -2);
+    g.font = "600 40px " + SANS; g.fillText("YOUR FAVOURITES", PAD, 200);
+    let y = 300; const each = Math.min(150, Math.floor(820 / d.b.length));
+    d.b.forEach(b => { g.font = "600 " + Math.round(Math.min(64, each * 0.5)) + "px " + SERIF;
+      let t = b[0]; while (g.measureText(t).width > W - 2 * PAD && t.length > 4) t = t.slice(0, -2);
       if (t !== b[0]) t += "…"; g.fillText(t, PAD, y);
-      if (b[2]) { g.font = Math.round(each * 0.42) + "px " + SERIF; g.textAlign = "right"; g.fillText(stars(b[2]), W - PAD, y + 4); g.textAlign = "left"; }
+      if (b[1]) { g.font = "44px " + SERIF; g.fillText(stars(b[1]), PAD, y + 76); }
       y += each; });
     cards.push(c); }
   // 11. the year on one page

@@ -83,16 +83,18 @@ function M.payload(r)
     for i = 1, math.min(3, #(r.authors or {})) do d.a[i] = { cut(r.authors[i].name, 40), r.authors[i].books } end
     d.g = {}
     for i = 1, math.min(3, #(r.genres or {})) do d.g[i] = { cut(r.genres[i].name, 30), r.genres[i].pct } end
-    if r.quote and r.quote.text then d.q = { cut(r.quote.text, 180), cut(r.quote.title, 50) } end
+    if r.quote and r.quote.text then d.q = { cut(r.quote.text, 90), cut(r.quote.title, 30) } end
     if r.persona then
         d.pe = { r.persona.name, {} }
-        for i, f in ipairs(r.persona.facts or {}) do d.pe[2][i] = cut(f.text or f.label, 90) end
+        for i, f in ipairs(r.persona.facts or {}) do if i <= 2 then d.pe[2][i] = cut(f.text or f.label, 70) end end
     end
     d.b = {}
-    for i = 1, math.min(12, #(r.finished or {})) do
-        local b = r.finished[i]
-        d.b[i] = { cut(b.title, 50), cut(b.author, 30), b.rating }
-    end
+    -- (the shelf card: the titles only, the best rated first, three: the
+    -- link stays short enough for a QR code that scans at a glance)
+    local fin = {}
+    for _i, b in ipairs(r.finished or {}) do fin[#fin + 1] = b end
+    table.sort(fin, function(a, b) return (a.rating or 0) > (b.rating or 0) end)
+    for i = 1, math.min(3, #fin) do d.b[i] = { cut(fin[i].title, 40), fin[i].rating } end
     return d
 end
 
