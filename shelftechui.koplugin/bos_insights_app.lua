@@ -1,23 +1,28 @@
 --[[
-Insights: your reading in numbers, as an app of its own (it used to be a tab
-of the summary you pull down on home; that panel's key opens this now).
+Insights: your reading in numbers, on one page -- this device's statistics
+and Hardcover's figures together, each shown once:
 
-  [ME ▾]                                        [CALENDAR]
-  ── On this device ────────────────────────────────────
-  the heat map, the goal, the forecast, when you read, records
-  (bos_insights: from KOReader's reading statistics)
-  ── On Hardcover ─────────────────────────────────────
-  books and pages, this year, the average of your ratings, the year month
-  by month, the last years, your ratings, the authors you read most
+  [ME ▾]                                                [SYNC]
+  [BOOKS READ] [THIS YEAR] [AVERAGE ★] [LONGEST STREAK]
+  [2026 GOAL ··········· ] [FINISH FORECAST]
+  [DAYS YOU READ ······ best day · pages an hour ]   (tap: the calendar)
+  [MONTH BY MONTH] [WHEN YOU READ]
+  [BOOKS A YEAR]   [RATINGS]
+  most read authors
+
+Books, pages, ratings and the goal are Hardcover's when you're signed in
+(they count every book you've read, not only this device's); the days, the
+hours, the streak and the forecast are this device's (bos_insights). SYNC
+sends this device's reading to Hardcover: finished books with their dates,
+progress, your stars (bos_hardcover_ui.sync).
 
 [ME ▾] is a list: you, then the readers you follow on Hardcover, then Find
-people. A reader's page is theirs in the same order: their library first
-(reading now, finished lately; Follow), then their figures from Hardcover (a
-reader's device statistics are theirs alone). This is Hardcover's reader
-page: there's no app of its own (bos_hardcover_ui).
+people. A reader's page is theirs: their library first (reading now,
+finished lately; Follow), then their figures from Hardcover (a reader's
+device statistics are theirs alone). This is Hardcover's reader page: there's
+no app of its own.
 
-  M.open(who, at) who: nil (you) or { id, name, who } (any reader);
-                  at "hardcover": your page opens on its Hardcover half
+  M.open(who)     who: nil (you) or { id, name, who } (any reader)
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -130,9 +135,85 @@ local function drawHardcover(bb, x, y, w, bottom, st)
     end
 end
 
-function M.open(who, at)
+--- You, on one page: this device's statistics and Hardcover's figures
+--- (st, when signed in), each once.
+local function drawMine(page, bb, x, y, w, bottom, d, st)
+    local Ins = require("bos_insights")
+    local reading = require("bos_reading")
+    local year = os.date("%Y")
+    local gap = S(14)
+    -- four numbers
+    local tw = math.floor((w - 3 * S(10)) / 4)
+    local th = S(74)
+    local finished = 0
+    if not st then
+        pcall(function()
+            for _i, b in ipairs(require("bos_recs").library().books or {}) do if b.state == "finished" then finished = finished + 1 end end
+        end)
+    end
+    tile(bb, x, y, tw - Look.SHADOW_SMALL, th, _("Books read"), thousands(st and st.books or finished),
+        st and T(_("%1 pages"), thousands(st.pages)) or nil)
+    tile(bb, x + tw + S(10), y, tw - Look.SHADOW_SMALL, th, year, thousands(st and st.year_books or d.done),
+        st and T(_("%1 pages"), thousands(st.year_pages)) or nil)
+    tile(bb, x + 2 * (tw + S(10)), y, tw - Look.SHADOW_SMALL, th, _("Average"),
+        (st and st.average) and ("\u{2605} " .. string.format("%.1f", st.average)) or "\u{2013}",
+        (st and st.rated > 0) and T(_("%1 rated"), st.rated) or nil)
+    tile(bb, x + 3 * (tw + S(10)), y, tw - Look.SHADOW_SMALL, th, _("Longest streak"),
+        T(require("gettext").ngettext("%1 day", "%1 days", d.longest or 0), d.longest or 0),
+        (d.best_day or 0) > 0 and T(_("best day %1"), reading.hm(d.best_day)) or nil)
+    y = y + th + Look.SHADOW_SMALL + gap
+    -- the goal (Hardcover's when it's set there) | the forecast
+    local gh = S(92)
+    local gw = math.floor((w - gap) * 0.56)
+    local hg = st and st.goal and st.goal.goal > 0 and st.goal
+    Ins.goal(bb, x, y, gw - Look.SHADOW, gh, hg and hg.progress or d.done, hg and hg.goal or d.goal, hg and "Hardcover" or nil)
+    Ins.forecast(bb, x + gw + gap, y, w - gw - gap - Look.SHADOW, gh, d)
+    y = y + gh + Look.SHADOW + gap
+    -- the days you read (a tap: KOReader's reading calendar)
+    local right = d.pages_hr and T(_("%1 pages an hour"), d.pages_hr) or nil
+    local hm_h = Ins.heatmap(bb, x, y, w - Look.SHADOW, d, right)
+    page:hit(Geom:new{ x = x, y = y, w = w, h = hm_h }, function() UIManager:broadcastEvent(Event:new("ShowCalendarView")) end)
+    y = y + hm_h + Look.SHADOW + gap
+    -- month by month | when you read
+    local half = math.floor((w - gap) / 2)
+    local ch = S(112)
+    if bottom - y < ch then return end
+    if st then
+        local vals = {}
+        local names = { "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D" }
+        for m = 1, 12 do vals[m] = { names[m], st.months[m] or 0 } end
+        bars(bb, x, y, half - Look.SHADOW, ch, vals, T(_("%1, month by month"), year))
+        Ins.hours(bb, x + half + gap, y, w - half - gap - Look.SHADOW, ch, d)
+    else
+        Ins.hours(bb, x, y, w - Look.SHADOW, ch, d)
+    end
+    y = y + ch + Look.SHADOW + gap
+    if not st then return end
+    -- books a year | your ratings
+    if bottom - y < ch then return end
+    local vals, y0 = {}, tonumber(year)
+    for yr = y0 - 5, y0 do vals[#vals + 1] = { "'" .. tostring(yr):sub(3), st.years[tostring(yr)] or 0 } end
+    bars(bb, x, y, half - Look.SHADOW, ch, vals, _("Books a year"))
+    local dist = {}
+    for r = 1, 5 do dist[r] = { r .. "\u{2605}", st.dist[r] or 0 } end
+    bars(bb, x + half + gap, y, w - half - gap - Look.SHADOW, ch, dist, _("Ratings"))
+    y = y + ch + Look.SHADOW + gap
+    -- the authors read most
+    if #st.authors > 0 and bottom - y > S(44) then
+        Look.label(bb, _("Most read authors"), x, y, w, S(18), 9)
+        local line = {}
+        for i = 1, math.min(5, #st.authors) do
+            local au = st.authors[i]
+            line[#line + 1] = au.name .. (au.n > 1 and (" (" .. au.n .. ")") or "")
+        end
+        Page.wrap(bb, table.concat(line, "  ·  "), Page.serif(14, false, true), x, y + S(22), w,
+            math.max(1, math.floor((bottom - y - S(22)) / S(22))), S(22))
+    end
+end
+
+function M.open(who)
     if M.page and not M.page.closed then UIManager:close(M.page) end
-    local o = { who = who, pg = (at == "hardcover" and not who) and 2 or 1 }
+    local o = { who = who, pg = 1 }
     local page
     local function load()
         o.st, o.err = nil, nil
@@ -186,29 +267,32 @@ function M.open(who, at)
             local kw = math.min(math.floor(w * 0.55), Look.textWidth(Look.case(name), 12) + S(54))
             local rk = Look.button(bb, x, y, kw, S(40), name .. "  \u{25BE}", { size = 12, on = true })
             self:hit(rk, function() pick(Geom:new{ x = x, y = y, w = kw, h = S(40) }) end)
-            if not o.who then
-                local cw = S(150)
-                local rc = Look.button(bb, x + w - cw - Look.SHADOW_SMALL, y, cw, S(40), _("Calendar"), { size = 12 })
-                self:hit(rc, function() UIManager:broadcastEvent(Event:new("ShowCalendarView")) end)
+            -- [SYNC]: this device's reading to Hardcover (the calendar is a
+            -- tap on the days you read)
+            if not o.who and HC().signedIn() then
+                local cw = S(130)
+                local rc = Look.button(bb, x + w - cw - Look.SHADOW_SMALL, y, cw, S(40), _("Sync"), { size = 12 })
+                self:hit(rc, function()
+                    require("bos_hardcover_ui").sync(function()
+                        if page.closed then return end
+                        pcall(function() HC().forget("stats") end)
+                        load()
+                        page:refresh("ui")
+                    end)
+                end)
             end
             y = y + S(40) + Look.SHADOW_SMALL + S(14)
             local signed = HC().signedIn()
             local device = not o.who
-            -- you: two pages (this device; Hardcover). A reader: two too
-            -- (their library; their figures).
-            local pages = (device and not signed) and 1 or 2
+            -- you: one page. A reader: two (their library; their figures).
+            local pages = device and 1 or 2
             o.pg = math.max(1, math.min(pages, o.pg))
             o.pages = pages
             local foot = pages > 1 and S(50) or 0
-            if device and o.pg == 1 then
-                Page.heading(bb, _("On this device"), x, y, w)
-                y = y + S(30)
-                if not o.widget then
-                    local okW, wd = pcall(function() return require("bos_insights").Insights:new{ width = w } end)
-                    o.widget = okW and wd or false
-                end
-                if o.widget then
-                    o.widget:paintTo(bb, x, y)
+            if device then
+                local okD, d = pcall(function() return require("bos_insights").gather() end)
+                if okD and d then
+                    drawMine(self, bb, x, y, w, bottom, d, signed and o.st or nil)
                 else
                     Page.wrap(bb, _("Reading statistics are off: turn them on in Tools → Reading statistics."), Page.serif(15, false, true), x, y, w, 3, S(23), Look.GRAY)
                 end

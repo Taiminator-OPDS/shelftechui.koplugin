@@ -1,25 +1,12 @@
 --[[
-Insights (Aleph ideas C3 + D4): the device's half of the Insights app
-(bos_insights_app; the summary you pull down on home has a key to it).
-
-  ┌ LAST 26 WEEKS ······························· 112 DAYS READ ┐
-  │ ▢▤■▢■▤ … one square a day: blank, some (pinstripes), a lot   │
-  └──────────────────────────────────────────────────────────────┘
-  ┌ 2026 GOAL ─────────────┐ ┌ FINISH FORECAST ─┐
-  │ 9 of 12 books   [■■■▤|] │ │ Thursday          │
-  │ 1 behind pace · 7 wk   │ │ War of the Wor… 2h │
-  └────────────────────────┘ └──────────────────┘
-  ┌ WHEN YOU READ ··························· MOSTLY 9–11 PM ┐
-  │ ▁▁▁▁▁▁▂▃▂▁▁▁▂▂▁▁▁▂▃▄▅██▄                                │
-  └──────────────────────────────────────────────────────────┘
-  [LONGEST STREAK 23 DAYS] [BEST DAY 3H 12M] [PAGES / HR 41]
-
-From KOReader's reading statistics; the goal is Bookshelf's yearly reading
-goal (its micro-module's setting).
+Insights, from this device: KOReader's reading statistics (M.gather) and the
+pieces the one Insights page (bos_insights_app) draws them with -- the days
+you read (M.heatmap), when in the day (M.hours), the year's goal (M.goal,
+Hardcover's when you're signed in there), when you'll finish the book you're
+on (M.forecast). Your longest streak, best day and pages an hour are in
+M.gather's answer too.
 --]]
 
-local Geom = require("ui/geometry")
-local Widget = require("ui/widget/widget")
 local logger = require("logger")
 local T = require("ffi/util").template
 local _ = require("gettext")
@@ -117,51 +104,36 @@ function M.gather()
     return d
 end
 
-local Insights = Widget:extend{ width = nil }
-M.Insights = Insights
-
-function Insights:init()
-    self.data = M.gather()
-    local w = self.width - Look.SHADOW
-    local cell = math.max(S(6), math.floor((w - S(20) - (self.data.weeks - 1) * S(2)) / self.data.weeks))
-    local hm_h = S(30) + 7 * (cell + S(2)) + S(26)
-    self.height = hm_h + S(108) + S(110) + 3 * (Look.SHADOW + S(14)) + S(58) + Look.SHADOW_SMALL
-end
-
-function Insights:getSize() return Geom:new{ w = self.width, h = self.height } end
+-- ---------------------------------------------------------------- drawing
+-- (pieces of the one Insights page, bos_insights_app)
 
 local function boxTitle(bb, x, y, w, left, right)
     Look.label(bb, left, x + S(10), y + S(6), w - S(20), S(18), 9)
     if right then Look.label(bb, right, x + S(10), y + S(6), w - S(20), S(18), 9, { align = "right" }) end
 end
+M.boxTitle = boxTitle
 
-function Insights:paintTo(bb, x, y)
-    local d = self.data
-    local w = self.width - Look.SHADOW
-    local cy = y
-    -- the heatmap
-    local weeks = d.weeks
-    local cell = math.max(S(6), math.floor((w - S(20) - (weeks - 1) * S(2)) / weeks))
-    local hm_h = S(30) + 7 * (cell + S(2)) + S(26)
-    Look.box(bb, x, cy, w, hm_h, { shadow = Look.SHADOW })
-    local read_days = 0
-    local now = os.time()
-    local today_wd = tonumber(os.date("%w", now))
-    local start = now - ((weeks - 1) * 7 + today_wd) * 86400
-    local maxs = 1
+--- The days you read, as many weeks as fit `w` (small squares: blank, some,
+--- a lot), with `right` in its title line. Returns its height.
+function M.heatmap(bb, x, y, w, d, right)
+    local cell, gap = S(11), S(2)
+    local weeks = math.max(4, math.min(52, math.floor((w - S(20) + gap) / (cell + gap))))
+    local h = S(30) + 7 * (cell + gap) + S(8)
+    Look.box(bb, x, y, w, h, { shadow = Look.SHADOW })
+    local read_days, maxs = 0, 1
     for _k, v in pairs(d.days) do maxs = math.max(maxs, v) end
+    local now = os.time()
+    local start = now - ((weeks - 1) * 7 + tonumber(os.date("%w", now))) * 86400
     for wk = 0, weeks - 1 do
         for wd = 0, 6 do
             local t = start + (wk * 7 + wd) * 86400
             if t <= now then
                 local secs = d.days[dayKey(t)] or 0
-                local cx = x + S(10) + wk * (cell + S(2))
-                local yy = cy + S(28) + wd * (cell + S(2))
+                local cx = x + S(10) + wk * (cell + gap)
+                local yy = y + S(28) + wd * (cell + gap)
                 if secs > 0 then read_days = read_days + 1 end
-                if secs >= math.max(1800, maxs * 0.45) then
-                    bb:paintRect(cx, yy, cell, cell, BLACK)
-                else
-                    bb:paintRect(cx, yy, cell, cell, BLACK)
+                bb:paintRect(cx, yy, cell, cell, BLACK)
+                if secs < math.max(1800, maxs * 0.45) then
                     bb:paintRect(cx + 1, yy + 1, cell - 2, cell - 2, WHITE)
                     if secs > 0 then
                         for k = 0, cell - 3, 2 do bb:paintRect(cx + 1, yy + 1 + k, cell - 2, 1, BLACK) end
@@ -170,99 +142,67 @@ function Insights:paintTo(bb, x, y)
             end
         end
     end
-    boxTitle(bb, x, cy, w, T(_("Last %1 weeks"), weeks), T(require("gettext").ngettext("%1 day read", "%1 days read", read_days), read_days))
-    -- legend
-    local ly = cy + hm_h - S(22)
-    local lx = x + S(10)
-    lx = lx + Look.label(bb, _("Less"), lx, ly, S(60), S(16), 8) + S(8)
-    for k = 1, 3 do
-        local s = S(10)
-        bb:paintRect(lx, ly + S(3), s, s, BLACK)
-        if k < 3 then bb:paintRect(lx + 1, ly + S(3) + 1, s - 2, s - 2, WHITE) end
-        if k == 2 then for j = 0, s - 3, 2 do bb:paintRect(lx + 1, ly + S(3) + 1 + j, s - 2, 1, BLACK) end end
-        lx = lx + s + S(6)
-    end
-    Look.label(bb, _("More"), lx + S(2), ly, S(60), S(16), 8)
-    cy = cy + hm_h + Look.SHADOW + S(14)
+    boxTitle(bb, x, y, w, T(require("gettext").ngettext("%1 day read in %2 weeks", "%1 days read in %2 weeks", read_days), read_days, weeks), right)
+    return h
+end
 
-    -- the goal | the forecast
-    local gh = S(108)
-    local gw = math.floor((w - S(14)) * 0.56)
-    Look.box(bb, x, cy, gw, gh, { shadow = Look.SHADOW })
-    boxTitle(bb, x, cy, gw, T(_("%1 goal"), os.date("%Y")))
-    local Page = require("bos_page")
-    local big = tostring(d.done)
-    local tw = require("ui/widget/textwidget"):new{ text = big, face = Page.serif(22, true) }
-    tw:paintTo(bb, x + S(10), cy + S(28))
-    local bw_ = tw:getSize().w
-    tw:free()
-    Look.label(bb, T(_("of %1 books"), d.goal), x + S(16) + bw_, cy + S(34), gw - bw_ - S(26), S(22), 11, { keep_case = true, bold = false })
-    local by = cy + S(66)
-    local barw = gw - S(20)
-    local frac = math.min(1, d.done / math.max(1, d.goal))
-    Look.slimTrack(bb, x + S(10), by, barw, S(14), frac)
-    local yday = tonumber(os.date("%j"))
-    local pace_mark = yday / 365
-    local px = x + S(10) + Look.LINE + math.floor((barw - 2 * Look.LINE) * pace_mark)
-    bb:paintRect(px, by - S(4), math.max(2, S(2)), S(22), BLACK)
-    local due = math.floor(d.goal * pace_mark + 0.5)
-    local weeks_left = math.max(0, math.ceil((365 - yday) / 7))
-    local ahead = d.done - due
-    local status = ahead >= 0 and T(_("%1 ahead of pace"), ahead) or T(_("%1 behind pace"), -ahead)
-    Look.label(bb, T(_("%1 · %2 weeks left"), status, weeks_left), x + S(10), cy + gh - S(24), gw - S(20), S(18), 8,
-        { color = Look.GRAY })
-    local fx = x + gw + S(14)
-    local fw = w - gw - S(14)
-    Look.box(bb, fx, cy, fw, gh, { shadow = Look.SHADOW })
-    boxTitle(bb, fx, cy, fw, _("Finish forecast"))
-    if d.forecast and d.forecast.day_long then
-        Page.wrap(bb, (d.forecast.day_long:gsub("^%l", string.upper)), Page.serif(18, true), fx + S(10), cy + S(30), fw - S(20), 1, S(28))
-        Look.label(bb, T("%1 · %2", d.forecast_title or "", require("bos_reading").hm(d.forecast.left_secs)),
-            fx + S(10), cy + gh - S(30), fw - S(20), S(20), 8, { color = Look.GRAY })
-    else
-        Look.label(bb, _("Read a little more to see it."), fx + S(10), cy + S(34), fw - S(20), S(40), 9, { color = Look.GRAY })
-    end
-    cy = cy + gh + Look.SHADOW + S(14)
-
-    -- when you read
-    local hh = S(110)
-    Look.box(bb, x, cy, w, hh, { shadow = Look.SHADOW })
+--- When in the day you read (the last 90 days), 24 bars.
+function M.hours(bb, x, y, w, h, d)
+    Look.box(bb, x, y, w, h, { shadow = Look.SHADOW })
     local maxh, peak = 0, 0
-    for h = 0, 23 do if d.hours[h] > maxh then maxh, peak = d.hours[h], h end end
+    for hr = 0, 23 do if d.hours[hr] > maxh then maxh, peak = d.hours[hr], hr end end
     local mostly
     if maxh > 0 then
-        local function fmt(h)
-            local t = os.time{ year = 2000, month = 1, day = 1, hour = h }
+        local function fmt(hr)
+            local t = os.time{ year = 2000, month = 1, day = 1, hour = hr }
             return require("datetime").secondsToHour(t, G_reader_settings:isTrue("twelve_hour_clock"))
         end
-        mostly = T(_("Mostly %1–%2"), fmt(peak), fmt((peak + 2) % 24))
+        mostly = T(_("%1–%2"), fmt(peak), fmt((peak + 2) % 24))
     end
-    boxTitle(bb, x, cy, w, _("When you read"), mostly)
-    local chart_y, chart_h = cy + S(30), S(48)
+    boxTitle(bb, x, y, w, _("When you read"), mostly)
+    local chart_y, chart_h = y + S(30), h - S(30) - S(26)
     local slot = (w - S(20)) / 24
-    for h = 0, 23 do
-        local bh2 = maxh > 0 and math.max(S(2), math.floor(chart_h * d.hours[h] / maxh)) or S(2)
-        bb:paintRect(x + S(10) + math.floor(h * slot), chart_y + chart_h - bh2, math.max(2, math.floor(slot) - S(2)), bh2, BLACK)
+    for hr = 0, 23 do
+        local bh2 = maxh > 0 and math.max(S(2), math.floor(chart_h * d.hours[hr] / maxh)) or S(2)
+        bb:paintRect(x + S(10) + math.floor(hr * slot), chart_y + chart_h - bh2, math.max(2, math.floor(slot) - S(1)), bh2, BLACK)
     end
     for _i, l in ipairs{ { 0, "12a" }, { 6, "6a" }, { 12, "12p" }, { 18, "6p" } } do
-        Look.label(bb, l[2], x + S(10) + math.floor(l[1] * slot), chart_y + chart_h + S(4), S(40), S(16), 8)
+        Look.label(bb, l[2], x + S(10) + math.floor(l[1] * slot), chart_y + chart_h + S(5), S(40), S(16), 7)
     end
-    cy = cy + hh + Look.SHADOW + S(14)
+end
 
-    -- records
-    local rw = math.floor((w - 2 * S(12)) / 3)
-    local recs = {
-        { _("Longest streak"), T(require("gettext").ngettext("%1 day", "%1 days", d.longest or 0), d.longest or 0) },
-        { _("Best day"), d.best_day and d.best_day > 0 and require("bos_reading").hm(d.best_day) or "–" },
-        { _("Pages / hr"), d.pages_hr and tostring(d.pages_hr) or "–" },
-    }
-    for i, r in ipairs(recs) do
-        local rx = x + (i - 1) * (rw + S(12))
-        Look.box(bb, rx, cy, rw, S(58), { shadow = Look.SHADOW_SMALL })
-        Look.label(bb, r[1], rx + S(8), cy + S(6), rw - S(16), S(16), 8)
-        local t = require("ui/widget/textwidget"):new{ text = r[2], face = Page.serif(16, true), max_width = rw - S(16) }
-        t:paintTo(bb, rx + S(8), cy + S(26))
-        t:free()
+--- The year's goal: `done` of `goal` books, with where pace says you should
+--- be.
+function M.goal(bb, x, y, w, h, done, goal, from)
+    local Page = require("bos_page")
+    Look.box(bb, x, y, w, h, { shadow = Look.SHADOW })
+    boxTitle(bb, x, y, w, T(_("%1 goal"), os.date("%Y")), from)
+    local tw = require("ui/widget/textwidget"):new{ text = tostring(done), face = Page.serif(22, true) }
+    tw:paintTo(bb, x + S(10), y + S(26))
+    local bw_ = tw:getSize().w
+    tw:free()
+    Look.label(bb, T(_("of %1 books"), goal), x + S(16) + bw_, y + S(32), w - bw_ - S(26), S(22), 11, { keep_case = true })
+    local by, barw = y + S(62), w - S(20)
+    Look.slimTrack(bb, x + S(10), by, barw, S(12), math.min(1, done / math.max(1, goal)))
+    local yday = tonumber(os.date("%j"))
+    local px = x + S(10) + Look.LINE + math.floor((barw - 2 * Look.LINE) * yday / 365)
+    bb:paintRect(px, by - S(4), math.max(2, S(2)), S(20), BLACK)
+    local ahead = done - math.floor(goal * yday / 365 + 0.5)
+    Look.label(bb, T(_("%1 · %2 weeks left"), ahead >= 0 and T(_("%1 ahead of pace"), ahead) or T(_("%1 behind pace"), -ahead),
+        math.max(0, math.ceil((365 - yday) / 7))), x + S(10), y + h - S(22), w - S(20), S(16), 8, { color = Look.GRAY })
+end
+
+--- When you'll finish the book you're on.
+function M.forecast(bb, x, y, w, h, d)
+    local Page = require("bos_page")
+    Look.box(bb, x, y, w, h, { shadow = Look.SHADOW })
+    boxTitle(bb, x, y, w, _("Finish forecast"))
+    if d.forecast and d.forecast.day_long then
+        Page.wrap(bb, (d.forecast.day_long:gsub("^%l", string.upper)), Page.serif(18, true), x + S(10), y + S(28), w - S(20), 1, S(28))
+        Look.label(bb, T("%1 · %2", d.forecast_title or "", require("bos_reading").hm(d.forecast.left_secs)),
+            x + S(10), y + h - S(26), w - S(20), S(18), 8, { color = Look.GRAY })
+    else
+        Look.label(bb, _("Read a little more to see it."), x + S(10), y + S(34), w - S(20), S(40), 9, { color = Look.GRAY })
     end
 end
 

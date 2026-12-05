@@ -292,7 +292,7 @@ end
 --- Hardcover's "page" for you: your figures (Insights), or signing in.
 function M.open()
     if not HC.signedIn() then return M.signIn() end
-    return require("bos_insights_app").open(nil, "hardcover")
+    return require("bos_insights_app").open()
 end
 
 -- ---------------------------------------------------------------- the readers you follow
@@ -481,47 +481,61 @@ function M.findPeople()
     dlg:onShowKeyboard()
 end
 
---- Send this device's reading history to Hardcover (asked first, with the
---- numbers): finished books with their dates, books in progress with how
---- far. See bos_hardcover.sendHistory for what is and isn't touched.
-function M.sendHistory()
+--- This device's reading, to Hardcover (Insights' SYNC): for the books
+--- already linked there, at once -- finished ones to Read, how far you are
+--- in the others, your stars where they differ; then the books not on
+--- Hardcover yet (asked first, with the numbers: see bos_hardcover.
+--- sendHistory for what is and isn't touched). done() when it's sent.
+function M.sync(done)
     if not HC.signedIn() then notify(_("Sign in to Hardcover first.")) return end
     local list, done_n, going_n = {}, 0, 0
+    local linked = { status = 0, progress = 0, rating = 0 }
     pcall(function()
         local L = require("bos_recs").library()
         local Repo = require("lib/bookshelf_book_repository")
         for _i, b in ipairs(L and L.books or {}) do
-            local done = b.status == "complete"
-            local pct = tonumber(b.pct)
-            if b.filepath and b.title and (done or (pct and pct > 0.02)) and not (HC.linkFor(b.filepath) or {}).status then
+            local fp = b.filepath
+            local pct, status, rating = Repo.readProgress(fp)
+            pct, rating = tonumber(pct), tonumber(rating)
+            local finished = status == "complete"
+            local link = fp and HC.linkFor(fp)
+            if link and not link.removed then
+                if finished and link.status ~= 3 then HC.status(fp, 3) linked.status = linked.status + 1
+                elseif not finished and pct and pct > 0.02 then HC.progress(fp, pct) linked.progress = linked.progress + 1 end
+                if rating and rating > 0 and link.rating ~= rating then HC.ratingNow(fp, rating) linked.rating = linked.rating + 1 end
+            elseif fp and b.title and (finished or (pct and pct > 0.02)) and not link then
                 local on
-                if done then pcall(function() on = Repo.finishedOn and Repo.finishedOn(b.filepath) end) end
+                if finished then pcall(function() on = Repo.finishedOn and Repo.finishedOn(fp) end) end
                 on = type(on) == "string" and on:match("^%d%d%d%d%-%d%d%-%d%d") or nil
-                list[#list + 1] = { file = b.filepath, title = b.title, author = b.authors and b.authors[1] or nil,
-                    done = done, finished_on = on, percent = pct }
-                if done then done_n = done_n + 1 else going_n = going_n + 1 end
+                list[#list + 1] = { file = fp, title = b.title, author = b.authors and b.authors[1] or nil,
+                    done = finished, finished_on = on, percent = pct }
+                if finished then done_n = done_n + 1 else going_n = going_n + 1 end
             end
         end
     end)
+    pcall(HC.flush)
+    local said = T(_("Hardcover: %1 finished, %2 progress, %3 ratings sent."), linked.status, linked.progress, linked.rating)
     if #list == 0 then
-        notify(_("Nothing to send: every book you've read here is on Hardcover already."))
+        notify(said)
+        if done then done() end
         return
     end
     local ButtonDialog = require("ui/widget/buttondialog")
     local dlg
     dlg = ButtonDialog:new{
-        title = T(_("Send to Hardcover: %1 finished, %2 in progress?\nOnly books Hardcover has under the same title and author. A book already on your shelves there is left as it is."), done_n, going_n),
+        title = said .. "\n\n" .. T(_("Also send the books Hardcover doesn't have from you yet: %1 finished, %2 in progress?\nOnly books Hardcover has under the same title and author."), done_n, going_n),
         title_align = "center",
         buttons = { {
-            { text = _("Cancel"), callback = function() UIManager:close(dlg) end },
+            { text = _("Not now"), callback = function() UIManager:close(dlg) if done then done() end end },
             { text = _("Send"), callback = function()
                 UIManager:close(dlg)
                 notify(_("Sending your reading history… you can carry on."))
                 HC.sendHistory(list, function(out, why)
                     if not out then notify(why or _("Hardcover didn't take it.")) return end
                     local msg = T(_("Hardcover: %1 added, %2 already there, %3 not found."), out.sent, out.already, out.unmatched)
-                    if (out.left or 0) > 0 then msg = msg .. " " .. T(_("%1 more: send again."), out.left) end
+                    if (out.left or 0) > 0 then msg = msg .. " " .. T(_("%1 more: sync again."), out.left) end
                     notify(msg)
+                    if done then done() end
                 end)
             end },
         } },
@@ -878,7 +892,7 @@ function M.settings()
                     M.settings() end },
             { text = T(_("Hardcover keys in a book's window: %1"), HC.get("tab_hidden") and _("No") or _("Yes")), callback = function()
                 HC.set("tab_hidden", not HC.get("tab_hidden") and true or nil) M.settings() end },
-            { text = _("Send this device's reading history…"), callback = function() M.sendHistory() end },
+            { text = _("Sync this device's reading…"), callback = function() M.sync() end },
             { text = HC.clientId() and _("App ID: set (link codes)") or _("App ID: none (sign in with a key)"), callback = function() M.askClientId() end },
         }
     end
