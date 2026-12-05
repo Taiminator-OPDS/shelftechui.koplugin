@@ -71,15 +71,27 @@ end
 
 local W, H = 240, 360
 
---- GET in a small black pill, bottom right of a cover w x h.
+--- GET in a small black pill, bottom right of a cover w x h. The cover is
+--- drawn at a fixed size and then shown smaller on the shelf, while a font's
+--- size follows the screen's DPI: the word is fitted to its pill, not sized.
 local function getPill(bb, w, h)
-    local Look = require("bos_look")
-    local size = math.max(7, math.floor(w / 16))
-    local ph = math.floor(w * 0.13)
-    local pw = math.floor(w * 0.46)
+    local TextWidget = require("ui/widget/textwidget")
+    local Font = require("ui/font")
+    local ph = math.floor(w * 0.16)
+    local pw = math.floor(w * 0.40)
     local x, y = w - pw - math.floor(w * 0.06), h - ph - math.floor(w * 0.06)
     bb:paintRoundedRect(x, y, pw, ph, Blitbuffer.COLOR_BLACK, math.floor(ph / 2))
-    Look.label(bb, "\u{2193} " .. _("Get"), x, y, pw, ph, size, { align = "center", color = Blitbuffer.COLOR_WHITE })
+    local word = require("bos_look").case(_("Get"))
+    local t
+    for size = 16, 5, -1 do
+        if t then t:free() end
+        t = TextWidget:new{ text = word, face = Font:getFace("smallinfofontbold", size), bold = true, fgcolor = Blitbuffer.COLOR_WHITE }
+        local sz = t:getSize()
+        if sz.w <= pw - math.floor(ph * 0.8) and sz.h <= ph then break end
+    end
+    local sz = t:getSize()
+    t:paintTo(bb, x + math.floor((pw - sz.w) / 2), y + math.floor((ph - sz.h) / 2))
+    t:free()
 end
 
 --- From Hardcover's cover: scaled, faded, GET.
@@ -113,8 +125,8 @@ local function placeholder(b, out)
     bb:free()
 end
 
-local function ghostPath(b) return coverDir() .. "/" .. b.id .. "_g2.png" end
-local function placePath(b) return coverDir() .. "/" .. b.id .. "_p2.png" end
+local function ghostPath(b) return coverDir() .. "/" .. b.id .. "_g3.png" end
+local function placePath(b) return coverDir() .. "/" .. b.id .. "_p3.png" end
 
 -- made a few at a time after home has drawn; home redraws when they're done
 local todo, todo_set, working = {}, {}, false
