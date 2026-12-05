@@ -785,13 +785,14 @@ end
 
 -- ---------------------------------------------------------------- the notification
 
+-- (also any card on home with its own draw(bb, x, y, w): see M.copies)
 local Note = InputContainer:extend{ name = "stui_wrapped_note", year = nil, again = false }
 
 function Note:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
     self.cw = W - 2 * S(40)
-    self.ch = S(400)
+    self.ch = self.ch or S(400)
     self.card = Geom:new{ x = S(40), y = math.floor((H - self.ch) / 2) - S(40), w = self.cw, h = self.ch }
     local all = function() return self.dimen end
     self.ges_events = { NTap = { GestureRange:new{ ges = "tap", range = all } } }
@@ -808,13 +809,14 @@ function Note:paintTo(bb)
     Look.box(bb, c.x, c.y, c.w, c.h, { shadow = S(8) })
     local bh = S(34)
     Look.stripes(bb, c.x + Look.LINE, c.y + Look.LINE + S(6), c.w - 2 * Look.LINE, bh - S(12))
-    local cap = _("Wrapped")
+    local cap = self.cap or _("Wrapped")
     local tw = Look.textWidth(Look.case(cap), 12) + S(20)
     bb:paintRect(c.x + math.floor((c.w - tw) / 2), c.y + Look.LINE + S(4), tw, bh - S(8), Look.PAPER)
     Look.label(bb, cap, c.x, c.y + Look.LINE + S(2), c.w, bh - S(4), 12, { align = "center" })
     bb:paintRect(c.x, c.y + bh, c.w, Look.LINE, Look.INK)
     local x, w = c.x + S(26), c.w - S(52)
     local y = c.y + bh + S(22)
+    if self.draw then return self:draw(bb, x, y, w) end
     Look.label(bb, self.again and _("Still waiting for you") or _("Your year is ready"), x, y, w, S(22), 12, {})
     y = y + S(30)
     local _bw, h1 = big(bb, tostring(self.year), x, y, 40)
@@ -835,11 +837,12 @@ function Note:onNTap(_, ges)
     for _i, h in ipairs(self.hits or {}) do
         if inside(ges.pos, h.rect) then UI.press(h.rect, h.fn) return true end
     end
-    if not inside(ges.pos, self.card) then UIManager:close(self) end
+    if not inside(ges.pos, self.card) and not self.modal then UIManager:close(self) end
     return true
 end
 
 function Note:onShow() UIManager:setDirty(self, function() return "ui", self:region() end) return true end
+function Note:redraw() UIManager:setDirty(self, function() return "ui", self:region() end) end
 function Note:onCloseWidget()
     local r = self:region()
     UIManager:setDirty(nil, function() return "ui", r end)
@@ -928,12 +931,28 @@ function M.copies(manual)
         if last then Store.set("copies_seen_id", last) end
         return false
     end
-    local ButtonDialog = require("ui/widget/buttondialog")
-    local i, dlg = 0
+    local i, card = 0
     local ask
-    local function done(msg)
+    local function nextOne(msg)
+        if card then UIManager:close(card) card = nil end
         if msg then UIManager:show(InfoMessage:new{ text = msg, timeout = 3 }) end
         UIManager:scheduleIn(msg and 1 or 0, ask)
+    end
+    local ROW, KEY = S(64), S(52)
+    -- one copy: its title, its time, and a bar for its share of the reading
+    local function copyRow(bb, b, x, y, w, most, picked)
+        if picked ~= nil then
+            Look.box(bb, x, y, w, ROW - S(10), { fill = picked and BLACK or nil, shadow = picked and 0 or Look.SHADOW_SMALL })
+        end
+        local pad = picked ~= nil and S(14) or 0
+        local fg = picked and WHITE or nil
+        local tw = w - 2 * pad - S(130)
+        wrap(bb, b.title or "?", Look.serif(16), x + pad, y + S(6), tw, 1, S(26), fg)
+        Look.label(bb, dur(b.secs), x + w - pad - S(130), y + S(4), S(130), S(26), 12, { align = "right", keep_case = true, color = fg })
+        local bw = w - 2 * pad
+        local by = y + S(38)
+        bb:paintRect(x + pad, by, bw, S(6), picked and Look.GRAY or Look.LIGHT)
+        bb:paintRect(x + pad, by, math.max(S(4), math.floor(bw * b.secs / math.max(1, most))), S(6), picked and WHITE or Look.INK)
     end
     ask = function()
         i = i + 1
@@ -942,59 +961,77 @@ function M.copies(manual)
             if last then Store.set("copies_seen_id", last) end
             return
         end
-        local ids, lines, total = {}, {}, 0
+        local ids, total, most = {}, 0, 0
         for k, b in ipairs(g.books) do
             ids[k] = b.id
             total = total + b.secs
-            lines[k] = "\u{2022} " .. tostring(b.title or "?") .. "  \u{2014}  " .. dur(b.secs)
+            most = math.max(most, b.secs)
         end
         local who = tostring(g.books[1].authors or ""):match("[^\n]*")
-        local function close() UIManager:close(dlg) end
-        local keep_buttons = {}
-        for _k, b in ipairs(g.books) do
-            keep_buttons[#keep_buttons + 1] = { { text = tostring(b.title or "?") .. "  \u{2014}  " .. dur(b.secs), callback = function()
-                UIManager:close(dlg)
-                UIManager:show(require("ui/widget/confirmbox"):new{
-                    text = T(_("Keep the reading of “%1” (%2) and delete the other copies' (%3)? This can't be undone."),
-                        b.title or "?", dur(b.secs), dur(total - b.secs)),
-                    ok_text = _("Delete the rest"),
-                    ok_callback = function()
-                        done(Data.joinCopies(b.id, ids, true) and T(_("Kept: %1."), b.title or "?") or _("The statistics couldn't be changed."))
-                    end,
-                    cancel_callback = function() i = i - 1 done() end,
-                })
-            end } }
-        end
-        local buttons = {
-            { { text = _("Merge their reading"), callback = function()
-                close()
-                done(Data.joinCopies(g.books[1].id, ids, false) and T(_("One book now: %1 read."), dur(total)) or _("The statistics couldn't be changed."))
-            end } },
-            { { text = _("Keep one copy's reading…"), callback = function()
-                close()
-                dlg = ButtonDialog:new{ title = _("Keep the reading of which copy? The others' is deleted."), title_align = "left",
-                    buttons = keep_buttons }
-                table.insert(keep_buttons, { { text = _("Back"), callback = function() close() i = i - 1 done() end } })
-                UIManager:show(dlg)
-            end } },
-            { { text = _("They're different books"), callback = function()
-                close()
-                no[g.sig] = true
-                Store.set("copies_no", no)
-                done()
-            end },
-              { text = manual and _("Skip") or _("Later"), callback = function()
-                close()
-                if manual then return done() end
-                Store.set("copies_later", os.date("%Y-%m-%d"))
-            end } },
+        local name = tostring(g.books[#g.books].title or "?"):gsub("%s*[:(%[].*", "")
+        local n = #g.books
+        local picking, picked = false, nil
+        card = Note:new{
+            cap = _("Reading statistics"), modal = true,
+            ch = S(34) + S(22) + S(30) + S(56) + S(34) + n * ROW + S(84) + KEY + S(14) + KEY + S(30),
+            draw = function(self, bb, x, y, w)
+                local c = self.card
+                Look.label(bb, picking and _("Keep which copy's reading?") or T(_("One book, %1 copies?"), n), x, y, w, S(22), 12, {})
+                y = y + S(30)
+                local _bw, h1 = big(bb, name, x, y, 30, nil, w)
+                y = y + h1 + S(4)
+                wrap(bb, who, serifI(16), x, y, w, 1, S(26))
+                y = y + S(40)
+                for k, b in ipairs(g.books) do
+                    local state = nil
+                    if picking then state = picked == k end
+                    copyRow(bb, b, x, y, w - Look.SHADOW_SMALL, most, state)
+                    if picking then
+                        table.insert(self.hits, { rect = Geom:new{ x = x, y = y, w = w, h = ROW - S(10) },
+                            fn = function() picked = k self:redraw() end })
+                    end
+                    y = y + ROW
+                end
+                y = y + S(6)
+                local note = picking
+                    and (picked and T(_("The other copies' %1 is deleted. This can't be undone."), dur(total - g.books[picked].secs))
+                        or _("Tap the copy whose reading stays."))
+                    or _("KOReader counts each file as its own book. Merged, Insights and Wrapped count them as one.")
+                wrap(bb, note, serifI(15), x, y, w, 2, S(24))
+                local ky = c.y + c.h - S(30) - KEY - S(14) - KEY
+                local gap = S(12)
+                local full = w - Look.SHADOW_SMALL
+                local function key(label, kx, kw, kyy, opts, fn)
+                    local r = Look.button(bb, kx, kyy, kw, KEY, label, opts)
+                    if fn and (not opts or opts.enabled ~= false) then table.insert(self.hits, { rect = r, fn = fn }) end
+                end
+                if picking then
+                    key(_("Delete the others"), x, full, ky, { size = 13, on = picked ~= nil, enabled = picked ~= nil }, function()
+                        local b = g.books[picked]
+                        nextOne(Data.joinCopies(b.id, ids, true) and T(_("Kept: %1."), b.title or "?") or _("The statistics couldn't be changed."))
+                    end)
+                    key(_("Back"), x, full, ky + KEY + S(14), { size = 13 }, function() picking, picked = false, nil self:redraw() end)
+                    return
+                end
+                key(_("Merge their reading") .. " ›", x, full, ky, { size = 13, on = true }, function()
+                    nextOne(Data.joinCopies(g.books[1].id, ids, false) and T(_("One book now: %1 read."), dur(total)) or _("The statistics couldn't be changed."))
+                end)
+                local kw = math.floor((full - 2 * gap) / 3)
+                local ky2 = ky + KEY + S(14)
+                key(_("Keep one…"), x, kw, ky2, { size = 12 }, function() picking = true self:redraw() end)
+                key(_("Not the same"), x + kw + gap, kw, ky2, { size = 12 }, function()
+                    no[g.sig] = true
+                    Store.set("copies_no", no)
+                    nextOne()
+                end)
+                key(manual and _("Skip") or _("Later"), x + 2 * (kw + gap), full - 2 * (kw + gap), ky2, { size = 12 }, function()
+                    if manual then return nextOne() end
+                    Store.set("copies_later", os.date("%Y-%m-%d"))
+                    UIManager:close(card) card = nil
+                end)
+            end,
         }
-        dlg = ButtonDialog:new{
-            title = T(_("Read as %1 copies of one book? (%2)"), #g.books, who) .. "\n\n" .. table.concat(lines, "\n")
-                .. "\n\n" .. _("KOReader counts each file as its own book. Merged, Insights and Wrapped count them as one."),
-            title_align = "left", buttons = buttons,
-        }
-        UIManager:show(dlg)
+        UIManager:show(card)
     end
     ask()
     return true
