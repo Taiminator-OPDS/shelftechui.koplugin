@@ -120,12 +120,35 @@ end
 -- migrate() deliberately still reads BUILTINS, not this: a v1 reader had ALL
 -- of them enabled, and rebuilding their list from the shipped subset would
 -- delete five shelves they were using.
+--
+-- ShelfTechUI ships the maintainer's own home instead: shelves by where a
+-- book stands for you -- Reading (started or not yet), Finished, For you
+-- (today's picks), Want to read (your Hardcover list, shown once you sign
+-- in there: its source hides itself till then). Ids "all" and "genres" are
+-- kept for the first two, so code that looks for Home still finds it.
 function TabModel.DEFAULTS()
-    local out = {}
-    for _i, t in ipairs(TabModel.BUILTINS()) do
-        if t.enabled ~= false then out[#out + 1] = t end
-    end
-    return out
+    local finished = { kind = "library" }
+    pcall(function()
+        if require("device"):isKindle() then
+            finished = { kind = "stui_multi", parts = { { kind = "library" }, { kind = "kindle" } } }
+        end
+    end)
+    return {
+        { id = "all", label = "\u{ECD9} " .. tr("Reading"), source = { kind = "library" },
+          filter = { statuses = { reading = true, unread = true } },
+          sort_priority = { { key = "percent_read", reverse = true }, { key = "last_opened", reverse = true },
+                            { key = "filename", reverse = false } },
+          view_mode = "auto", view_level2 = "covers", group_display = "stack", series_boxes = true,
+          cover_text = "title", spine_face_out = { favorites = true, reading = true }, enabled = true },
+        { id = "genres", label = "\u{F02D} " .. tr("Finished"), source = finished,
+          filter = { statuses = { finished = true } },
+          sort_priority = { { key = "title", reverse = false } },
+          group_display = "ribbon", series_boxes = true, enabled = true },
+        { id = "stui_foryou", label = "\u{ECDA} " .. tr("For you"), source = { kind = "stui_online", which = "daily" },
+          filter = {}, sort_priority = {}, group_display = "stack", view_level2 = "covers", enabled = true },
+        { id = "stui_hcwant", label = "\u{E7BB} " .. tr("Want to read"), source = { kind = "stui_hcwant" },
+          filter = {}, sort_priority = {}, view_mode = "covers", enabled = true },
+    }
 end
 
 -- migrate(): if the legacy disabled-set exists, apply it to a fresh defaults

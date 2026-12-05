@@ -1548,20 +1548,28 @@ function M.settings()
     local function build()
         local u = HC.user()
         items = {
-            { text = HC.signedIn() and T(_("Signed in as %1"), u and (u.name or u.username) or "?") or _("Not signed in"),
+            -- (your page there -- profile, the readers you follow, your
+            -- goal -- now that its shelves and books are home's)
+            { text = HC.signedIn() and T(_("Your Hardcover page (%1)…"), u and (u.name or u.username) or "?") or _("Sign in to Hardcover…"),
                 callback = function() M.open() end },
             { text = T(_("Shelve books as you read them: %1"), yesno("auto_status", true)), callback = function()
                 HC.set("auto_status", not HC.get("auto_status", true)) M.settings() end },
             { text = T(_("Send how far along you are: %1"), yesno("auto_progress", true)), callback = function()
                 HC.set("auto_progress", not HC.get("auto_progress", true)) M.settings() end },
-            { text = T(_("Ask for a rating at a book's end: %1"), yesno("ask_rating", true)), callback = function()
-                HC.set("ask_rating", not HC.get("ask_rating", true)) M.settings() end },
             { text = T(_("Quotes you share are: %1"), ({ _("Public"), _("For followers"), _("Private") })[HC.get("quote_privacy", 1)] or _("Public")),
                 callback = function() HC.set("quote_privacy", HC.get("quote_privacy", 1) % 3 + 1) M.settings() end },
             { text = T(_("Friends on home's covers: %1"), yesno("home_badges", true)), callback = function()
                 HC.set("home_badges", not HC.get("home_badges", true))
                 HC.links_gen = (HC.links_gen or 0) + 1
                 pcall(function() require("bos_home").refresh() end)
+                M.settings() end },
+            { text = T(_("Reading on Hardcover, on home's Reading shelf: %1"), yesno("reading_ghosts", true)), callback = function()
+                HC.set("reading_ghosts", not HC.get("reading_ghosts", true))
+                pcall(function() require("bos_home").refresh() end)
+                M.settings() end },
+            { text = T(_("What friends are reading, in For you: %1"), yesno("friends_picks", true)), callback = function()
+                HC.set("friends_picks", not HC.get("friends_picks", true))
+                pcall(function() require("lib/bookshelf_sources").changed("stui_online") end)
                 M.settings() end },
             { text = T(_("On Home, your books not on this device: %1"),
                 ({ reading_want = _("Reading and Want to read"), reading = _("Reading"), off = _("None") })[HC.get("library_ghosts", "off")] or _("None")),

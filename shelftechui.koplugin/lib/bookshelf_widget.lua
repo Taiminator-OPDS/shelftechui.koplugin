@@ -21992,6 +21992,13 @@ function BookshelfWidget:_commitBookStatus(book, status)
         ds:delSetting("last_page")
     end
     ds:flush()
+    -- the same shelf on Hardcover (a linked book; queued without Wi-Fi):
+    -- one status, wherever it's set
+    pcall(function()
+        local HC = require("bos_hardcover")
+        local to = ({ reading = 2, complete = 3, abandoned = 4 })[status]
+        if to and HC.signedIn() and HC.get("auto_status", true) then HC.status(book.filepath, to) end
+    end)
     Repo.invalidateProgressCache(book.filepath)
     Repo.invalidateBookCache("edit-status")
     local ok_bl, BookList = pcall(require, "ui/widget/booklist")

@@ -932,7 +932,7 @@ function Page.sections(plugin)
 
     local reading = { id = "stui_reading", name = _("Reading"), icon = "book.opened", items = { { heading = _("In a book") } } }
     pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"),
-        _("ShelfTechUI text sheet"), _("Glimpse") })
+        _("ShelfTechUI text sheet"), _("Glimpse"), _("A card at a book's end") })
     local reading_more = {}
     pick(reading_more, { _("Handles on a selection"), _("Compact selection menu"), _("Progress sync in the background") })
     table.insert(reading.items, moreOptions(reading_more))
@@ -1283,6 +1283,8 @@ function Page.items()
             _("When you've selected text, a small bar just under it (Highlight · Note · Copy · Look up · ⋯), clear of the handles; ⋯ shows the rest of the actions. Off: KOReader's highlight menu.")),
         toggle("highlight_handles", _("Handles on a selection"),
             _("When you've selected text, a handle at each end: drag one to take in more words, or fewer, before you highlight.")),
+        toggle("end_card", _("A card at a book's end"),
+            _("When you close a book you've finished: your stars for it (sent to Hardcover too, when you're signed in there), and what to read next -- the next in its series, or more by its author.")),
         toggle("kosync_background", _("Progress sync in the background"),
             _("KOReader's progress sync (KOSync) asks its server for your place when a book opens and sends it when the book closes, and the screen used to wait for the answer (2 s or more each time). With this on, it doesn't wait: the answer is used when it comes.")),
         {

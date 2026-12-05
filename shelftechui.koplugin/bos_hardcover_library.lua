@@ -185,13 +185,13 @@ end
 
 -- ---------------------------------------------------------------- which books
 
-local memo = { key = nil, list = nil }
+local memo = {}
 
 --- Your Hardcover books that aren't on this device (book tables), in the
 --- order Hardcover has them (latest first), Reading before Want to read.
-function M.books()
+function M.books(mode)
     local HC = hc()
-    local mode = M.mode()
+    mode = mode or M.mode()
     if not HC or mode == "off" or not HC.signedIn() then return {} end
     local mine = HC.mineCached()
     -- fresh in the background (home redraws when it's here)
@@ -202,7 +202,8 @@ function M.books()
         libgen = L and (tostring(L.gen) .. ":" .. #L.books)
     end)
     local key = table.concat({ mode, HC.mine_gen or 0, mine.at or 0, HC.links_gen or 0, libgen or "-" }, "|")
-    if memo.key == key then return memo.list end
+    memo[mode] = memo[mode] or {}
+    if memo[mode].key == key then return memo[mode].list end
     local linked = {}
     for file, link in pairs(HC.get("links") or {}) do
         if type(link) == "table" and link.id and exists(file) then linked[link.id] = true end
@@ -216,15 +217,15 @@ function M.books()
         end
     end
     for _i, b in ipairs(wanted) do reading[#reading + 1] = b end
-    memo.key, memo.list = key, reading
+    memo[mode].key, memo[mode].list = key, reading
     return reading
 end
 
 --- The same, as library records (fresh tables each time: a shelf frees what
 --- it painted).
-function M.records()
+function M.records(mode)
     local HC = hc()
-    local books = M.books()
+    local books = M.books(mode)
     if #books == 0 then return {} end
     local out, no_cover = {}, {}
     for _i, b in ipairs(books) do
@@ -232,6 +233,8 @@ function M.records()
         out[#out + 1] = {
             filepath = M.PREFIX .. tostring(b.id), title = b.title, authors = { b.author }, author = b.author,
             cover_image_path = coverFor(b, HC), is_remote = true, source_kind = M.SOURCE,
+            -- (for a shelf that keeps to a status: Reading takes these)
+            _status = b.status == 2 and "reading" or "unread",
             hardcover_rating = b.rating, hardcover_ratings_count = b.ratings, stui_hc_rating = b.rating and true or nil,
             stui_hc = b,
         }
@@ -335,24 +338,40 @@ end
 
 -- ---------------------------------------------------------------- on Home
 
-local function isHome(source, filter, opts)
-    if type(source) ~= "table" then return false end
-    if source.kind ~= "all" and source.kind ~= "library" then return false end
-    if source.id or source.drill then return false end
+--- Which of the faded books a library shelf takes: on one with no filter
+--- (Home), what Settings says (M.mode); on one that keeps to statuses and
+--- takes Reading, the books you're reading on Hardcover that aren't here
+--- (your Reading shelf is then the whole of what you're reading). nil: none.
+local function ghostsFor(source, filter, opts)
+    if type(source) ~= "table" then return nil end
+    if source.kind ~= "all" and source.kind ~= "library" then return nil end
+    if source.id or source.drill then return nil end
     if type(filter) == "table" and next(filter) ~= nil then
         local okF, Filter = pcall(require, "lib/bookshelf_filter")
-        if not okF or Filter.isActive(filter) then return false end
+        if not okF then return nil end
+        if not Filter.isActive(filter) then return M.mode() end
+        -- statuses only, Reading among them
+        for k, v in pairs(filter) do
+            if k ~= "statuses" and type(v) == "table" and next(v) ~= nil then return nil end
+        end
+        local HC = hc()
+        if filter.statuses and filter.statuses.reading and HC and HC.get("reading_ghosts", true) then
+            return "reading"
+        end
+        return nil
     end
-    if opts and opts.light_only then return false end
-    return true
+    -- (Home's light fetches -- spines, series boxes -- stay as they were)
+    if opts and opts.light_only then return nil end
+    return M.mode()
 end
 
 --- After Home's own books: the faded ones (its last page, and as many pages
 --- more as they need).
 function M.extend(Repo, source, filter, offset, limit, opts, page, total)
     if Repo.spine_light or type(page) ~= "table" or type(total) ~= "number" then return nil end
-    if not isHome(source, filter, opts) then return nil end
-    local ghosts = M.records()
+    local mode = ghostsFor(source, filter, opts)
+    if not mode or mode == "off" then return nil end
+    local ghosts = M.records(mode)
     if #ghosts == 0 then return nil end
     local off = offset or 0
     local lim = limit or (total + #ghosts)

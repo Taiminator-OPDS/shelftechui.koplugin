@@ -571,6 +571,19 @@ end
 
 function BookshelfOS:onCloseDocument()
     pcall(function() require("bos_hardcover_sync").closing(self.ui) end)
+    -- a book just finished: its card, once home is back (once per book)
+    pcall(function()
+        local ds = self.ui.doc_settings
+        local summary = ds and ds:readSetting("summary")
+        if not (type(summary) == "table" and summary.status == "complete") or ds:readSetting("stui_end_card") then return end
+        if require("bos_settings_store").get("end_card") == false then return end
+        ds:saveSetting("stui_end_card", true)
+        local file = self.ui.document.file
+        UIManager:scheduleIn(2, function()
+            local ok, err = pcall(function() require("bos_bookdetail").finished(file) end)
+            if not ok then logger.warn("ShelfTechUI: end-of-book card:", err) end
+        end)
+    end)
     if self.toolbar then self.toolbar:onCloseDocument() end
     pcall(function() require("bos_pins").detach(self.ui) end)
 end

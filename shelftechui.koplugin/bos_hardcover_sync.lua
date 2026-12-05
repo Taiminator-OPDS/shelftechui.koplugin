@@ -5,7 +5,8 @@ Hardcover while you read (as a Kindle keeps Goodreads up to date):
     Hardcover book it is: found by title and author, and only kept when
     that's certain; otherwise you choose in the book's Hardcover tab);
   * closing it sends how far along you are;
-  * finishing it moves it to Read and asks for your rating;
+  * finishing it moves it to Read (your rating: the card at its end,
+    bos_bookdetail.finished);
   * a highlighted passage can be shared as a quote ("Hardcover" in the
     highlight menu).
 
@@ -18,9 +19,7 @@ queue) and goes the next time the device is connected.
 --]]
 
 local UIManager = require("ui/uimanager")
-local logger = require("logger")
 local _ = require("gettext")
-local T = require("ffi/util").template
 
 local M = {}
 
@@ -101,30 +100,6 @@ function M.opened(ui)
     end)
 end
 
---- Your rating for a book just finished (asked once home is back).
-local function askRating(file)
-    local H = HC()
-    local link = H.linkFor(file)
-    if not (link and H.connected()) then return end
-    require("bos_hardcover_ui").rateDialog(T(_("Finished: %1\nYour rating on Hardcover"), link.title or ""), nil, function(v)
-        if not v or v <= 0 then return end
-        local function rate(entry_id)
-            H.rate(entry_id, v, link.id, function(entry, why)
-                notify(entry and _("Hardcover: rating saved") or (why or _("Hardcover didn't take the rating.")))
-            end)
-        end
-        local l = H.linkFor(file)
-        if l and l.entry and l.status == 3 then return rate(l.entry) end
-        H.setStatus(link.id, 3, function(entry, why)
-            if not entry then notify(why or _("Hardcover didn't take that.")) return end
-            local now = H.linkFor(file) or link
-            now.entry, now.status = entry.id, entry.status
-            H.setLink(file, now)
-            rate(entry.id)
-        end)
-    end)
-end
-
 function M.closing(ui)
     if not (ui and ui.document) then return end
     local H = HC()
@@ -138,15 +113,8 @@ function M.closing(ui)
         done = type(summary) == "table" and summary.status == "complete"
     end)
     if done then
-        if link.status ~= 3 and H.get("auto_status", true) then
-            H.status(file, 3)
-            if H.get("ask_rating", true) and H.connected() then
-                UIManager:scheduleIn(2.5, function()
-                    local ok, err = pcall(askRating, file)
-                    if not ok then logger.warn("ShelfTechUI: Hardcover rating:", err) end
-                end)
-            end
-        end
+        -- (your stars: the card at the book's end, bos_bookdetail.finished)
+        if link.status ~= 3 and H.get("auto_status", true) then H.status(file, 3) end
         return
     end
     if H.get("auto_progress", true) then

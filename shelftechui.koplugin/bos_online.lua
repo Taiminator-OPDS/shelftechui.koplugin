@@ -598,7 +598,41 @@ end
 local WHY = { hardcover = _("Picked on Hardcover"), series = _("Next in your series"),
     authors = _("By an author you finish"), genres = _("In genres you read") }
 function M.whyText(p)
-    return p and WHY[p.why] or nil
+    return p and (p.why_text or WHY[p.why]) or nil
+end
+
+--- What the readers you follow on Hardcover are reading now (not yours
+--- already), as picks: For you shows them after today's. Opening one is its
+--- Hardcover window.
+function M.friendsPicks(max)
+    local out = {}
+    pcall(function()
+        local HC = require("bos_hardcover")
+        if not (HC.signedIn() and HC.get("friends_picks", true)) then return end
+        pcall(HC.socialTouch, function()
+            pcall(function() require("lib/bookshelf_sources").changed("stui_online") end)
+        end)
+        local seen, covers = {}, {}
+        for _i, who in ipairs(HC.socialCached().people or {}) do
+            for _k, row in ipairs(who.reading or {}) do
+                local b = row.book
+                if b and b.id and not seen[b.id] and not M.owned({ title = b.title, author = b.author }) then
+                    seen[b.id] = true
+                    local name = (who.name and who.name ~= "" and who.name) or who.username or "?"
+                    out[#out + 1] = { key = "hcf:" .. tostring(b.id), title = b.title, author = b.author, year = b.year,
+                        online = true, hc = b, why = "friends", why_text = T(_("%1 is reading it"), name),
+                        cover_path = HC.coverPath(b) }
+                    if not out[#out].cover_path then covers[#covers + 1] = b end
+                    if #out >= (max or 6) then break end
+                end
+            end
+            if #out >= (max or 6) then break end
+        end
+        if #covers > 0 then pcall(HC.fetchCovers, covers, function()
+            pcall(function() require("lib/bookshelf_sources").changed("stui_online") end)
+        end, 6) end
+    end)
+    return out
 end
 
 function M.wantList() return Store.get("want_list") or {} end
@@ -683,17 +717,23 @@ function M.registerSource()
             end
             -- nothing fetched yet: one card on the first shelf saying how
             local first = not source or source.which == nil or source.which == "series" or source.which == "all" or source.which == "daily"
-            if #list == 0 and first and #M.rows() == 0 then
+            local friends = which == "daily" and M.friendsPicks(6) or {}
+            if #list == 0 and #friends == 0 and first and #M.rows() == 0 then
                 return { { filepath = "stuionline://_setup", title = _("Recommendations"),
                     authors = { _("Turn on Wi-Fi") }, author = _("Turn on Wi-Fi"), stui_setup = true } }, 1
             end
+            -- then what friends are reading (Hardcover), after today's picks
+            if which == "daily" then
+                list = { unpack(list) }
+                for _i, f in ipairs(friends) do list[#list + 1] = f end
+            end
             for i = (offset or 0) + 1, math.min(#list, (offset or 0) + (limit or 20)) do
                 local p = list[i]
-                local path = p.cover_i and (cacheDir() .. "/c" .. p.cover_i .. "M.jpg")
+                local path = p.cover_path or (p.cover_i and (cacheDir() .. "/c" .. p.cover_i .. "M.jpg"))
                 if path and lfs.attributes(path, "mode") ~= "file" then path = nil end
                 -- already on the device: its cover says so
                 local mine = M.owned(p)
-                local who = p.author
+                local who = p.why == "friends" and p.why_text or p.author
                 if mine then
                     path = path and M.badgedCover(path) or path
                     who = _("In library") .. (p.author and (" \u{00B7} " .. p.author) or "")
@@ -803,6 +843,10 @@ function M.showSheet(item)
     if mine and mine.filepath then
         local ok = pcall(function() if not require("bos_bookdetail").show(mine.filepath) then error("no window") end end)
         if ok then return end
+    end
+    if item.hc then
+        require("bos_hardcover_ui").openBook(item.hc)
+        return
     end
     require("bos_store").openBook(item)
 end

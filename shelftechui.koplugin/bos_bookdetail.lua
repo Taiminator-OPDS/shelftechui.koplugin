@@ -12,6 +12,9 @@ to it.
                               device (the store's, Hardcover's): its cover
                               as the banner, pills for what can be done,
                               About / Reviews / Quotes as tabs
+  M.finished(file)            the card at a book's end: your stars (kept here
+                              and sent to Hardcover), now on Finished, and
+                              what to read next
   M.status(b)                 one answer, wherever a book shows, to "is it
                               mine, how far am I, is it on Hardcover"
   M.html(text)                plain text as the window's HTML
@@ -365,6 +368,127 @@ function M.status(b)
         words[#words + 1] = st.hc_words
     end
     return st, #words > 0 and table.concat(words, "  \u{00B7}  ") or nil
+end
+
+-- ---------------------------------------------------------------- a book's end
+
+--- What to read after `book` (a bos_recs library book): the next in its
+--- series that's on the device; else nil, with the series' name and the
+--- number wanted, for looking elsewhere.
+local function nextAfter(file)
+    local L = require("bos_recs").library()
+    local me
+    for _i, b in ipairs(L and L.books or {}) do if b.filepath == file then me = b break end end
+    if not (me and me.series and me.series_num) then return nil, me end
+    local best
+    for _i, b in ipairs(L.books) do
+        if b.skey == me.skey and b.series_num and b.series_num > me.series_num
+                and (not best or b.series_num < best.series_num) then best = b end
+    end
+    return best, me
+end
+
+--- The card at a book's end (on home, once the book is closed): you finished
+--- it -- your stars (to the book and, when you're signed in, Hardcover) -- it
+--- now stands on Finished -- and what's next: the next in its series when
+--- it's here, else looking for it (the store), or more by its author.
+function M.finished(file)
+    local Page = require("bos_page")
+    local Look = require("bos_look")
+    local S = Look.S
+    local T = require("ffi/util").template
+    local _ = require("gettext")
+    local Repo = repo()
+    local rec = Repo.buildBook(file) or { filepath = file }
+    local title = rec.title or file:match("([^/]+)%.%w+$") or ""
+    local author = rec.authors and rec.authors[1] or rec.author
+    local nxt, me = nextAfter(file)
+    local HC
+    pcall(function() HC = require("bos_hardcover") if not HC.signedIn() then HC = nil end end)
+    local stars
+    pcall(function()
+        local DocSettings = require("docsettings")
+        local summary = DocSettings:open(file):readSetting("summary") or {}
+        stars = tonumber(summary.rating)
+    end)
+    local page
+    local function rate(v)
+        stars = v
+        pcall(function()
+            local DocSettings = require("docsettings")
+            local ds = DocSettings:open(file)
+            local summary = ds:readSetting("summary") or {}
+            summary.rating = v
+            ds:saveSetting("summary", summary)
+            ds:flush()
+            Repo.invalidateProgressCache(file)
+        end)
+        if HC then pcall(HC.rating, file, v, title, author) end
+        page:refresh("ui")
+    end
+    local function go(fn)
+        return function()
+            page:onClose()
+            UIManager:nextTick(function() pcall(fn) end)
+        end
+    end
+    local function draw(self, bb, y, w)
+        local x = self.pad
+        Page.wrap(bb, title, Look.serif(20, true), x, y, w, 2, S(30))
+        y = y + S(64)
+        if author then Look.label(bb, author, x, y - S(6), w, S(20), 11, { keep_case = true, color = Look.GRAY }) y = y + S(24) end
+        -- your stars
+        Look.label(bb, _("Your rating"), x, y + S(6), w, S(18), 9, {})
+        y = y + S(30)
+        local rects = Page.stars(bb, x, y, S(40), stars)
+        for i, r in ipairs(rects) do self:hit(r, function() rate(i) end) end
+        y = y + S(52)
+        Look.label(bb, HC and _("On your Finished shelf, here and on Hardcover") or _("On your Finished shelf"),
+            x, y, w, S(18), 9, { keep_case = true, color = Look.GRAY })
+        y = y + S(34)
+        bb:paintRect(x, y, w, Look.LINE, Look.INK)
+        y = y + S(16)
+        -- what's next
+        Look.label(bb, _("Next"), x, y, w, S(18), 9, {})
+        y = y + S(28)
+        local cw, ch = S(70), S(105)
+        local tx, tw = x + cw + S(18), w - cw - S(18)
+        local keys = {}
+        if nxt then
+            require("bos_cover").paint(bb, nxt.filepath, x, y, cw, ch)
+            Page.wrap(bb, nxt.title or "", Look.serif(14, true), tx, y, tw, 2, S(22))
+            Look.label(bb, T(_("%1, book %2 · on this device"), nxt.series or "", nxt.series_num), tx, y + S(48), tw, S(18), 9,
+                { keep_case = true, color = Look.GRAY })
+            keys[#keys + 1] = { _("Read it"), go(function() require("bos_shelf").open(nxt.filepath) end) }
+        elseif me and me.series then
+            Look.box(bb, x, y, cw, ch, { dashed = true })
+            Page.wrap(bb, T(_("%1, book %2"), me.series, (me.series_num or 0) + 1), Look.serif(14, true), tx, y, tw, 2, S(22))
+            Look.label(bb, _("Not on this device"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+            keys[#keys + 1] = { _("Find it"), go(function() require("bos_store").open{ query = me.series } end) }
+        else
+            Look.box(bb, x, y, cw, ch, { dashed = true })
+            Page.wrap(bb, author and T(_("More by %1"), author) or _("Something new"), Look.serif(14, true), tx, y, tw, 2, S(22))
+            Look.label(bb, _("In your libraries"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+        end
+        if author then
+            -- (the surname: the keys share one line)
+            keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):match("(%S+)$") or author)),
+                go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", "")) } end) }
+        end
+        keys[#keys + 1] = { _("Done"), function() page:onClose() end }
+        y = y + ch + S(24)
+        local kh, gap = S(48), S(10)
+        local kw = math.floor((w - gap * (#keys - 1)) / #keys)
+        for i, k in ipairs(keys) do
+            local kx = x + (i - 1) * (kw + gap)
+            Look.button(bb, kx, y, kw, kh, k[1], {})
+            self:hit(Geom:new{ x = kx, y = y, w = kw, h = kh }, k[2])
+        end
+        return y + kh
+    end
+    page = Page:new{ caption = _("Finished"), draw = draw, card = { h = S(540), radius = S(26) } }
+    page:show()
+    return page
 end
 
 return M
