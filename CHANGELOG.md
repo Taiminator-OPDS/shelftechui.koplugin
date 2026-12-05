@@ -2,6 +2,14 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.41.1
+
+- **Wrapped, the same on your phone**: the page the QR opens now draws exactly the cards your Kindle shows (same type, sizes and layout), and the Kindle draws them from the same numbers the QR carries.
+  - Books finished shows your latest six (+ how many more); the long haul up to three books; a marked line up to 160 characters.
+  - A new first card: the last three books you finished, over "My year in books" with your hours and books.
+- **Covers on the phone**: books whose file carries an ISBN get their exact cover; the others are still found by title and author.
+- The book of the year's stars no longer spill out of their box.
+
 ## 1.41.0
 
 - **Wrapped on your phone**
