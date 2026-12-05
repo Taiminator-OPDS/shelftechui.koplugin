@@ -2,6 +2,17 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.41.0
+
+- **Wrapped on your phone**
+  - The share card's QR now opens a page that draws every Wrapped card on the phone, covers included, ready to save or share. Nothing is sent from the Kindle and it needs no Wi-Fi there.
+  - A Wrapped key (a gift) at the right end of home's shelf tabs from 1 December to 9 January: black until you've opened your Wrapped, white after.
+  - The share card's QR fits above its words and keys, and there's a third key, **Hardcover**.
+- **Wrapped on Hardcover**
+  - Hardcover has no posts, so the Hardcover key puts your Wrapped up as a public note on your book of the year, with its link.
+  - The friends you follow who did the same show at the top of the Friends list ("Sam's year, wrapped"). Tap one and their year plays as a story on your Kindle.
+- **One book, many copies**: KOReader counts each file as its own book, so trying a few editions of one book splits its reading. When that happens, a card on home lists the copies with their reading time and asks you to merge their reading, keep one copy's (the others' is deleted), or leave them as they are. It only looks when a new book has been counted, never over a book. To check books you've already read, use Settings → Reading → Reading statistics → Books read as more than one copy. Your statistics are backed up beside them first.
+
 ## 1.40.1
 
 - Store and Hardcover book windows no longer run off the screen: the window fits itself again as its details, the source line and more pills, come in.
