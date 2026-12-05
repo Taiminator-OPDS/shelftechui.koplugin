@@ -897,6 +897,46 @@ function Store:filters(overrides)
     return f
 end
 
+--- Hardcover's rows, first on the front page when you're signed in there:
+--- what's popular this month, what's coming out, series many readers are
+--- in. Each fills in when its answer comes; a book opens its Hardcover
+--- window (Get looks for it in your libraries).
+local HC_ROWS = {
+    { id = "hc_trending", title = _("Trending on Hardcover"), fetch = "trending" },
+    { id = "hc_upcoming", title = _("Coming soon"), fetch = "upcoming" },
+    { id = "hc_series", title = _("Popular series"), fetch = "popularSeries" },
+}
+function Store:hardcoverRows()
+    local okH, HC = pcall(require, "bos_hardcover")
+    if not (okH and HC.signedIn()) then return end
+    local Online = require("bos_online")
+    for k, spec in ipairs(HC_ROWS) do
+        local okF = pcall(HC[spec.fetch], function(list)
+            if self.closed or type(list) ~= "table" or #list == 0 then return end
+            local books = {}
+            for _i, b in ipairs(list) do
+                local mine = Online.owned({ title = b.title, author = b.author })
+                books[#books + 1] = { title = b.series or b.title, author = b.author, year = b.year, hc = b,
+                    cover_path = HC.coverPath(b), owned = mine and mine.filepath or nil }
+            end
+            -- in their order, ahead of the store's own rows
+            local at = 1
+            for i, r in ipairs(self.rows or {}) do
+                if r.hc_order and r.hc_order < k then at = i + 1 end
+                if r.id == spec.id then table.remove(self.rows, i) break end
+            end
+            table.insert(self.rows, at, { id = spec.id, title = spec.title, books = books, hc_order = k })
+            HC.fetchCovers(list, function()
+                if self.closed then return end
+                for _i, bk in ipairs(books) do bk.cover_path = bk.cover_path or HC.coverPath(bk.hc) end
+                self:refreshCovers()
+            end, 10)
+            if self:view() and self:view().kind == "home" then self:redraw("ui") end
+        end)
+        if not okF then logger.warn("ShelfTechUI: Hardcover row", spec.id) end
+    end
+end
+
 function Store:homeData()
     local bd = bookdrop()
     local rows = {}
@@ -945,6 +985,7 @@ function Store:homeData()
             more = { title = _("Spanish books"), filters = { language = "es", content = "" } } })
     end
     self.rows = rows
+    self:hardcoverRows()
     self.categories = {
         { _("Fiction"), { content = "book_fiction", sort = "" } },
         { _("Non-fiction"), { content = "book_nonfiction", sort = "" } },
@@ -1197,6 +1238,8 @@ end
 
 function Store:openBook(book)
     self:hideKeyboard()
+    -- a book from Hardcover's rows: its Hardcover window
+    if book.hc and not book.owned then return require("bos_hardcover_ui").openBook(book.hc) end
     -- a book that's on the device already: your copy's own page
     local Detail = require("bos_bookdetail")
     local fp = book.owned or Detail.status(book.pick or book).fp

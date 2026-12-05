@@ -163,13 +163,21 @@ local CATALOGUE = {
         says = { home = _("The store: recommendations from what you read, shelves to browse, and search across your libraries.") },
     },
     {
-        -- Hardcover (bos_hardcover_ui): your shelves and your friends' reading
-        id = "hardcover", name = _("Hardcover"), glyph = "\u{F0C0}",
-        available = function() return true end,
-        home = { tap = function() require("bos_hardcover_ui").open() end },
-        qs = { tap = function() require("bos_hardcover_ui").open() end, closes = true },
-        says = { home = _("Hardcover: your shelves, what your friends are reading, and what's popular."),
-                 qs = _("Hardcover: your shelves, what your friends are reading, and what's popular.") },
+        -- the readers you follow on Hardcover (bos_hardcover_ui.friends):
+        -- a list under the key, what each is reading; Find people first.
+        -- There once on Hardcover (signed in), not before.
+        id = "hardcover", name = _("Friends"), glyph = "\u{F0C0}",
+        available = function()
+            local ok, on = pcall(function() return require("bos_hardcover").signedIn() end)
+            return ok and on or false
+        end,
+        home = { tap = function(ctx) require("bos_hardcover_ui").friends(ctx and ctx.anchor) end },
+        qs = { tap = function() require("bos_hardcover_ui").friends() end, closes = true },
+        hold = { home = function() require("bos_hardcover_ui").findPeople() end,
+                 qs = function() require("bos_hardcover_ui").findPeople() end,
+                 name_home = _("find people"), name_qs = _("find people") },
+        says = { home = _("The readers you follow on Hardcover and what each is reading; one opens their library and figures."),
+                 qs = _("The readers you follow on Hardcover and what each is reading.") },
     },
     {
         id = "dictionary", name = _("Dictionary"), glyph = UI.GLYPH.dictionary,
@@ -611,7 +619,7 @@ end
 
 
 Controls.DEFAULTS = {
-    home = { "searchbar", "store", "light", "wifi", "settings" },
+    home = { "searchbar", "store", "hardcover", "light", "wifi", "settings" },
     qs = { "wifi", "night", "rotate", "refresh" },
 }
 
@@ -634,6 +642,19 @@ function Controls.ids(surface)
     if type(ids) ~= "table" then
         ids = {}
         for _i, id in ipairs(Controls.DEFAULTS[surface]) do table.insert(ids, id) end
+    elseif surface == "home" and not Store.get("friends_key_added") then
+        -- once (1.40): the Friends key, after the store's, on a bar set up
+        -- before there was one (it shows only when signed in to Hardcover)
+        Store.set("friends_key_added", true)
+        local has, at = false, #ids + 1
+        for i, id in ipairs(ids) do
+            if id == "hardcover" then has = true end
+            if id == "store" then at = i + 1 end
+        end
+        if not has then
+            table.insert(ids, math.min(at, #ids + 1), "hardcover")
+            Store.set(listKey(surface), ids)
+        end
     end
     return ids
 end

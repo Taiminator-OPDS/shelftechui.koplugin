@@ -9,7 +9,7 @@ It draws from what ShelfTechUI last fetched (bos_hardcover keeps it on the
 device), so it never waits on the network; when that's older than a quarter
 of an hour and Wi-Fi is on, it's fetched again in the background and the
 card redraws. A tap on a reader opens their page; a tap elsewhere, the
-Hardcover app's Friends tab.
+list of them (home's Friends key).
 
 Hardcover knows the page a reader is on, not the chapter: that's what's
 shown ("42% · page 130").
@@ -96,6 +96,6 @@ return {
                 if who.id == id then HUI.openProfile(who) return end
             end
         end
-        HUI.open(H.signedIn() and "friends" or nil)
+        if H.signedIn() then HUI.friends() else HUI.signIn() end
     end,
 }

@@ -924,9 +924,9 @@ function M.appMenu(here, items, settings, close, anchor)
         out[#out + 1] = { text = _("Store"), callback = go(function() require("bos_store").open() end) }
     end
     local hc_on = false
-    pcall(function() hc_on = require("bos_hardcover").get("tab_hidden") ~= true end)
-    if here ~= "hardcover" and hc_on then
-        out[#out + 1] = { text = "Hardcover", callback = go(function() require("bos_hardcover_ui").open() end) }
+    pcall(function() hc_on = require("bos_hardcover").signedIn() end)
+    if hc_on then
+        out[#out + 1] = { text = _("Friends on Hardcover"), callback = go(function() require("bos_hardcover_ui").friends() end) }
     end
     if first > 1 then out[first].separator_before = true end
     return M.openList(out, anchor, function() end)

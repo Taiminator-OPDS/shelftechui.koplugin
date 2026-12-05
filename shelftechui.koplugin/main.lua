@@ -396,7 +396,7 @@ function BookshelfOS:onDispatcherRegisterActions()
         category = "none", event = "StuiInsights", title = _("ShelfTechUI: Insights"), general = true,
     })
     Dispatcher:registerAction("stui_hardcover", {
-        category = "none", event = "StuiHardcover", title = _("ShelfTechUI: Hardcover"), general = true,
+        category = "none", event = "StuiHardcover", title = _("ShelfTechUI: Hardcover friends"), general = true,
     })
     Dispatcher:registerAction("stui_store", {
         category = "none", event = "StuiStore", title = _("ShelfTechUI: Store"), general = true,
@@ -525,7 +525,8 @@ function BookshelfOS:onStuiInsights()
 end
 
 function BookshelfOS:onStuiHardcover()
-    require("bos_hardcover_ui").open()
+    -- (no Hardcover app: the readers you follow, as home's key shows them)
+    require("bos_hardcover_ui").friends()
     return true
 end
 

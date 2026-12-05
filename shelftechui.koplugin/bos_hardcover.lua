@@ -770,6 +770,59 @@ function M.trending(cb)
     end)
 end
 
+--- Coming out soon: books not out yet that the most readers want, the
+--- store's "Upcoming" row.
+function M.upcoming(cb)
+    local hit = cached("upcoming", 6 * 3600)
+    if hit then return cb(hit) end
+    call([[query ($d: date!) {
+      books(where: {release_date: {_gt: $d}, users_count: {_gt: 0}}, order_by: {users_count: desc_nulls_last}, limit: 24) {
+        ]] .. BOOK .. [[ release_date
+      }
+    }]], { d = os.date("%Y-%m-%d") }, function(data, why)
+        if not data then return cb(nil, why) end
+        cb(remember("upcoming", data))
+    end, function(data)
+        local out = {}
+        for _i, b in ipairs(data.books or {}) do
+            local o = bookOf(b)
+            if o then o.release = type(b.release_date) == "string" and b.release_date or nil out[#out + 1] = o end
+        end
+        return out
+    end)
+end
+
+--- Series many readers are in: the first book of each (its series' name
+--- with it), most read first -- the store's "Popular series" row.
+function M.popularSeries(cb)
+    local hit = cached("series", 24 * 3600)
+    if hit then return cb(hit) end
+    call([[{
+      books(where: {book_series: {position: {_eq: 1}}}, order_by: {users_read_count: desc_nulls_last}, limit: 40) {
+        ]] .. BOOK .. [[
+        book_series(limit: 1) { position series { id name primary_books_count } }
+      }
+    }]], nil, function(data, why)
+        if not data then return cb(nil, why) end
+        cb(remember("series", data))
+    end, function(data)
+        local out, seen = {}, {}
+        for _i, b in ipairs(data.books or {}) do
+            local o = bookOf(b)
+            local bs = type(b.book_series) == "table" and b.book_series[1]
+            local sr = bs and type(bs.series) == "table" and bs.series
+            if o and sr and sr.id and not seen[sr.id] then
+                seen[sr.id] = true
+                o.series = sr.name
+                o.series_books = tonumber(sr.primary_books_count)
+                out[#out + 1] = o
+                if #out >= 24 then break end
+            end
+        end
+        return out
+    end)
+end
+
 -- ---------------------------------------------------------------- genres and moods
 
 -- What Hardcover's readers tag books with, by kind (a book's cached_tags:

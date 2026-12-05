@@ -10,11 +10,14 @@ of the summary you pull down on home; that panel's key opens this now).
   books and pages, this year, the average of your ratings, the year month
   by month, the last years, your ratings, the authors you read most
 
-[ME ▾] is a list: you, then the readers you follow on Hardcover. Picking one
-shows their figures from Hardcover (a reader's device statistics are theirs
-alone, so a friend's page has the Hardcover half only).
+[ME ▾] is a list: you, then the readers you follow on Hardcover, then Find
+people. A reader's page is theirs in the same order: their library first
+(reading now, finished lately; Follow), then their figures from Hardcover (a
+reader's device statistics are theirs alone). This is Hardcover's reader
+page: there's no app of its own (bos_hardcover_ui).
 
-  M.open(who)     who: nil (you) or { id, name } (a reader you follow)
+  M.open(who, at) who: nil (you) or { id, name, who } (any reader);
+                  at "hardcover": your page opens on its Hardcover half
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -127,14 +130,21 @@ local function drawHardcover(bb, x, y, w, bottom, st)
     end
 end
 
-function M.open(who)
+function M.open(who, at)
     if M.page and not M.page.closed then UIManager:close(M.page) end
-    local o = { who = who, pg = 1 }
+    local o = { who = who, pg = (at == "hardcover" and not who) and 2 or 1 }
     local page
     local function load()
         o.st, o.err = nil, nil
         local H = HC()
         if not H.signedIn() then return end
+        -- a reader: their library too (their page's first half)
+        if o.who then
+            o.reader = { who = o.who.who or { id = o.who.id, name = o.who.name } }
+            require("bos_hardcover_ui").loadReader(o.reader, function()
+                if not page.closed then page:refresh("ui") end
+            end)
+        end
         H.stats(o.who and o.who.id or nil, function(st, why)
             if page.closed then return end
             o.st, o.err = st, why
@@ -147,7 +157,7 @@ function M.open(who)
         if H.signedIn() then
             for _i, p in ipairs(H.socialCached().people or {}) do
                 items[#items + 1] = { text = p.name or p.username or "?", callback = function()
-                    o.who, o.pg = { id = p.id, name = p.name or p.username }, 1
+                    o.who, o.pg = { id = p.id, name = p.name or p.username, who = p }, 1
                     load()
                     page:refresh("ui")
                 end }
@@ -155,10 +165,13 @@ function M.open(who)
             if #items == 1 then
                 items[#items + 1] = { text = _("(the readers you follow on Hardcover show here)"), enabled = false, callback = function() end }
             end
+            items[#items + 1] = { text = _("Find people…"), separator_before = true, callback = function()
+                require("bos_hardcover_ui").findPeople()
+            end }
         else
             items[#items + 1] = { text = _("Sign in to Hardcover to see friends…"), callback = function()
                 UIManager:close(page)
-                require("bos_hardcover_ui").open()
+                require("bos_hardcover_ui").signIn()
             end }
         end
         UI.openList(items, rect)
@@ -181,8 +194,9 @@ function M.open(who)
             y = y + S(40) + Look.SHADOW_SMALL + S(14)
             local signed = HC().signedIn()
             local device = not o.who
-            -- you: two pages (this device; Hardcover). A friend: Hardcover.
-            local pages = (device and signed) and 2 or 1
+            -- you: two pages (this device; Hardcover). A reader: two too
+            -- (their library; their figures).
+            local pages = (device and not signed) and 1 or 2
             o.pg = math.max(1, math.min(pages, o.pg))
             o.pages = pages
             local foot = pages > 1 and S(50) or 0
@@ -197,6 +211,11 @@ function M.open(who)
                     o.widget:paintTo(bb, x, y)
                 else
                     Page.wrap(bb, _("Reading statistics are off: turn them on in Tools → Reading statistics."), Page.serif(15, false, true), x, y, w, 3, S(23), Look.GRAY)
+                end
+            elseif o.who and o.pg == 1 then
+                if o.reader then
+                    o.reader.bottom = bottom - foot
+                    require("bos_hardcover_ui").drawReader(self, bb, x, y, w, o.reader)
                 end
             else
                 Page.heading(bb, o.who and T(_("%1 on Hardcover"), o.who.name) or _("On Hardcover"), x, y, w)
@@ -214,7 +233,8 @@ function M.open(who)
                 if o.pg > 1 then self:hit(rp, function() o.pg = o.pg - 1 self:refresh("ui") end) end
                 local rn = Look.button(bb, x + w - kw2 - Look.SHADOW_SMALL, fy, kw2, fh, "\u{203A}", { size = 15, enabled = o.pg < pages })
                 if o.pg < pages then self:hit(rn, function() o.pg = o.pg + 1 self:refresh("ui") end) end
-                Look.label(bb, o.pg == 1 and _("This device") or _("Hardcover"), x + kw2, fy, w - 2 * kw2, fh, 11, { align = "center" })
+                local names = o.who and { _("Library"), _("Figures") } or { _("This device"), _("Hardcover") }
+                Look.label(bb, names[o.pg], x + kw2, fy, w - 2 * kw2, fh, 11, { align = "center" })
             end
         end,
         on_swipe = function(self, dir)
@@ -223,7 +243,10 @@ function M.open(who)
                 if o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui") else self:onClose() end
             end
         end,
-        on_close = function() M.page = nil end }
+        on_close = function()
+            M.page = nil
+            pcall(function() require("bos_hardcover_ui").freeImages() end)
+        end }
     M.page = page
     page:show()
     load()
