@@ -776,9 +776,12 @@ function Store:init()
     local key_w = self.bar_h
     self.field_x = self.pad + key_w + S(10)
     self.field_w = W - self.pad - self.field_x - key_w - S(10) - Look.SHADOW_SMALL
-    -- two keys beside the field: ☰ (the storefront, the store's settings)
-    -- and ⌂ home, at the top right as on every screen
-    self.field_w = self.field_w - key_w - S(10) - Look.SHADOW_SMALL
+    -- beside the field: ☰ (the store's settings, Manga…), and away from
+    -- the storefront ⌂, which takes the field's room back to it there
+    -- (Store:fitField)
+    self.field_one = self.field_w
+    self.field_two = self.field_w - key_w - S(10) - Look.SHADOW_SMALL
+    self.field_w = self.field_one
     self.input = InputText:new{
         text = "", hint = _("Search your books and the store"),
         -- (room on the right for the × that clears it)
@@ -1379,7 +1382,7 @@ function Store:bookSpec(v)
         pills[#pills + 1] = { label = "Hardcover", on_tap = closeThen(function() require("bos_hardcover_ui").openBook(hc) end) }
     end
     if b.author and b.author ~= "" then
-        local author = (b.author:gsub("%s*[,;&].*$", ""))
+        local author = (b.author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""))
         pills[#pills + 1] = { label = T(_("More by %1"), author),
             on_tap = closeThen(function() self:surface() self:openSearch(author) end) }
     end
@@ -1403,7 +1406,7 @@ function Store:askHardcover(v)
     if v.pick and v.pick.hc then return got(v.pick.hc) end
     local b = v.book
     if not (b and b.title and b.author and b.author ~= "") then return end
-    HC.match(b.title, (b.author:gsub("%s*[,;&].*$", "")), function(hb, sure)
+    HC.match(b.title, (b.author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")), function(hb, sure)
         if hb and sure then got(hb.id) end
     end)
 end
@@ -1684,7 +1687,18 @@ function Store:paintTo(bb, x, y)
     end
 end
 
+--- The field's width for what's on screen: two keys beside it away from the
+--- storefront (☰, and ⌂ back to the storefront), one on it (☰).
+function Store:fitField()
+    local w = (self:view().kind == "home") and self.field_one or self.field_two
+    if w == self.field_w then return end
+    self.field_w = w
+    self.input.width = w - S(40) - S(8) - S(40)
+    pcall(function() self.input:initTextBox(self.input:getText(), false) end)
+end
+
 function Store:paintBar(bb)
+    self:fitField()
     local W = self.dimen.w
     local y, h, pad = self.bar_y, self.bar_h, self.pad
     -- (× where Back leaves the store: the storefront, and the search screen
@@ -1713,17 +1727,18 @@ function Store:paintBar(bb)
         Look.label(bb, "\u{00D7}", cx, cy - S(1), d, d, 16, { align = "center", color = WHITE })
         self.clear_rect = Geom:new{ x = fx + fw - S(48), y = y - S(6), w = S(48) + S(6), h = h + S(12) }
     end
-    -- the keys on the right: ☰ (the storefront, settings), ⌂ home
+    -- the keys on the right: ☰ (the store's settings, Manga…); away from
+    -- the storefront, ⌂ back to it (× on the left leaves the store)
     local kx = fx + fw + Look.SHADOW_SMALL + S(10)
     local rm = glyphKey(bb, kx, y, h, h, UI.GLYPH.bars)
     self.cog_rect = Geom:new{ x = rm.x, y = rm.y, w = h, h = h }
-    self:hit(Geom:new{ x = rm.x - S(4), y = 0, w = h + S(8), h = y + h + S(10) }, function() self:settings() end)
+    local last = self:view().kind == "home"
+    self:hit(Geom:new{ x = rm.x - S(4), y = 0, w = last and (W - rm.x + S(4)) or (h + S(8)), h = y + h + S(10) },
+        function() self:settings() end)
+    if last then return end
     kx = kx + h + Look.SHADOW_SMALL + S(10)
     local rh = glyphKey(bb, kx, y, h, h, UI.GLYPH.home)
-    self:hit(Geom:new{ x = rh.x - S(4), y = 0, w = W - rh.x + S(4), h = y + h + S(10) }, function()
-        self:hideKeyboard()
-        require("bos_shelf").home()
-    end)
+    self:hit(Geom:new{ x = rh.x - S(4), y = 0, w = W - rh.x + S(4), h = y + h + S(10) }, function() self:toStorefront() end)
 end
 
 function Store:clear()
@@ -1742,10 +1757,6 @@ end
 function Store:settings()
     self:hideKeyboard()
     local items = {}
-    -- (the storefront: the store's first page, from a search)
-    if self:view().kind ~= "home" then
-        table.insert(items, { text = _("Storefront"), callback = function() self:toStorefront() end })
-    end
     local bd = bookdrop()
     if bd and bd.openManga then
         table.insert(items, { text = _("Manga"), callback = function() bd:openManga() end })

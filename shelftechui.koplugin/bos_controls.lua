@@ -619,7 +619,7 @@ end
 
 
 Controls.DEFAULTS = {
-    home = { "searchbar", "store", "hardcover", "light", "wifi", "settings" },
+    home = { "searchbar", "light", "wifi", "hardcover", "transfer" },
     qs = { "wifi", "night", "rotate", "refresh" },
 }
 

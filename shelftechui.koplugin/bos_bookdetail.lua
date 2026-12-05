@@ -472,8 +472,8 @@ function M.finished(file)
         end
         if author then
             -- (the surname: the keys share one line)
-            keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):match("(%S+)$") or author)),
-                go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", "")) } end) }
+            keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""):match("(%S+)$") or author)),
+                go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end) }
         end
         keys[#keys + 1] = { _("Done"), function() page:onClose() end }
         y = y + ch + S(24)

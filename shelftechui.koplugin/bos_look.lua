@@ -647,26 +647,28 @@ function L.rounded(widget, line, color)
     function widget:paintTo(bb, x, y)
         local sz = self:getSize()
         local rr = math.min(r, math.floor(math.min(sz.w, sz.h) / 2))
+        -- (what's under each corner, read from the real buffer: home paints
+        -- through a clipping stand-in, lib/bookshelf_clip_bb)
+        local src = require("lib/bookshelf_clip_bb").real(bb)
+        local corners = { { x, y }, { x + sz.w - rr, y }, { x, y + sz.h - rr }, { x + sz.w - rr, y + sz.h - rr } }
         local saved = {}
-        for i, c in ipairs{ { x, y }, { x + sz.w - rr, y }, { x, y + sz.h - rr }, { x + sz.w - rr, y + sz.h - rr } } do
-            saved[i] = { c[1], c[2], Blitbuffer.new(rr, rr, bb:getType()) }
-            saved[i][3]:blitFrom(bb, 0, 0, c[1], c[2], rr, rr)
+        for i, c in ipairs(corners) do
+            saved[i] = Blitbuffer.new(rr, rr, src:getType())
+            saved[i]:blitFrom(src, 0, 0, c[1], c[2], rr, rr)
         end
         paint(self, bb, x, y)
-        for i, c in ipairs(saved) do
-            -- the arc's centre, inside this corner square
-            local cx = (i % 2 == 1) and rr or 0
-            local cy = (i <= 2) and rr or 0
-            for py = 0, rr - 1 do
-                for px = 0, rr - 1 do
-                    local dx, dy = px + 0.5 - cx, py + 0.5 - cy
-                    if dx * dx + dy * dy > rr * rr then
-                        bb:setPixel(c[1] + px, c[2] + py, c[3]:getPixel(px, py))
-                    end
-                end
+        -- row by row, what lies outside the arc goes back
+        for j = 0, rr - 1 do
+            local dx = rr - math.floor(math.sqrt(math.max(0, rr * rr - (rr - j) * (rr - j))) + 0.5)
+            if dx > 0 then
+                local top, bot = j, rr - 1 - j
+                bb:blitFrom(saved[1], corners[1][1], corners[1][2] + top, 0, top, dx, 1)
+                bb:blitFrom(saved[2], corners[2][1] + rr - dx, corners[2][2] + top, rr - dx, top, dx, 1)
+                bb:blitFrom(saved[3], corners[3][1], corners[3][2] + bot, 0, bot, dx, 1)
+                bb:blitFrom(saved[4], corners[4][1] + rr - dx, corners[4][2] + bot, rr - dx, bot, dx, 1)
             end
-            c[3]:free()
         end
+        for _i, sb in ipairs(saved) do sb:free() end
         bb:paintBorder(x, y, sz.w, sz.h, line or L.LINE, color or th.ink, rr)
     end
     return widget
