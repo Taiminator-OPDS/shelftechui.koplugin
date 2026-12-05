@@ -122,9 +122,9 @@ end
 -- delete five shelves they were using.
 --
 -- ShelfTechUI ships the maintainer's own home instead: shelves by where a
--- book stands for you -- Reading (started or not yet), Finished, For you
--- (today's picks), Want to read (your Hardcover list, shown once you sign
--- in there: its source hides itself till then). Ids "all" and "genres" are
+-- book stands for you -- Reading (started or not yet, and once you sign in
+-- to Hardcover your Reading and Want to read there too, a WANT badge on
+-- those), Finished, For you (today's picks). Ids "all" and "genres" are
 -- kept for the first two, so code that looks for Home still finds it.
 function TabModel.DEFAULTS()
     local finished = { kind = "library" }
@@ -146,8 +146,6 @@ function TabModel.DEFAULTS()
           group_display = "ribbon", series_boxes = true, enabled = true },
         { id = "stui_foryou", label = "\u{ECDA} " .. tr("For you"), source = { kind = "stui_online", which = "daily" },
           filter = {}, sort_priority = {}, group_display = "stack", view_level2 = "covers", enabled = true },
-        { id = "stui_hcwant", label = "\u{E7BB} " .. tr("Want to read"), source = { kind = "stui_hcwant" },
-          filter = {}, sort_priority = {}, view_mode = "covers", enabled = true },
     }
 end
 

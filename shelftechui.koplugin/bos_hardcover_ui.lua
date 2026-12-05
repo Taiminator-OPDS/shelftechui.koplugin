@@ -231,9 +231,8 @@ function SignIn:signedIn()
     notify(T(_("Hardcover: signed in as %1"), u and (u.name or u.username) or "?"))
     self:onClose()
     -- recommendations (FOR YOU, the store) take Hardcover's from now on;
-    -- Want to read becomes a tab on home, the friends key shows
+    -- Reading takes your Hardcover shelves, the friends key shows
     pcall(function() require("bos_online").refreshInBackground(true) end)
-    pcall(function() require("bos_hardcover_library").seedTab() end)
     pcall(function() HC.socialTouch() HC.mineTouch() end)
     pcall(function() require("bos_home").refresh() end)
 end
