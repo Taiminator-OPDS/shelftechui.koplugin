@@ -21,7 +21,7 @@ Wrapped's numbers for one year, worked out from what is on the device:
     finished = { { fp, title, author, pages, started, finished, secs, rating } },
     pages, longest = { title, pages }, abandoned,
     long_haul = { { fp, title, author, started, finished, days } },
-    top = { fp, title, author, secs, days, rating, sitting = { secs, at } },
+    top = { fp, title, author, secs, days, rating, sitting = { secs, at }, isbn },
     authors = { { name, books, secs } }, genres = { { name, pct } },
     highlights, notes, words, quote = { text, title, author },
     most_marked = { title, n }, persona = { name, facts = { { label, text } } } }
@@ -161,6 +161,16 @@ end
 
 -- ---------------------------------------------------------------- the books
 
+-- The book's ISBN from its metadata (an EPUB's identifiers), when it has
+-- one: the phone finds its cover by it.
+local function isbnOf(props)
+    local ids = type(props) == "table" and tostring(props.identifiers or "") or ""
+    for raw in ids:gmatch("[%dXx][%d%-%sXx]+[%dXx]") do
+        local d = raw:gsub("[%-%s]", ""):upper()
+        if #d == 13 and d:match("^97[89]%d+$") or #d == 10 and d:match("^%d+X?$") then return d end
+    end
+end
+
 --- Each book of the library with a sidecar: finished (and when), rating,
 --- the year's highlights and notes, KOReader's md5 (to meet the statistics).
 local function fromSidecars(year)
@@ -180,7 +190,7 @@ local function fromSidecars(year)
                 genres = b.genres, status = summary.status, rating = tonumber(summary.rating),
                 modified = parseDate(summary.modified), md5 = ds:readSetting("partial_md5_checksum"),
                 pages = (ds:readSetting("doc_pages")) or (ds:readSetting("stats") or {}).pages,
-                highlights = 0,
+                highlights = 0, isbn = isbnOf(ds:readSetting("doc_props")),
             }
             for _j, a in ipairs(ds:readSetting("annotations") or {}) do
                 local when = parseDate(a.datetime)
@@ -342,12 +352,12 @@ function M.compute(year)
         if done and when and when >= y0 and when < y1 then
             local f = { fp = e.fp, title = e.title, author = e.author, series = e.series, pages = tonumber(e.pages),
                 started = id and st.first[id] or nil, finished = when, secs = id and st.by_book[id] or 0,
-                rating = e.rating, genres = e.genres }
+                rating = e.rating, genres = e.genres, isbn = e.isbn }
             table.insert(r.finished, f)
             r.pages = r.pages + (f.pages or 0)
             if f.started and f.started < y0 then
                 table.insert(r.long_haul, { fp = f.fp, title = f.title, author = f.author, started = f.started,
-                    finished = f.finished, days = math.floor((f.finished - f.started) / 86400 + 0.5) })
+                    finished = f.finished, days = math.floor((f.finished - f.started) / 86400 + 0.5), isbn = f.isbn })
             end
         elseif (e.status == "abandoned" or e.status == "on_hold") and when and when >= y0 and when < y1 then
             r.abandoned = r.abandoned + 1
@@ -372,7 +382,7 @@ function M.compute(year)
             fp = e and e.fp, title = (e and e.title) or (b and b.title) or "?",
             author = (e and e.author) or (b and b.authors), secs = top_secs, rating = e and e.rating,
             days = (fin and fin.started) and math.max(1, math.floor((fin.finished - fin.started) / 86400 + 0.5)) or nil,
-            sitting = st.sitting_by_book[top_id],
+            sitting = st.sitting_by_book[top_id], isbn = e and e.isbn,
         }
     end
     -- authors (by time) and genres (by time, from the library)
@@ -410,7 +420,7 @@ function M.compute(year)
     -- a line: one you wrote a note on, else from the book of the year, else
     -- the latest; short enough for a card
     local pick
-    local function fits(m) local n = #m.text return n >= 30 and n <= 240 end
+    local function fits(m) local n = #m.text return n >= 30 and n <= 160 end
     for _i, m in ipairs(sc.marks) do if m.note and m.note ~= "" and fits(m) and (not pick or m.at > pick.at) then pick = m end end
     if not pick and r.top and r.top.fp then
         for _i, m in ipairs(sc.marks) do if m.fp == r.top.fp and fits(m) and (not pick or #m.text > #pick.text) then pick = m end end

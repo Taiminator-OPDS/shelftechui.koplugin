@@ -98,8 +98,10 @@ end
 local function dateShort(t) return t and os.date("%d %b %Y", t):gsub("^0", "") or "" end
 
 local function cover(bb, b, x, y, w, h)
-    if b and b.fp then
-        require("bos_cover").paint(bb, b.fp, x, y, w, h, { shadow = Look.SHADOW_SMALL, title = b.title })
+    -- (no picture: the title in a box, as the phone draws it too)
+    local Cover = require("bos_cover")
+    if b and b.fp and Cover.get(b.fp, w - 2 * Look.LINE, h - 2 * Look.LINE) then
+        Cover.paint(bb, b.fp, x, y, w, h, { shadow = Look.SHADOW_SMALL, title = b.title })
     else
         Look.box(bb, x, y, w, h, { shadow = Look.SHADOW_SMALL })
         if b and b.title then
@@ -114,18 +116,57 @@ end
 --- year; c:hit(rect, fn) for a button). x, y, w, h: the card's body.
 local CARDS = {}
 
+-- A star, filled: row by row (the same shape the phone draws).
+local function star(bb, cx, cy, R, color)
+    local pts = {}
+    for k = 0, 9 do
+        local a = -math.pi / 2 + k * math.pi / 5
+        local rr = k % 2 == 0 and R or R * 0.45
+        pts[#pts + 1] = { cx + rr * math.cos(a), cy + rr * math.sin(a) }
+    end
+    for yy = math.floor(cy - R), math.ceil(cy + R) do
+        local xs = {}
+        for k = 1, 10 do
+            local p, q = pts[k], pts[k % 10 + 1]
+            if (p[2] <= yy + 0.5) ~= (q[2] <= yy + 0.5) then
+                xs[#xs + 1] = p[1] + (yy + 0.5 - p[2]) * (q[1] - p[1]) / (q[2] - p[2])
+            end
+        end
+        table.sort(xs)
+        for k = 1, #xs - 1, 2 do
+            local x0 = math.floor(xs[k] + 0.5)
+            bb:paintRect(x0, yy, math.max(0, math.floor(xs[k + 1] + 0.5) - x0), 1, color or BLACK)
+        end
+    end
+end
+local function stars(bb, n, x, y, size)
+    for k = 0, n - 1 do star(bb, x + size / 2 + k * size * 1.1, y + size / 2, size / 2) end
+end
+
 function CARDS.cover(c, bb, x, y, w, h)
     local r = c.r
-    local cy = y + math.floor(h * 0.18)
-    Look.stripes(bb, x, cy, w, S(16))
-    cy = cy + S(34)
-    local _bw, bh = big(bb, tostring(r.year), x - S(4), cy, 96)
-    cy = cy + bh + S(14)
-    Look.label(bb, r.friend and T(_("%1's year"), r.friend) or _("Your year"), x, cy, w, S(34), 24, { keep_case = r.friend and true or nil })
-    Look.label(bb, _("in books"), x, cy + S(36), w, S(34), 24, {})
-    cy = cy + S(90)
-    wrap(bb, _("What you read, when you read, and the book that stayed with you."), serifI(19), x, cy, math.floor(w * 0.85), 3, S(28))
-    Look.stripes(bb, x, y + math.floor(h * 0.82), w, S(16))
+    -- the three books finished last, fanned
+    local cw = math.floor(w * 0.30)
+    local ch = math.floor(cw * 1.5)
+    local fin, books = r.finished, {}
+    for i = #fin, math.max(1, #fin - 2), -1 do books[#books + 1] = fin[i] end
+    local spots = { { math.floor(w * 0.04), S(34) }, { w - cw - math.floor(w * 0.04), S(20) }, { math.floor((w - cw) / 2), S(56) } }
+    local order = #books == 3 and { 2, 3, 1 } or #books == 2 and { 1, 2 } or { 1 }
+    local place = #books == 3 and { 1, 2, 3 } or #books == 2 and { 1, 2 } or { 3 }
+    for k, i in ipairs(order) do
+        local b = books[i]
+        if b then
+            local sp = spots[place[k]]
+            cover(bb, b, x + sp[1], y + sp[2], cw, ch)
+        end
+    end
+    local cy = y + S(56) + ch + S(44)
+    if #books == 0 then cy = y + math.floor(h * 0.3) end
+    local title = r.friend and T(_("%1's %2"), r.friend, r.year) or T(_("My %1"), r.year)
+    cy = cy + wrap(bb, title .. "\n" .. _("in books"), Look.serif(44, true), x, cy, w, 4, S(64)) + S(20)
+    local n = r.finished_n or #r.finished
+    wrap(bb, T(_("%1 hours of reading"), hours(r.secs)), UI.face(21), x, cy, w, 1, S(32))
+    wrap(bb, T(n == 1 and _("%1 book finished") or _("%1 books finished"), n), UI.face(21), x, cy + S(38), w, 1, S(32))
 end
 
 function CARDS.time(c, bb, x, y, w, h)
@@ -202,8 +243,8 @@ function CARDS.long_haul(c, bb, x, y, w, h)
     Look.label(bb, _("The long haul"), x, cy, w, S(24), 14, {})
     cy = cy + S(32)
     local n = #r.long_haul
-    local first_year = os.date("*t", r.long_haul[1].started).year
-    for _i, b in ipairs(r.long_haul) do first_year = math.min(first_year, os.date("*t", b.started).year) end
+    local first_year = r.year
+    for _i, b in ipairs(r.long_haul) do if b.started then first_year = math.min(first_year, os.date("*t", b.started).year) end end
     local title = n == 1 and T(_("Started in %1, finished in %2."), first_year, r.year)
         or T(_("%1 books started before %2 and finished in it."), n, r.year)
     cy = cy + wrap(bb, title, tface(26, true), x, cy, w, 3, S(36)) + S(10)
@@ -218,7 +259,9 @@ function CARDS.long_haul(c, bb, x, y, w, h)
         local tw = w - (tx - x)
         local th = wrap(bb, b.title or "", tface(18, true), tx, cy + S(2), tw, 2, S(26))
         if b.author then wrap(bb, b.author, serifI(15), tx, cy + S(4) + th, tw, 1, S(22)) end
-        Look.label(bb, T(_("%1 → %2"), dateShort(b.started), dateShort(b.finished)), tx, cy + ch - S(46), tw, S(20), 11, { keep_case = true })
+        if b.started or b.finished then
+            Look.label(bb, T(_("%1 → %2"), dateShort(b.started), dateShort(b.finished)), tx, cy + ch - S(46), tw, S(20), 11, { keep_case = true })
+        end
         local bw2 = big(bb, T(_("%1 days"), b.days), tx, cy + ch - S(26), 16)
         cy = cy + ch + S(22)
     end
@@ -238,13 +281,17 @@ function CARDS.top(c, bb, x, y, w, h)
     cy = cy + S(16)
     local boxes = { { hours(t.secs) .. " h", _("with it") } }
     if t.days then table.insert(boxes, { tostring(t.days), t.days == 1 and _("day to finish") or _("days to finish") }) end
-    if t.rating and t.rating > 0 then table.insert(boxes, { string.rep("★", t.rating), _("your rating") }) end
+    if t.rating and t.rating > 0 then table.insert(boxes, { "", r.friend and _("their rating") or _("your rating"), stars = math.min(5, math.floor(t.rating + 0.5)) }) end
     local gap = S(12)
     local bw2 = math.floor((w - (#boxes - 1) * gap - Look.SHADOW_SMALL) / #boxes)
     for i, b in ipairs(boxes) do
         local bx = x + (i - 1) * (bw2 + gap)
         Look.box(bb, bx, cy, bw2, S(86), { shadow = Look.SHADOW_SMALL })
-        big(bb, b[1], bx + S(12), cy + S(8), 26, BLACK, bw2 - S(20))
+        if b.stars then
+            stars(bb, b.stars, bx + S(12), cy + S(16), math.min(S(24), math.floor((bw2 - S(24)) / 5.5)))
+        else
+            big(bb, b[1], bx + S(12), cy + S(8), 26, BLACK, bw2 - S(20))
+        end
         Look.label(bb, b[2], bx + S(12), cy + S(56), bw2 - S(20), S(20), 10, {})
     end
     cy = cy + S(86) + S(18)
@@ -475,8 +522,8 @@ function CARDS.share(c, bb, x, y, w, h)
     local box_h = q + S(40)
     Look.box(bb, x, cy, bw2, box_h, { shadow = Look.SHADOW })
     local qx, qy = x + math.floor((bw2 - q) / 2), cy + S(20)
-    if mode == "phone" then c.share_link = c.share_link or Share.link(c.r) end
-    local wdg = qrWidget(mode == "text" and Share.text(c.r) or c.share_link, q)
+    if mode == "phone" then c.share_link = c.share_link or Share.link(c.src or c.r) end
+    local wdg = qrWidget(mode == "text" and Share.text(c.src or c.r) or c.share_link, q)
     if wdg then wdg:paintTo(bb, qx, qy) end
     wrap(bb, line, serifI(16), x, cy + box_h + S(18), w, 3, S(26))
     -- keys: again | Hardcover | done
@@ -486,7 +533,7 @@ function CARDS.share(c, bb, x, y, w, h)
         local posted = Store.get("wrapped_posted_" .. c.r.year)
         keys[#keys + 1] = { posted and _("On Hardcover") or _("Hardcover"), not posted and function()
             UIManager:show(InfoMessage:new{ text = _("Sending to Hardcover…"), timeout = 2 })
-            HC.postWrapped(c.r.year, Share.link(c.r), c.r.top, function(ok, why)
+            HC.postWrapped(c.r.year, Share.link(c.src or c.r), (c.src or c.r).top, function(ok, why)
                 if ok then
                     Store.set("wrapped_posted_" .. c.r.year, true)
                     UIManager:show(InfoMessage:new{ text = _("On Hardcover: a note on your book of the year. Friends with ShelfTechUI see it under their friends key."), timeout = 5 })
@@ -696,8 +743,7 @@ function M.renderPicture(story)
     return writeCard(story, "summary", path) and path or nil
 end
 
---- Every card of the story (all but the share card), in order, as PNGs in
---- screenshots/wrapped-<year>/; returns { { name, path }, … }.
+--- The summary card as a picture, offered as the sleep screen.
 function M.savePicture(story)
     local path = M.renderPicture(story)
     if not path then
@@ -722,7 +768,9 @@ M._busy = false
 
 local function show(r)
     r.days_in_year = (os.date("*t").year == r.year) and tonumber(os.date("%j")) or 365
-    UIManager:show(Story:new{ r = r })
+    -- (drawn from what the link carries, so the phone's cards are these)
+    local Share = require("bos_wrapped_share")
+    UIManager:show(Story:new{ r = Share.toR(Share.payload(r), nil, r), src = r })
 end
 
 --- A friend's Wrapped (its link, from Hardcover), as a story.
