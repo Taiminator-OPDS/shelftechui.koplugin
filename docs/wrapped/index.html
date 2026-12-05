@@ -250,13 +250,15 @@
       g.font = "32px " + SANS; g.textAlign = "center"; g.fillText(MONTHS[i], bx + i * slot + slot / 2, by + bh + 20); g.textAlign = "left"; });
     let y = by + bh + 110;
     if (d.ph != null) y += text(g, "Most often around " + hourName(d.ph) + ".", PAD, y, "italic 48px " + SERIF, null, 64) + 14;
-    if (d.bd) text(g, "Your day: " + DAYS[d.bd - 1] + ".", PAD, y, "italic 48px " + SERIF, null, 64);
+    const bd = Array.isArray(d.bd) ? d.bd[0] : d.bd;
+    if (bd) text(g, "Your day: " + DAYS[bd - 1] + ".", PAD, y, "italic 48px " + SERIF, null, 64);
     cards.push(c); }
   // 8. reader type
   if (d.pe) { const [c, g] = card();
     g.font = "600 40px " + SANS; g.fillText("YOUR READER TYPE", PAD, 220);
     let y = 300 + text(g, d.pe[0], PAD, 300, "700 100px " + SERIF, null, 114, 3) + 50;
-    (d.pe[1] || []).forEach(f => { y += text(g, "— " + f, PAD, y, "44px " + SERIF, null, 58, 3) + 24; });
+    (d.pe[1] || []).forEach(f => { const t = Array.isArray(f) ? (f[0] ? f[0] + ": " : "") + f[1] : f;
+      y += text(g, "— " + t, PAD, y, "44px " + SERIF, null, 58, 3) + 24; });
     cards.push(c); }
   // 9. what you marked
   if (d.hi || d.no || d.wo || d.q) { const [c, g] = card();

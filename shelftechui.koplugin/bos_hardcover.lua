@@ -1326,6 +1326,52 @@ function M.quote(book_id, text, cb)
     end)
 end
 
+-- Hardcover has no posts: a Wrapped goes up as a journal note on your book
+-- of the year, carrying its link; friends' notes with such a link are theirs.
+local WRAPPED = "/shelftechui.koplugin/wrapped/#"
+
+--- Your Wrapped, to Hardcover: cb(true) | cb(nil, why).
+function M.postWrapped(year, link, top, cb)
+    local function post(book_id)
+        if not book_id then return cb(nil, _("Your book of the year isn't on Hardcover.")) end
+        call([[mutation ($o: ReadingJournalCreateType!) {
+          insert_reading_journal(object: $o) { errors id }
+        }]], { o = { book_id = book_id, event = "note", privacy_setting_id = 1,
+            entry = _("My year in books, wrapped") .. " (" .. year .. "): " .. link,
+            tags = setmetatable({}, { __jsontype = "array" }) } }, cb, function(data)
+            local r = data.insert_reading_journal
+            if not r or (type(r.errors) == "table" and #r.errors > 0) then return nil, "refused" end
+            return true
+        end)
+    end
+    local linked = top and top.fp and M.linkFor(top.fp)
+    if linked and linked.id then return post(linked.id) end
+    M.match(top and top.title, top and top.author, function(b) post(b and b.id) end)
+end
+
+--- The Wrapped of the readers you follow, the latest each: cb({ { who, link } }).
+function M.friendsWrapped(cb)
+    local kept = cached("wrapped", 3600)
+    if kept then return cb(kept) end
+    local ids, who = {}, {}
+    for _i, p in ipairs(M.socialCached().people or {}) do ids[#ids + 1] = p.id who[p.id] = p end
+    if #ids == 0 or not connected() then return cb({}) end
+    call([[query ($ids: [Int!], $m: String!) {
+      reading_journals(where: {user_id: {_in: $ids}, event: {_eq: "note"}, entry: {_ilike: $m}},
+        order_by: {created_at: desc}, limit: 40) { user_id entry }
+    }]], { ids = ids, m = "%" .. WRAPPED .. "%" }, function(list) cb(list and remember("wrapped", list) or {}) end, function(data)
+        local out, seen = {}, {}
+        for _i, j in ipairs(data.reading_journals or {}) do
+            local link = tostring(j.entry or ""):match("(https?://%S+" .. WRAPPED:gsub("%p", "%%%0") .. "%S+)")
+            if link and who[j.user_id] and not seen[j.user_id] then
+                seen[j.user_id] = true
+                out[#out + 1] = { who = who[j.user_id], link = link }
+            end
+        end
+        return out
+    end)
+end
+
 -- ---------------------------------------------------------------- your files
 
 local function norm(s)

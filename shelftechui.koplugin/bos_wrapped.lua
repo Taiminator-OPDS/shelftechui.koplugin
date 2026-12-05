@@ -119,7 +119,7 @@ function CARDS.cover(c, bb, x, y, w, h)
     cy = cy + S(34)
     local _bw, bh = big(bb, tostring(r.year), x - S(4), cy, 96)
     cy = cy + bh + S(14)
-    Look.label(bb, _("Your year"), x, cy, w, S(34), 24, {})
+    Look.label(bb, r.friend and T(_("%1's year"), r.friend) or _("Your year"), x, cy, w, S(34), 24, { keep_case = r.friend and true or nil })
     Look.label(bb, _("in books"), x, cy + S(36), w, S(34), 24, {})
     cy = cy + S(90)
     wrap(bb, _("What you read, when you read, and the book that stayed with you."), serifI(19), x, cy, math.floor(w * 0.85), 3, S(28))
@@ -165,13 +165,14 @@ end
 function CARDS.finished(c, bb, x, y, w, h)
     local r = c.r
     local cy = y + S(20)
-    local bw, bh = big(bb, tostring(#r.finished), x - S(2), cy, 76)
+    local count = r.finished_n or #r.finished
+    local bw, bh = big(bb, tostring(count), x - S(2), cy, 76)
     Look.label(bb, _("books"), x + bw + S(16), cy + S(14), S(260), S(30), 22, {})
     Look.label(bb, _("finished"), x + bw + S(16), cy + S(44), S(260), S(30), 22, {})
     cy = cy + bh + S(12)
     local line = T(_("%1 pages."), r.pages)
     if r.longest and r.longest.pages then line = line .. " " .. T(_("Your longest was %1, at %2."), r.longest.title, r.longest.pages) end
-    if #r.finished == 0 then line = _("Nothing finished yet this year: there's still time.") end
+    if count == 0 then line = _("Nothing finished yet this year: there's still time.") end
     cy = cy + wrap(bb, line, serifI(17), x, cy, w, 3, S(25)) + S(18)
     -- the wall
     local cols, gap = 6, S(10)
@@ -185,7 +186,7 @@ function CARDS.finished(c, bb, x, y, w, h)
         cover(bb, f, x + (k % cols) * (cw + gap), cy + math.floor(k / cols) * (ch + gap), cw, ch)
     end
     cy = cy + math.ceil(shown / cols) * (ch + gap) + S(6)
-    local more = #r.finished - shown
+    local more = count - shown
     local tail = {}
     if more > 0 then table.insert(tail, T(_("+ %1 more"), more)) end
     if r.abandoned > 0 then table.insert(tail, T(_("%1 set aside (we won't count them)"), r.abandoned)) end
@@ -263,7 +264,8 @@ function CARDS.authors(c, bb, x, y, w, h)
         big(bb, tostring(i), x, cy + (i == 1 and S(4) or S(4)), i == 1 and 32 or 22)
         local tx = x + S(56)
         wrap(bb, a.name, Look.serif(i == 1 and 24 or 18), tx, cy, w - S(56), 1, S(32))
-        Look.label(bb, T(a.books == 1 and _("%1 book · %2 h") or _("%1 books · %2 h"), a.books, hours(a.secs)),
+        Look.label(bb, a.secs and T(a.books == 1 and _("%1 book · %2 h") or _("%1 books · %2 h"), a.books, hours(a.secs))
+            or T(a.books == 1 and _("%1 book") or _("%1 books"), a.books),
             tx, cy + rh - S(26), w - S(56), S(20), 10, {})
         bb:paintRect(x, cy + rh, w, math.max(1, S(1.5)), Look.INK)
         cy = cy + rh + S(10)
@@ -324,7 +326,7 @@ function CARDS.habits(c, bb, x, y, w, h)
     end
     if r.streak and r.streak.n > 0 then
         stat(x + cw + gap, _("Longest streak"), T(r.streak.n == 1 and _("%1 day") or _("%1 days"), r.streak.n),
-            r.streak.n > 1 and (os.date("%d %b", r.streak.from):gsub("^0", "") .. " – " .. os.date("%d %b", r.streak.to):gsub("^0", "")) or "")
+            r.streak.n > 1 and r.streak.from and (os.date("%d %b", r.streak.from):gsub("^0", "") .. " – " .. os.date("%d %b", r.streak.to):gsub("^0", "")) or "")
     end
     cy = cy + S(120) + S(20)
     wrap(bb, T(_("You read on %1 days of the year."), r.days_read), serifI(17), x, cy, w, 2, S(25))
@@ -335,7 +337,7 @@ function CARDS.persona(c, bb, x, y, w, h)
     local p = r.persona
     -- inverted: white on black
     local cy = y + math.floor(h * 0.16)
-    Look.label(bb, _("You are"), x, cy, w, S(24), 14, { color = WHITE })
+    Look.label(bb, r.friend and T(_("%1 is"), r.friend) or _("You are"), x, cy, w, S(24), 14, { color = WHITE, keep_case = r.friend and true or nil })
     cy = cy + S(34)
     cy = cy + wrap(bb, p.name, tface(40, true), x, cy, w, 3, S(52), WHITE) + S(20)
     Look.stripes(bb, x, cy, w, S(14), WHITE)
@@ -385,7 +387,7 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
     local cell_h = S(78)
     local figs = {
         { _("Time read"), hours(r.secs) .. " h" },
-        { _("Books finished"), tostring(#r.finished) },
+        { _("Books finished"), tostring(r.finished_n or #r.finished) },
         { _("Top author"), r.authors[1] and r.authors[1].name or "—" },
         { _("Top genre"), r.genres[1] and r.genres[1].name or "—" },
         { _("Longest streak"), T(r.streak.n == 1 and _("%1 day") or _("%1 days"), r.streak.n) },
@@ -419,7 +421,7 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
         wrap(bb, r.top.title or "", Look.serif(19), tx, by + S(24), bw2 - (tx - x) - S(14), 2, S(26))
         Look.label(bb, r.persona.name, tx, by + book_h - S(48), bw2 - (tx - x) - S(14), S(18), 10, {})
     end
-    if for_picture then return end
+    if for_picture or r.friend then return end
     -- keys
     local ky = y + h - S(60)
     local gap = S(14)
@@ -430,9 +432,8 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
     c:hit(rect, function() c:go(#c.cards) end)
 end
 
--- The last card: a QR code for your phone. Pictures: the phone opens every
--- card from this device (same Wi-Fi), to save or share. Text: the
--- QR holds the year as text (no Wi-Fi needed).
+-- The last card: a QR code for your phone. Cards: the QR is a link that
+-- carries the year, and the phone draws the cards. Text: the year as text.
 local qr = {}
 local function qrWidget(text, size)
     if qr.text ~= text or qr.size ~= size then
@@ -461,34 +462,45 @@ function CARDS.share(c, bb, x, y, w, h)
     cy = cy + S(46) + S(22)
     -- the QR card (the cards' one is dense: it carries the whole year)
     local bw2 = w - Look.SHADOW
+    local line = mode == "text"
+        and _("Scan it with your phone's camera: your year as text, ready to paste anywhere.")
+        or _("Scan it with your phone's camera: your phone draws every card, to save or share. Nothing is sent from this device.")
+    local ky = y + h - S(60)
+    local line_h = wrap(nil, line, serifI(16), x, 0, w, 3, S(26))
     -- (as big as the card leaves room for: the words under it and the keys)
-    local room = (y + h - S(60) - S(16)) - cy - S(40) - S(18) - S(84)
-    local q = math.min(mode == "phone" and S(420) or S(330), bw2 - S(40), room)
+    local room = ky - S(20) - line_h - S(18) - cy - S(40)
+    local q = math.max(S(120), math.min(mode == "phone" and S(420) or S(330), bw2 - S(40), room))
     local box_h = q + S(40)
     Look.box(bb, x, cy, bw2, box_h, { shadow = Look.SHADOW })
     local qx, qy = x + math.floor((bw2 - q) / 2), cy + S(20)
-    local lines
-    if mode == "text" then
-        local wdg = qrWidget(Share.text(c.r), q)
-        if wdg then wdg:paintTo(bb, qx, qy) end
-        lines = { { _("Scan it with your phone's camera: your year as text, ready to paste anywhere."), serifI(17) } }
-    else
-        c.share_link = c.share_link or Share.link(c.r)
-        local wdg = qrWidget(c.share_link, q)
-        if wdg then wdg:paintTo(bb, qx, qy) end
-        lines = { { _("Scan it with your phone's camera: your phone draws every card, to save or share. Nothing is sent from this device, and it needs no Wi-Fi here."), serifI(16) } }
+    if mode == "phone" then c.share_link = c.share_link or Share.link(c.r) end
+    local wdg = qrWidget(mode == "text" and Share.text(c.r) or c.share_link, q)
+    if wdg then wdg:paintTo(bb, qx, qy) end
+    wrap(bb, line, serifI(16), x, cy + box_h + S(18), w, 3, S(26))
+    -- keys: again | Hardcover | done
+    local HC = require("bos_hardcover")
+    local keys = { { _("See it again"), function() c:go(1) end } }
+    if HC.signedIn() then
+        local posted = Store.get("wrapped_posted_" .. c.r.year)
+        keys[#keys + 1] = { posted and _("On Hardcover") or _("Hardcover"), not posted and function()
+            UIManager:show(InfoMessage:new{ text = _("Sending to Hardcover…"), timeout = 2 })
+            HC.postWrapped(c.r.year, Share.link(c.r), c.r.top, function(ok, why)
+                if ok then
+                    Store.set("wrapped_posted_" .. c.r.year, true)
+                    UIManager:show(InfoMessage:new{ text = _("On Hardcover: a note on your book of the year. Friends with ShelfTechUI see it under their friends key."), timeout = 5 })
+                    c:go(c.i)
+                else
+                    UIManager:show(InfoMessage:new{ text = why or _("Hardcover didn't answer."), timeout = 4 })
+                end
+            end)
+        end, posted }
     end
-    cy = cy + box_h + S(18)
-    for _i, l in ipairs(lines) do
-        cy = cy + wrap(bb, l[1], l[2], x, cy, w, 3, S(26)) + S(8)
+    keys[#keys + 1] = { _("Done"), function() c:onClose() end }
+    local kw = math.floor((w - gap * (#keys - 1) - Look.SHADOW_SMALL) / #keys)
+    for i, k in ipairs(keys) do
+        rect = Look.button(bb, x + (i - 1) * (kw + gap), ky, kw, S(52), k[1], { size = #keys > 2 and 12 or 13, on = k[3] })
+        if k[2] then c:hit(rect, k[2]) end
     end
-    -- keys
-    local ky = y + h - S(60)
-    local kw = math.floor((w - gap - Look.SHADOW_SMALL) / 2)
-    rect = Look.button(bb, x, ky, kw, S(52), _("See it again"), { size = 13 })
-    c:hit(rect, function() c:go(1) end)
-    rect = Look.button(bb, x + kw + gap, ky, kw, S(52), _("Done"), { size = 13 })
-    c:hit(rect, function() c:onClose() end)
 end
 
 function CARDS.empty(c, bb, x, y, w, h)
@@ -522,7 +534,8 @@ function Story:init()
         table.insert(self.cards, "persona")
         if r.highlights > 0 or r.notes > 0 or (r.words or 0) > 0 then table.insert(self.cards, "highlights") end
         table.insert(self.cards, "summary")
-        table.insert(self.cards, "share")
+        -- (a friend's year: theirs to share, not yours)
+        if not r.friend then table.insert(self.cards, "share") end
     end
     self.i = 1
     local all = function() return self.dimen end
@@ -707,6 +720,18 @@ M._busy = false
 
 local function show(r)
     r.days_in_year = (os.date("*t").year == r.year) and tonumber(os.date("%j")) or 365
+    UIManager:show(Story:new{ r = r })
+end
+
+--- A friend's Wrapped (its link, from Hardcover), as a story.
+function M.openFriend(link, name)
+    local Share = require("bos_wrapped_share")
+    local d = Share.decode(link)
+    if not d then
+        return UIManager:show(InfoMessage:new{ text = _("This Wrapped couldn't be read."), timeout = 3 })
+    end
+    local r = Share.toR(d, name)
+    r.days_in_year = 365
     UIManager:show(Story:new{ r = r })
 end
 

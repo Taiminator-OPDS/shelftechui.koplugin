@@ -76,13 +76,17 @@ function M.payload(r)
     d.m = {}
     for i = 1, 12 do d.m[i] = hrs(r.months and r.months[i]) end
     if r.peak_hour then d.ph = r.peak_hour end
-    if r.busiest_day then d.bd = r.busiest_day.wday end
+    if r.hours then
+        d.hr = {}
+        for i = 1, 24 do d.hr[i] = hrs(r.hours[i]) end
+    end
+    if r.busiest_day then d.bd = { r.busiest_day.wday, math.floor((r.busiest_day.avg or 0) / 60 + 0.5) } end
     if r.longest and r.longest.title then d.lg = { cut(r.longest.title, 60), r.longest.pages } end
     if r.long_haul and r.long_haul[1] then
         local b = r.long_haul[1]
         d.lh = { cut(b.title, 60), b.days, cut(b.author, 30) }
     end
-    if r.top and r.top.title then d.t = { cut(r.top.title, 70), cut(r.top.author, 40), hrs(r.top.secs), r.top.rating } end
+    if r.top and r.top.title then d.t = { cut(r.top.title, 70), cut(r.top.author, 40), hrs(r.top.secs), r.top.rating, r.top.days } end
     d.a = {}
     for i = 1, math.min(3, #(r.authors or {})) do d.a[i] = { cut(r.authors[i].name, 40), r.authors[i].books } end
     d.g = {}
@@ -90,7 +94,7 @@ function M.payload(r)
     if r.quote and r.quote.text then d.q = { cut(r.quote.text, 90), cut(r.quote.title, 30) } end
     if r.persona then
         d.pe = { r.persona.name, {} }
-        for i, f in ipairs(r.persona.facts or {}) do if i <= 2 then d.pe[2][i] = cut(f.text or f.label, 70) end end
+        for i, f in ipairs(r.persona.facts or {}) do d.pe[2][i] = { cut(f[1], 16), cut(f[2], 60) } end
     end
     d.b = {}
     -- (the favourites card: the best rated first, three: the link stays
@@ -102,6 +106,64 @@ function M.payload(r)
     table.sort(fin, function(a, b) return (a.rating or 0) > (b.rating or 0) end)
     for i = 1, math.min(3, #fin) do d.b[i] = { cut(fin[i].title, 40), fin[i].rating, cut(fin[i].author, 24) } end
     return d
+end
+
+local B64I = {}
+for i = 1, #B64 do B64I[B64:byte(i)] = i - 1 end
+local function unbase64url(s)
+    local out, acc, bits = {}, 0, 0
+    for i = 1, #s do
+        local v = B64I[s:byte(i)]
+        if v then
+            acc, bits = acc * 64 + v, bits + 6
+            if bits >= 8 then
+                bits = bits - 8
+                local b = math.floor(acc / 2 ^ bits) % 256
+                out[#out + 1] = string.char(b)
+                acc = acc % 2 ^ bits
+            end
+        end
+    end
+    return table.concat(out)
+end
+
+--- A Wrapped link (a friend's, from Hardcover) back to its year; nil if
+--- it isn't one.
+function M.decode(link)
+    local kind, body = tostring(link or ""):match("/wrapped/#([zj])([%w%-_]+)")
+    if not kind then return nil end
+    local ok, d = pcall(function()
+        local raw = unbase64url(body)
+        if kind == "z" then raw = require("ffi/zlib").zlib_uncompress(raw, 65536) end
+        return require("rapidjson").decode(raw)
+    end)
+    return ok and type(d) == "table" and d.y and d or nil
+end
+
+--- A decoded year, as the cards draw it (what the link doesn't carry --
+--- every finished book, the long haul's dates -- is left out).
+function M.toR(d, name)
+    local function secs(h) return (tonumber(h) or 0) * 3600 end
+    local r = { year = d.y, friend = name, secs = secs(d.h), days_read = d.dr or 0, pages = d.p or 0,
+        highlights = d.hi or 0, notes = d.no or 0, words = d.wo or 0, abandoned = d.ab or 0,
+        streak = { n = d.st or 0 }, peak_hour = d.ph, months = {}, hours = {}, finished = {}, finished_n = d.f or 0,
+        long_haul = {}, authors = {}, genres = {} }
+    for i = 1, 12 do r.months[i] = secs(d.m and d.m[i]) end
+    for i = 1, 24 do r.hours[i] = secs(d.hr and d.hr[i]) end
+    if type(d.bd) == "table" then r.busiest_day = { wday = d.bd[1], avg = (d.bd[2] or 0) * 60 } end
+    if d.lg then r.longest = { title = d.lg[1], pages = d.lg[2] } end
+    if d.t then r.top = { title = d.t[1], author = d.t[2], secs = secs(d.t[3]), rating = d.t[4], days = d.t[5] } end
+    for i, a in ipairs(d.a or {}) do r.authors[i] = { name = a[1], books = a[2] } end
+    for i, g in ipairs(d.g or {}) do r.genres[i] = { name = g[1], pct = g[2] } end
+    for i, b in ipairs(d.b or {}) do r.finished[i] = { title = b[1], rating = b[2], author = b[3] } end
+    if d.q then r.quote = { text = d.q[1], title = d.q[2] } end
+    if d.pe then
+        r.persona = { name = d.pe[1], facts = {} }
+        for i, f in ipairs(d.pe[2] or {}) do
+            r.persona.facts[i] = type(f) == "table" and { f[1], f[2] } or { "", tostring(f) }
+        end
+    end
+    return r
 end
 
 --- The link the QR holds: the page, and the year after its # (zlib, then

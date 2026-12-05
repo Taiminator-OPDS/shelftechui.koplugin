@@ -442,7 +442,25 @@ function M.friends(anchor)
     if #people == 0 then
         items[#items + 1] = { text = _("The readers you follow show here."), enabled = false, separator_before = true, callback = function() end }
     end
-    UI.openList(items, anchor, function() end)
+    -- friends' Wrapped, like stories, on top (when Hardcover has any)
+    local menu
+    HC.friendsWrapped(function(list)
+        if #list == 0 then return end
+        items[1].separator_before = true
+        for i = #list, 1, -1 do
+            local w = list[i]
+            local name = w.who.name or w.who.username or "?"
+            table.insert(items, 1, { text = "\u{F06B}  " .. T(_("%1's year, wrapped"), name), callback = function()
+                require("bos_wrapped").openFriend(w.link, name)
+            end })
+        end
+        -- (an answer from the network: the list again, with them)
+        if menu and UIManager:isWidgetShown(menu) then
+            UIManager:close(menu)
+            menu = UI.openList(items, anchor, function() end)
+        end
+    end)
+    menu = UI.openList(items, anchor, function() end)
     -- (fresh for the next time)
     pcall(HC.socialTouch)
 end
