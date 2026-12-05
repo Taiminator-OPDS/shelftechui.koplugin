@@ -2,7 +2,8 @@
 Wrapped's sharing: your year on a phone, by a QR code.
 
   M.link(r)    a link to the project's Wrapped page with your year packed
-               into it (after the #): the phone draws every card itself --
+               into it (after the #): the phone draws every card itself,
+               covers too (looked up by title and author from the phone) --
                to save or share them -- with no Wi-Fi on this device and
                nothing sent from it
   M.text(r)    the year as a few lines of text (the Text QR)
@@ -77,7 +78,10 @@ function M.payload(r)
     if r.peak_hour then d.ph = r.peak_hour end
     if r.busiest_day then d.bd = r.busiest_day.wday end
     if r.longest and r.longest.title then d.lg = { cut(r.longest.title, 60), r.longest.pages } end
-    if r.long_haul and r.long_haul[1] then d.lh = { cut(r.long_haul[1].title, 60), r.long_haul[1].days } end
+    if r.long_haul and r.long_haul[1] then
+        local b = r.long_haul[1]
+        d.lh = { cut(b.title, 60), b.days, cut(b.author, 30) }
+    end
     if r.top and r.top.title then d.t = { cut(r.top.title, 70), cut(r.top.author, 40), hrs(r.top.secs), r.top.rating } end
     d.a = {}
     for i = 1, math.min(3, #(r.authors or {})) do d.a[i] = { cut(r.authors[i].name, 40), r.authors[i].books } end
@@ -89,12 +93,14 @@ function M.payload(r)
         for i, f in ipairs(r.persona.facts or {}) do if i <= 2 then d.pe[2][i] = cut(f.text or f.label, 70) end end
     end
     d.b = {}
-    -- (the shelf card: the titles only, the best rated first, three: the
-    -- link stays short enough for a QR code that scans at a glance)
+    -- (the favourites card: the best rated first, three: the link stays
+    -- short enough for a QR code that scans at a glance). Titles and
+    -- authors are how the page finds each book's cover (Open Library,
+    -- else Google Books), on the phone.
     local fin = {}
     for _i, b in ipairs(r.finished or {}) do fin[#fin + 1] = b end
     table.sort(fin, function(a, b) return (a.rating or 0) > (b.rating or 0) end)
-    for i = 1, math.min(3, #fin) do d.b[i] = { cut(fin[i].title, 40), fin[i].rating } end
+    for i = 1, math.min(3, #fin) do d.b[i] = { cut(fin[i].title, 40), fin[i].rating, cut(fin[i].author, 24) } end
     return d
 end
 

@@ -23,10 +23,10 @@
 <body>
 <header>
   <h1 id="title">My year in books</h1>
-  <p class="lead">Hold a card to save or share it, or use the keys below. Everything here was drawn on your phone from the link you scanned; nothing was sent anywhere.</p>
+  <p class="lead">Hold a card to save or share it, or use the keys below. Everything here was drawn on your phone from the link you scanned. Only the covers are fetched, by title and author, from Open Library or Google Books.</p>
 </header>
 <div class="keys"><button id="share" class="on">Share all</button><button id="save">Save all</button></div>
-<main id="cards"></main>
+<main id="cards"><p class="note" id="status">Drawing your year…</p></main>
 <p class="note">Wrapped with ShelfTechUI for KOReader</p>
 <script>
 (async function () {
@@ -123,11 +123,74 @@
   function hours(h) { return h >= 10 ? Math.round(h) : h; }
   function hourName(h) { const ap = h < 12 ? "am" : "pm"; const n = h % 12 || 12; return n + ap; }
 
+  // ---- covers: looked up on this phone by title and author (Open Library,
+  // else Google Books). A cover whose server doesn't allow it to be drawn
+  // into a picture (no CORS) is left out: the card is drawn without it.
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]); }
+  function loadImg(url) {
+    return new Promise(res => {
+      const img = new Image(); img.crossOrigin = "anonymous"; img.referrerPolicy = "no-referrer";
+      img.onload = () => {
+        if (img.naturalWidth < 20) return res(null);   // Open Library's 1x1 "no cover"
+        try { const t = document.createElement("canvas"); t.width = t.height = 1;
+              const tg = t.getContext("2d"); tg.drawImage(img, 0, 0, 1, 1); tg.getImageData(0, 0, 1, 1); res(img); }
+        catch (e) { res(null); }
+      };
+      img.onerror = () => res(null);
+      img.src = url;
+    });
+  }
+  async function openLibrary(title, author) {
+    const q = "https://openlibrary.org/search.json?limit=1&fields=cover_i&title=" + encodeURIComponent(title)
+      + (author ? "&author=" + encodeURIComponent(author) : "");
+    const j = await (await fetch(q)).json();
+    const id = j.docs && j.docs[0] && j.docs[0].cover_i;
+    return id ? loadImg("https://covers.openlibrary.org/b/id/" + id + "-L.jpg") : null;
+  }
+  async function googleBooks(title, author) {
+    const q = "https://www.googleapis.com/books/v1/volumes?maxResults=1&q=" + encodeURIComponent("intitle:" + title + (author ? " inauthor:" + author : ""));
+    const j = await (await fetch(q)).json();
+    let url = j.items && j.items[0] && j.items[0].volumeInfo.imageLinks && j.items[0].volumeInfo.imageLinks.thumbnail;
+    if (!url) return null;
+    return loadImg(url.replace("http://", "https://").replace("&edge=curl", "").replace("zoom=1", "zoom=2"));
+  }
+  const coverCache = {};
+  function cover(title, author) {
+    if (!title) return Promise.resolve(null);
+    const key = title + "|" + (author || "");
+    if (!coverCache[key]) coverCache[key] = withTimeout((async () => {
+      try { const a = await openLibrary(title, author); if (a) return a; } catch (e) {}
+      try { return await googleBooks(title, author); } catch (e) { return null; }
+    })(), 8000);
+    return coverCache[key];
+  }
+  function drawCover(g, img, x, y, w, h) {
+    // fitted into w x h (kept in proportion, centred at the bottom), with a
+    // rounded outline
+    if (!img) return null;
+    const s = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+    const cw = img.naturalWidth * s, ch = img.naturalHeight * s, cx = x + (w - cw) / 2, cy = y + h - ch;
+    g.save(); round(g, cx, cy, cw, ch, 14); g.clip(); g.drawImage(img, cx, cy, cw, ch); g.restore();
+    g.lineWidth = 4; g.strokeStyle = INK; round(g, cx, cy, cw, ch, 14); g.stroke();
+    return { x: cx, y: cy, w: cw, h: ch };
+  }
+  const favs = (d.b || []).map(b => cover(b[0], b[2]));
+  const [topC, lhC, ...favC] = await Promise.all([d.t ? cover(d.t[0], d.t[1]) : null, d.lh ? cover(d.lh[0], d.lh[2]) : null, ...favs]);
+  const fan = [topC, ...favC].filter(Boolean).slice(0, 4);
+
   const cards = [];
   // 1. the year
   { const [c, g] = card();
-    g.font = "700 150px " + SERIF; g.fillText("My " + d.y, PAD, 300); g.fillText("in books", PAD, 460);
-    let y = 760;
+    let y0 = 300;
+    if (fan.length) {
+      // the year's covers, fanned
+      const cw = 300, ch = 450, step = Math.min(200, (W - 2 * PAD - cw) / Math.max(1, fan.length - 1));
+      fan.forEach((img, i) => { g.save(); const x = PAD + i * step, y = 170 + (i % 2) * 30;
+        g.translate(x + cw / 2, y + ch / 2); g.rotate((i - (fan.length - 1) / 2) * 0.05); drawCover(g, img, -cw / 2, -ch / 2, cw, ch); g.restore(); });
+      y0 = 720;
+    }
+    g.font = "700 150px " + SERIF; g.fillText("My " + d.y, PAD, y0); g.fillText("in books", PAD, y0 + 160);
+    let y = fan.length ? y0 + 360 : 760;
     y += text(g, hours(d.h) + " hours of reading", PAD, y, "500 52px " + SANS);
     text(g, d.f + (d.f === 1 ? " book finished" : " books finished"), PAD, y + 20, "500 52px " + SANS);
     cards.push(c); }
@@ -146,13 +209,17 @@
   // 4. the long haul
   if (d.lh) { const [c, g] = card();
     g.font = "600 40px " + SANS; g.fillText("THE LONG HAUL", PAD, 220);
-    let y = 300 + text(g, d.lh[0], PAD, 300, "700 84px " + SERIF, null, 100, 4);
+    let y0 = 300;
+    if (lhC) { drawCover(g, lhC, PAD, 300, 380, 560); y0 = 920; }
+    let y = y0 + text(g, d.lh[0], PAD, y0, "700 84px " + SERIF, null, 100, lhC ? 2 : 4);
     text(g, "Finished at last, " + d.lh[1] + " days after you opened it.", PAD, y + 40, "italic 48px " + SERIF, null, 64, 3);
     cards.push(c); }
   // 5. book of the year
   if (d.t) { const [c, g] = card();
     g.font = "600 40px " + SANS; g.fillText("BOOK OF THE YEAR", PAD, 220);
-    let y = 300 + text(g, d.t[0], PAD, 300, "700 92px " + SERIF, null, 106, 4);
+    let y0 = 300;
+    if (topC) { const r = drawCover(g, topC, PAD, 290, W - 2 * PAD, 560); y0 = 900; }
+    let y = y0 + text(g, d.t[0], PAD, y0, "700 " + (topC ? 76 : 92) + "px " + SERIF, null, topC ? 88 : 106, topC ? 2 : 4);
     if (d.t[1]) y += text(g, d.t[1], PAD, y + 10, "italic 54px " + SERIF, null, 66, 2) + 10;
     y += 50; if (d.t[2]) { g.font = "500 46px " + SANS; g.fillText(hours(d.t[2]) + " hours with it", PAD, y); y += 70; }
     if (d.t[3]) { g.font = "64px " + SERIF; g.fillText(stars(d.t[3]), PAD, y); }
@@ -203,16 +270,27 @@
   // 10. the shelf
   if (d.b && d.b.length) { const [c, g] = card();
     g.font = "600 40px " + SANS; g.fillText("YOUR FAVOURITES", PAD, 200);
+    if (favC.some(Boolean)) {
+      // three covers in a row, the title and stars under each
+      const n = d.b.length, gap = 40, cw = (W - 2 * PAD - gap * (n - 1)) / n, ch = cw * 1.5;
+      d.b.forEach((b, i) => { const x = PAD + i * (cw + gap);
+        if (favC[i]) drawCover(g, favC[i], x, 300, cw, ch);
+        else { round(g, x, 300, cw, ch, 14); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); }
+        text(g, b[0], x, 300 + ch + 30, "600 40px " + SERIF, cw, 50, 3);
+        if (b[1]) { g.font = "38px " + SERIF; g.fillStyle = INK; g.fillText(stars(b[1]), x, 300 + ch + 190); } });
+      cards.push(c);
+    } else {
     let y = 300; const each = Math.min(150, Math.floor(820 / d.b.length));
     d.b.forEach(b => { g.font = "600 " + Math.round(Math.min(64, each * 0.5)) + "px " + SERIF;
       let t = b[0]; while (g.measureText(t).width > W - 2 * PAD && t.length > 4) t = t.slice(0, -2);
       if (t !== b[0]) t += "…"; g.fillText(t, PAD, y);
       if (b[1]) { g.font = "44px " + SERIF; g.fillText(stars(b[1]), PAD, y + 76); }
       y += each; });
-    cards.push(c); }
+    cards.push(c); } }
   // 11. the year on one page
   { const [c, g] = card();
     g.font = "700 96px " + SERIF; g.fillText(d.y, PAD, 170);
+    if (topC) drawCover(g, topC, W - PAD - 150, 110, 150, 200);
     const cells = [[hours(d.h), "hours"], [d.f, "books"], [d.p ? Number(d.p).toLocaleString() : "—", "pages"], [d.st || 0, "day streak"]];
     cells.forEach((cl, i) => { const x = PAD + (i % 2) * 460, y = 330 + Math.floor(i / 2) * 230;
       round(g, x, y, 420, 200, 26); g.lineWidth = 4; g.strokeStyle = INK; g.stroke();
@@ -227,6 +305,7 @@
   const blobs = await Promise.all(cards.map(c => new Promise(res => c.toBlob(res, "image/png"))));
   const files = blobs.map((b, i) => new File([b], "wrapped-" + d.y + "-" + String(i + 1).padStart(2, "0") + ".png", { type: "image/png" }));
   const main = document.getElementById("cards");
+  document.getElementById("status").remove();
   files.forEach(f => { const img = new Image(); img.src = URL.createObjectURL(f); img.alt = "Wrapped " + d.y + " card"; main.appendChild(img); });
 
   const share = document.getElementById("share"), save = document.getElementById("save");
