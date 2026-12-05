@@ -2,6 +2,33 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.40.0
+
+A big simplification: home, the store and Hardcover now work as one.
+
+- **Home**
+  - New installs start with shelves by where a book stands: Reading (started or not yet), Finished and For you. Dash and the layout chooser are gone; home is always the shelf.
+  - Reading also shows the books you're reading or want to read on Hardcover that aren't on this device, faded with GET. Books on your Hardcover Want to read list (yours or faded) carry a WANT badge. A separate Want to read tab from the last build is folded in.
+  - Changing a book's status on home (Reading, On hold, Finished) changes it on Hardcover too.
+  - For you also shows what the people you follow are reading.
+  - A Friends key on the top bar (once signed in to Hardcover): the people you follow and what each is reading, with Find people first. Hold it to find people. New installs get Light, Wi-Fi, Friends and Transfer as home keys.
+  - One rounded style: the shelf tabs, the series and folder trail (now rounded pills with › between them) and the welcome card follow the theme's corners, and the arrow under the book chip is gone. Retro has rounded outlines without hard shadows.
+- **Book window**
+  - Store and Hardcover books open in the same window as your own: the cover as a banner, pills for what you can do (Get or Read now, Want, Formats, your Hardcover shelf and stars, More by…), and About, Reviews and Quotes tabs.
+  - A tap outside the window closes it. Pills wrap to a second row instead of shrinking.
+  - The header shows just the cover, title, author and one reading line; the Edit tab groups its cards into Details, Reading data and File.
+- **End-of-book card**: when you close a book you've finished, rate it (saved on the book and sent to Hardcover), see it's on Finished, and get the next in its series or more by its author. Turn it off in Settings → Reading.
+- **Store**
+  - The front page opens on Trending on Hardcover, Coming soon and Popular series (when signed in to Hardcover). The "Recommended for you" row is gone (it's For you on home).
+  - One search: your books, then Hardcover's matches, then the store's.
+  - ⌂ on the right goes back to the store's front page; on the front page there's only × to leave. Storefront is out of the ☰ menu.
+  - Each pick says where it came from ("Next in your series", "Picked on Hardcover"…), and whether a book is on this device and how far you are reads the same everywhere.
+- **Insights** is one page: books read, this year, average rating, longest streak; the goal (Hardcover's when set) and the finish forecast; the days you read (tap for the calendar); month by month and when you read; books a year and ratings; most read authors. A **Sync** key sends this device's reading to Hardcover: finished books, progress, your stars, and (asked first) books Hardcover doesn't have from you yet.
+- **Hardcover** has no separate app any more: a reader's page is Insights for them (their library, then their figures, with Follow), signing in is a small card, and its settings are under Settings → Connect.
+- **Transfer**: the card grows to fit what's in it (a larger interface size spilled its sections over the edge), Port and start-up moved to its ⋯ menu, and its × is centred.
+- Settings: rarely changed options are under "More options".
+- Fixes: GET on faded covers fits its pill at any screen DPI; faded covers are made even before any Hardcover cover was downloaded; the shelf no longer falls back to slower full repaints after drawing the rounded tab strip.
+
 ## 1.39.0
 
 - Book window: the tabs and the keys swapped places.
