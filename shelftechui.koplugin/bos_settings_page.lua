@@ -625,17 +625,17 @@ local function summaryItems()
     local items = {
         toggle("summary_stats", _("Reading figures"),
             _("Today, the last 7 days, your streak and the books you've read this year, from KOReader's reading statistics. Tap them for Insights.")),
-        toggle("summary_badges", _("Time on each book"),
-            _("The time you've spent reading each recent book, beside its title.")),
+        toggle("summary_badges", _("Time on each cover"),
+            _("A small badge on each recent book with the time you've spent reading it.")),
         toggle("summary_words", _("Words to review"),
             _("The next word due in your vocabulary builder, with Got it and Forgot right there.")),
         { heading = _("Recent books") },
     }
-    for _i, n in ipairs{ 2, 3, 4 } do
+    for _i, n in ipairs{ 3, 4, 5, 6 } do
         table.insert(items, {
             text = T(_("%1 books"), n),
             radio = true,
-            checked_func = function() return (Store.get("summary_books") or 3) == n end,
+            checked_func = function() return (Store.get("summary_books") or 4) == n end,
             callback = function() Store.set("summary_books", n) end,
         })
     end

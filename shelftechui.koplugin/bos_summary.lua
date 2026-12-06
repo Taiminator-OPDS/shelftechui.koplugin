@@ -6,13 +6,10 @@ The reading summary (Bookshelf home): swipe down from the top of the shelf.
     █ 42 MIN │ 5 H 10 │ 6 DAYS │ 12             ›  █     ← your figures, white on
     █ TODAY  │ 7 DAYS │ STREAK │ THIS YEAR         █        black: tap for Insights
     ████████████████████████████████████████████████
-    ┌──────────────────────────────────────────────┐
-    │ ▣  Piranesi                            3H12  │     ← tap: open it
-    │    Susanna Clarke                            │
-    │    ━━━━━━━━━━━━━━━━━━━━━━━──────────          │     ← how far you are
-    ├──────────────────────────────────────────────┤
-    │ ▣  …                                         │
-    └──────────────────────────────────────────────┘
+    ┌──┐  ┌──┐  ┌──┐  ┌──┐                              ← the books you read last:
+    │░░│  │░░│  │▓▓│  │░░│                                 tap one to open it; each
+    │▓▓│  │▓▓│  │▓▓│  │░░│                                 solid up to how far you
+    └──┘  └──┘  └──┘  └──┘                                  are, washed out above
     ┌──────────────────────────────────────────────┐
     │ lugubrious                       ALL WORDS › │     ← the next word due, from
     │ …It is a lugubrious and melancholy sight…    │        KOReader's vocabulary
@@ -222,48 +219,56 @@ function Band:paintTo(bb, x, y)
     self:hit(Geom:new{ x = x, y = y, w = w, h = h }, self.on_tap)
 end
 
---- The books you read last, a row each: cover, title, author, time, how far.
-local Rows = Part:extend{ books = nil, on_open = nil }
-Rows.ROW = S(86)
+--- The books you read last, in one row: each cover in full up to how far
+--- you are, washed out above it (a book half read: its lower half solid).
+local Covers = Part:extend{ books = nil, on_open = nil }
+Covers.H = S(132)
 
-function Rows:paintTo(bb, x, y)
+function Covers:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
     self.hits = {}
+    bb:paintRect(x, y, self.width, self.height, WHITE)
+    local n = #self.books
+    local ch = Covers.H
+    local cw = math.floor(ch / 1.5)
     local sh = Look.SHADOW_SMALL
-    local w, rh = self.width - sh, Rows.ROW
-    Look.box(bb, x, y, w, self.height - sh - S(2), { shadow = sh })
+    -- spread across the panel, the first at its left edge
+    local gap = n > 1 and math.min(S(40), math.floor((self.width - sh - n * cw) / (n - 1))) or 0
     local badges = Store.get("summary_badges") ~= false
     for i, b in ipairs(self.books) do
-        local ry = y + S(4) + (i - 1) * rh
-        local cw = S(48)
-        local ch = math.floor(cw * 1.5)
-        local cx, cy = x + S(14), ry + math.floor((rh - ch) / 2)
+        local cx = x + (i - 1) * (cw + gap)
+        if sh > 0 then bb:paintRect(cx + sh, y + sh, cw, ch, UI.shadowGray()) end
+        local drawn = false
         if b.cover then
-            pcall(function()
+            drawn = pcall(function()
                 local scaled = b.cover:scale(cw, ch)
-                bb:blitFrom(scaled, cx, cy, 0, 0, cw, ch)
+                bb:blitFrom(scaled, cx, y, 0, 0, cw, ch)
                 scaled:free()
             end)
-        else
-            Look.stripes(bb, cx, cy, cw, ch)
+        end
+        if not drawn then
+            bb:paintRect(cx, y, cw, ch, WHITE)
+            Look.stripes(bb, cx, y, cw, ch)
+            require("bos_page").wrap(bb, titleOf(b), Look.serif(12, true), cx + S(6), y + S(8), cw - S(12), 4, S(18))
+        end
+        -- how far: solid below, washed out above, a hairline between
+        local pct = math.max(0, math.min(1, b.pct or 0))
+        local solid = math.floor(ch * pct + 0.5)
+        if solid < ch then
+            bb:lightenRect(cx, y, cw, ch - solid, 0.72)
+            if solid > 0 then bb:paintRect(cx, y + ch - solid - math.max(1, S(1)), cw, math.max(1, S(1)), BLACK) end
         end
         local t = UI.line()
-        bb:paintRect(cx, cy, cw, t, BLACK) bb:paintRect(cx, cy + ch - t, cw, t, BLACK)
-        bb:paintRect(cx, cy, t, ch, BLACK) bb:paintRect(cx + cw - t, cy, t, ch, BLACK)
-        local tx = cx + cw + S(16)
-        local tw = w - (tx - x) - S(16)
-        local time = badges and b.seconds and b.seconds > 0 and duration(b.seconds, true)
-        local Page = require("bos_page")
-        Page.wrap(bb, titleOf(b), Look.serif(18, true), tx, ry + S(10), tw - (time and S(110) or 0), 1, S(28))
-        if time then Look.label(bb, time, tx + tw - S(100), ry + S(12), S(100), S(22), 11, { align = "right" }) end
-        if b.author then Page.wrap(bb, b.author, Look.serif(13, false, true), tx, ry + S(38), tw, 1, S(20)) end
-        -- how far: a hairline, filled to it
-        local by = ry + rh - S(16)
-        bb:paintRect(tx, by + S(2), tw, math.max(1, S(1)), BLACK)
-        bb:paintRect(tx, by, math.floor(tw * math.max(0, math.min(1, b.pct or 0))), S(5), BLACK)
-        if i < #self.books then bb:paintRect(x + S(14), ry + rh, w - S(28), math.max(1, S(1)), Look.GRAY) end
+        bb:paintRect(cx, y, cw, t, BLACK) bb:paintRect(cx, y + ch - t, cw, t, BLACK)
+        bb:paintRect(cx, y, t, ch, BLACK) bb:paintRect(cx + cw - t, y, t, ch, BLACK)
+        if badges and b.seconds and b.seconds > 0 then
+            local text = duration(b.seconds, true)
+            local tw = Look.textWidth(Look.case(text), 9) + S(10)
+            Look.box(bb, cx + cw - tw - S(4), y + ch - S(22), tw, S(18), { fill = BLACK, border = 0 })
+            Look.label(bb, text, cx + cw - tw - S(4), y + ch - S(22), tw, S(18), 9, { align = "center", color = WHITE })
+        end
         local file = b.file
-        self:hit(Geom:new{ x = x, y = ry, w = w, h = rh }, function() self.on_open(file) end)
+        self:hit(Geom:new{ x = cx, y = y, w = cw, h = ch }, function() self.on_open(file) end)
     end
 end
 
@@ -383,7 +388,7 @@ function Summary:init()
         table.insert(rows, VerticalSpan:new{ width = S(14) })
     end
 
-    local n = math.min(4, Store.get("summary_books") or 3)
+    local n = math.min(6, Store.get("summary_books") or 4)
     local books = recentFiles(n)
     if #books > 0 then
         withDB(function(conn)
@@ -399,11 +404,10 @@ function Summary:init()
                 local ds = DocSettings:open(b.file)
                 b.pct = ds:readSetting("percent_finished")
                 local props = ds:readSetting("doc_props")
-                b.author = props and props.authors and tostring(props.authors):match("[^\n]+")
                 if props and props.title and props.title ~= "" then b.title = props.title end
             end)
         end
-        table.insert(rows, Rows:new{ width = w, height = #books * Rows.ROW + S(8) + Look.SHADOW_SMALL + S(2), books = books,
+        table.insert(rows, Covers:new{ width = w, height = Covers.H + Look.SHADOW_SMALL + S(2), books = books,
             on_open = function(file) panel:closeThen(function() panel.openBook(file) end) end })
         table.insert(rows, VerticalSpan:new{ width = S(14) })
     end
