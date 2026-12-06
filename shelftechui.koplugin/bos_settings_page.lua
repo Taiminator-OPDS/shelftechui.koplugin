@@ -624,17 +624,18 @@ end
 local function summaryItems()
     local items = {
         toggle("summary_stats", _("Reading figures"),
-            _("Today, the last 7 days, your streak and the books you've read this year, from KOReader's reading statistics.")),
-        toggle("summary_badges", _("Time on each cover"),
-            _("A small badge on each recent book with the time you've spent reading it.")),
+            _("Today, the last 7 days, your streak and the books you've read this year, from KOReader's reading statistics. Tap them for Insights.")),
+        toggle("summary_badges", _("Time on each book"),
+            _("The time you've spent reading each recent book, beside its title.")),
+        toggle("summary_words", _("Words to review"),
+            _("The next word due in your vocabulary builder, with Got it and Forgot right there.")),
         { heading = _("Recent books") },
     }
-    for _i, n in ipairs{ 3, 4, 5 } do
+    for _i, n in ipairs{ 2, 3, 4 } do
         table.insert(items, {
             text = T(_("%1 books"), n),
-            description = n == 3 and _("Bigger covers.") or (n == 5 and _("Smaller covers.") or nil),
             radio = true,
-            checked_func = function() return (Store.get("summary_books") or 4) == n end,
+            checked_func = function() return (Store.get("summary_books") or 3) == n end,
             callback = function() Store.set("summary_books", n) end,
         })
     end
@@ -1261,7 +1262,7 @@ function Page.items()
         },
         {
             text = _("Swipe down from any screen"),
-            description = _("A swipe down from the top edge of Settings, Hardcover, the store, Bookdrop and ShelfTechUI's other pages opens the same thing as on home (above); over a book's pages, what a swipe down in a book opens."),
+            description = _("A swipe down from the top edge of Settings, Hardcover, the store, Bookdrop and ShelfTechUI's other pages opens Quick Settings, with Return to last book at its end; over a book's pages, what a swipe down in a book opens."),
             checked_func = function() return Store.get("pulldown_everywhere") ~= false end,
             callback = function() Store.set("pulldown_everywhere", Store.get("pulldown_everywhere") == false and nil or false) end,
         },

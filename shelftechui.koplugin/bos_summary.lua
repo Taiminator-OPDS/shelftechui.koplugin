@@ -1,20 +1,30 @@
 --[[
 The reading summary (Bookshelf home): swipe down from the top of the shelf.
 
-    6:42 PM                                   82%  ⌔     ← Bookshelf's status line
-    42 min        5 h 10        6 days        12
-    TODAY         LAST 7 DAYS   STREAK        BOOKS THIS YEAR
+    6:42 PM                                   82%  ⌔     ← the status line
+    ████████████████████████████████████████████████
+    █ 42 MIN │ 5 H 10 │ 6 DAYS │ 12             ›  █     ← your figures, white on
+    █ TODAY  │ 7 DAYS │ STREAK │ THIS YEAR         █        black: tap for Insights
+    ████████████████████████████████████████████████
     RECENT
-    ┌────┐ ┌────┐ ┌────┐ ┌────┐
-    │    │ │    │ │    │ │    │      ← tap a cover to open the book
-    │3h12│ │ 48m│ │5h02│ │1h30│      ← time spent reading it
-    └────┘ └────┘ └────┘ └────┘
-    ─────────────────────────────
-    Insights                            ›
+    ┌──────────────────────────────────────────────┐
+    │ ▣  Piranesi                            3H12  │     ← tap: open it
+    │    Susanna Clarke                            │
+    │    ━━━━━━━━━━━━━━━━━━━━━━━──────────          │     ← how far you are
+    ├──────────────────────────────────────────────┤
+    │ ▣  …                                         │
+    └──────────────────────────────────────────────┘
+    WORDS · 1 OF 4 TO REVIEW                  ALL ›
+    ┌──────────────────────────────────────────────┐
+    │ lugubrious                                   │     ← the next word due, from
+    │ …It is a lugubrious and melancholy sight…    │        KOReader's vocabulary
+    │ MOBY-DICK                                    │        builder (bos_dict's Words)
+    │ LOOK UP              [ FORGOT ] [■ GOT IT ■] │
+    └──────────────────────────────────────────────┘
 
-Figures come from KOReader's reading statistics (statistics.sqlite3), read
-only; covers from Bookshelf (or KOReader's cover browser). Tap outside it,
-swipe up, or press Back to close.
+Figures from KOReader's reading statistics (statistics.sqlite3), read only;
+covers from Bookshelf (or KOReader's cover browser). Tap outside it, swipe
+up, or press Back to close.
 --]]
 
 local Device = require("device")
@@ -170,115 +180,145 @@ local function titleOf(entry)
     return (title:gsub("%.%w+$", ""))
 end
 
---- A row of covers with a time-read badge on each.
-local Shelf = InputContainer:extend{ width = nil, books = nil, on_open = nil }
+local Look = require("bos_look")
 
-function Shelf:init()
-    self.gap = S(14)
-    self.n = Store.get("summary_books") or 4
-    self.cover_w = math.floor((self.width - S(4) - (self.n - 1) * self.gap) / self.n)
-    self.cover_h = math.floor(self.cover_w * 1.5)
-    self.title_h = S(24)
-    self.height = self.cover_h + S(6) + self.title_h
-    self.f_badge, self.badge_bold = UI.boldFace(12)
-    self.f_title = UI.face(13)
-    self.f_cover, self.cover_bold = UI.boldFace(14)
-    self.badges = Store.get("summary_badges") ~= false
-    local range = function() return self.dimen end
+-- A part of the panel that draws its own keys: paintTo records each key's
+-- rect and what it does (self:hit), a tap runs the one under it.
+local Part = InputContainer:extend{ width = nil, height = nil }
+
+function Part:init()
     self.dimen = Geom:new{ w = self.width, h = self.height }
-    self.ges_events = { TapCover = { GestureRange:new{ ges = "tap", range = range } } }
+    local range = function() return self.dimen end
+    self.ges_events = { TapPart = { GestureRange:new{ ges = "tap", range = range } } }
 end
-
-function Shelf:getSize() return Geom:new{ w = self.width, h = self.height } end
-
-function Shelf:paintTo(bb, x, y)
-    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
-    local w, h = self.cover_w, self.cover_h
-    for i, b in ipairs(self.books) do
-        local cx = x + (i - 1) * (w + self.gap)
-        -- Bookshelf's cover look: an outline and a hard shadow
-        bb:paintRect(cx + S(4), y + S(4), w, h, UI.shadowGray())
-        local cover = b.cover
-        if cover then
-            local ok = pcall(function()
-                local scaled = cover:scale(w, h)
-                bb:blitFrom(scaled, cx, y, 0, 0, w, h)
-                scaled:free()
-            end)
-            if not ok then cover = nil end
-        end
-        if not cover then
-            -- no cover: a plain grey card with the title on it, as Bookshelf does
-            local grey = require("ffi/blitbuffer").COLOR_GRAY_E
-            bb:paintRect(cx, y, w, h, grey)
-            local TextBoxWidget = require("ui/widget/textboxwidget")
-            local tb = TextBoxWidget:new{ text = titleOf(b), face = self.f_cover, bold = self.cover_bold,
-                width = w - S(16), alignment = "center", bgcolor = grey }
-            local th = math.min(tb:getSize().h, h - S(44))
-            tb:paintTo(bb, cx + S(8), y + math.floor((h - S(30) - th) / 2))
-            tb:free()
-        end
-        -- outline
-        local t = UI.line()
-        bb:paintRect(cx, y, w, t, BLACK); bb:paintRect(cx, y + h - t, w, t, BLACK)
-        bb:paintRect(cx, y, t, h, BLACK); bb:paintRect(cx + w - t, y, t, h, BLACK)
-        -- time-read badge
-        if self.badges and b.seconds and b.seconds > 0 then
-            -- a square black tag in the corner, mono
-            local Look = require("bos_look")
-            local text = duration(b.seconds, true)
-            local tw = Look.textWidth(require("bos_look").case(text), 11)
-            local bw, bh = tw + S(12), S(20)
-            local bx, by = cx + w - bw - S(6), y + h - bh - S(6)
-            Look.box(bb, bx, by, bw, bh, { fill = BLACK, border = 0 })
-            Look.label(bb, text, bx, by, bw, bh, 11, { align = "center", color = WHITE })
-        end
-        if cover then
-            UI.drawText(bb, titleOf(b), self.f_title, cx, y + h + S(6), self.title_h, BLACK, w)
-        end
-        b._rect = Geom:new{ x = cx, y = y, w = w, h = self.height }
-    end
-end
-
-function Shelf:onTapCover(_, ges)
-    for _i, b in ipairs(self.books) do
-        if inside(ges.pos, b._rect) then
-            if self.on_open then self.on_open(b.file) end
-            return true
-        end
+function Part:getSize() return Geom:new{ w = self.width, h = self.height } end
+function Part:hit(rect, fn) table.insert(self.hits, { rect = rect, fn = fn }) end
+function Part:onTapPart(_, ges)
+    for i = #(self.hits or {}), 1, -1 do
+        local h = self.hits[i]
+        if inside(ges.pos, h.rect) then h.fn() return true end
     end
     return false
 end
-
--- ---------------------------------------------------------------------------
--- The figures row
--- ---------------------------------------------------------------------------
-
-local Figures = require("ui/widget/widget"):extend{ width = nil, items = nil }
-
-function Figures:init()
-    self.height = S(64)
-    self.f_num, self.num_bold = UI.boldFace(22)
-    self.f_label, self.label_bold = UI.boldFace(10)
+function Part:repaint()
+    UIManager:widgetRepaint(self, self.dimen.x, self.dimen.y)
+    UIManager:setDirty(nil, "ui", self.dimen)
 end
 
-function Figures:getSize() return Geom:new{ w = self.width, h = self.height } end
+--- Your figures, white on black; the band is the key to Insights.
+local Band = Part:extend{ items = nil, on_tap = nil }
 
-function Figures:paintTo(bb, x, y)
-    -- four square read-outs on hard shadows: the figure, and what it is
-    local Look = require("bos_look")
-    local n = #self.items
-    local gap = S(10)
+function Band:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
+    self.hits = {}
     local sh = Look.SHADOW_SMALL
-    local cw = math.floor((self.width - sh - (n - 1) * gap) / n)
-    local bh = self.height - sh - S(2)
+    local w, h = self.width - sh, self.height - sh - S(2)
+    Look.box(bb, x, y, w, h, { fill = BLACK, shadow = sh })
+    local cw = math.floor((w - S(46)) / #self.items)
     for i, it in ipairs(self.items) do
-        local cx = x + (i - 1) * (cw + gap)
-        Look.box(bb, cx, y, cw, bh, { shadow = sh })
-        Look.label(bb, it.value, cx + S(6), y + S(4), cw - S(12), S(32), 19, { align = "center" })
-        Look.label(bb, it.label, cx + S(4), y + S(34), cw - S(8), S(20), 9,
-            { align = "center", color = Look.GRAY })
+        local fx = x + (i - 1) * cw
+        Look.label(bb, it.value, fx, y + S(10), cw, S(32), 17, { align = "center", color = WHITE })
+        Look.label(bb, it.label, fx, y + S(42), cw, S(18), 8, { align = "center", color = WHITE })
+        if i > 1 then bb:paintRect(fx, y + S(14), math.max(1, S(1)), h - S(28), WHITE) end
     end
+    Look.label(bb, "\u{203A}", x + w - S(46), y, S(40), h, 22, { align = "center", color = WHITE })
+    self:hit(Geom:new{ x = x, y = y, w = w, h = h }, self.on_tap)
+end
+
+--- The books you read last, a row each: cover, title, author, time, how far.
+local Rows = Part:extend{ books = nil, on_open = nil }
+Rows.ROW = S(86)
+
+function Rows:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
+    self.hits = {}
+    local sh = Look.SHADOW_SMALL
+    local w, rh = self.width - sh, Rows.ROW
+    Look.box(bb, x, y, w, self.height - sh - S(2), { shadow = sh })
+    local badges = Store.get("summary_badges") ~= false
+    for i, b in ipairs(self.books) do
+        local ry = y + S(4) + (i - 1) * rh
+        local cw = S(48)
+        local ch = math.floor(cw * 1.5)
+        local cx, cy = x + S(14), ry + math.floor((rh - ch) / 2)
+        if b.cover then
+            pcall(function()
+                local scaled = b.cover:scale(cw, ch)
+                bb:blitFrom(scaled, cx, cy, 0, 0, cw, ch)
+                scaled:free()
+            end)
+        else
+            Look.stripes(bb, cx, cy, cw, ch)
+        end
+        local t = UI.line()
+        bb:paintRect(cx, cy, cw, t, BLACK) bb:paintRect(cx, cy + ch - t, cw, t, BLACK)
+        bb:paintRect(cx, cy, t, ch, BLACK) bb:paintRect(cx + cw - t, cy, t, ch, BLACK)
+        local tx = cx + cw + S(16)
+        local tw = w - (tx - x) - S(16)
+        local time = badges and b.seconds and b.seconds > 0 and duration(b.seconds, true)
+        local Page = require("bos_page")
+        Page.wrap(bb, titleOf(b), Look.serif(18, true), tx, ry + S(10), tw - (time and S(110) or 0), 1, S(28))
+        if time then Look.label(bb, time, tx + tw - S(100), ry + S(12), S(100), S(22), 11, { align = "right" }) end
+        if b.author then Page.wrap(bb, b.author, Look.serif(13, false, true), tx, ry + S(38), tw, 1, S(20)) end
+        -- how far: a hairline, filled to it
+        local by = ry + rh - S(16)
+        bb:paintRect(tx, by + S(2), tw, math.max(1, S(1)), BLACK)
+        bb:paintRect(tx, by, math.floor(tw * math.max(0, math.min(1, b.pct or 0))), S(5), BLACK)
+        if i < #self.books then bb:paintRect(x + S(14), ry + rh, w - S(28), math.max(1, S(1)), Look.GRAY) end
+        local file = b.file
+        self:hit(Geom:new{ x = x, y = ry, w = w, h = rh }, function() self.on_open(file) end)
+    end
+end
+
+--- The next word due, reviewed here: Look up, Forgot, Got it; then the next.
+local Words = Part:extend{ due = nil, panel = nil }
+Words.CARD = S(164)
+
+function Words:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
+    self.hits = {}
+    local Dict = require("bos_dict")
+    local Page = require("bos_page")
+    local sh = Look.SHADOW_SMALL
+    local w = self.width - sh
+    local n, i = #self.due, self.i or 1
+    local it = self.due[i]
+    bb:paintRect(x, y, self.width, self.height, WHITE)
+    Look.label(bb, it and T(_("Words · %1 of %2 to review"), i, n) or _("Words"), x, y, w - S(120), S(24), 11)
+    Look.label(bb, _("All") .. " \u{203A}", x + w - S(120), y, S(120), S(24), 11, { align = "right" })
+    local panel = self.panel
+    self:hit(Geom:new{ x = x + w - S(140), y = y - S(6), w = S(140), h = S(36) },
+        function() panel:closeThen(function() Dict.words() end) end)
+    local by = y + S(30)
+    local ch = Words.CARD
+    Look.box(bb, x, by, w, ch, { shadow = sh })
+    local ix, iw = x + S(16), w - S(32)
+    if not it then
+        Page.wrap(bb, T(_("All reviewed: %1 known, %2 to see again soon."), self.got or 0, self.forgot or 0),
+            Look.serif(19, false, true), ix, by + S(30), iw, 2, S(30))
+        return
+    end
+    Page.wrap(bb, it.word, Look.serif(26, true), ix, by + S(10), iw, 1, S(40))
+    local c = Dict.wordContext(it)
+    if c then Page.wrap(bb, c, Look.serif(15, false, true), ix, by + S(52), iw, 1, S(24)) end
+    if it.book then Look.label(bb, it.book, ix, by + S(80), iw, S(20), 9, { color = Look.GRAY }) end
+    local kh, kw = S(42), S(150)
+    local ky = by + ch - kh - S(14)
+    local function answer(got)
+        Dict.wordsData.answer(it, got)
+        if got then self.got = (self.got or 0) + 1 else self.forgot = (self.forgot or 0) + 1 end
+        self.i = i + 1
+        self:repaint()
+    end
+    self:hit(Look.button(bb, ix + iw - 2 * kw - S(10), ky, kw, kh, _("Forgot"), { size = 11 }), function()
+        answer(false)
+        panel:closeThen(function() Dict.lookUp(it.word) end)
+    end)
+    self:hit(Look.button(bb, ix + iw - kw, ky, kw, kh, _("Got it"), { size = 11, on = true }), function() answer(true) end)
+    Look.label(bb, _("Look up"), ix, ky, S(140), kh, 11, { color = Look.GRAY })
+    self:hit(Geom:new{ x = ix - S(8), y = ky, w = S(160), h = kh }, function()
+        panel:closeThen(function() Dict.lookUp(it.word) end)
+    end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -304,25 +344,26 @@ function Summary:init()
         table.insert(rows, VerticalSpan:new{ width = S(14) })
     end
 
+    local panel = self
     if Store.get("summary_stats") ~= false then
         local f = figures()
         if f then
-            table.insert(rows, Figures:new{ width = w, items = {
+            table.insert(rows, Band:new{ width = w, height = S(80) + Look.SHADOW_SMALL + S(2), items = {
                 { value = duration(f.today), label = _("Today") },
                 { value = duration(f.week), label = _("Last 7 days") },
                 { value = T(f.streak == 1 and _("%1 day") or _("%1 days"), f.streak), label = _("Streak") },
                 { value = tostring(f.books_year), label = _("Books this year") },
-            } })
+            }, on_tap = function() panel:closeThen(function() require("bos_insights_app").open() end) end })
         else
             table.insert(rows, UI.InfoRow:new{ width = w,
                 text = _("Reading statistics are off: turn them on in Tools → Reading statistics.") })
         end
-        table.insert(rows, VerticalSpan:new{ width = S(8) })
+        table.insert(rows, VerticalSpan:new{ width = S(14) })
     end
 
-    local n = Store.get("summary_books") or 4
+    local n = math.min(4, Store.get("summary_books") or 3)
     local books = recentFiles(n)
-    -- B1: when the book you're on will be finished, at your pace
+    -- when the book you're on will be finished, at your pace
     for _i, b in ipairs(books) do
         local fc = require("bos_reading").forecastFile(b.file)
         if fc then
@@ -340,22 +381,34 @@ function Summary:init()
                 b.seconds = ok and sec or nil
             end
         end)
-        for _i, b in ipairs(books) do b.cover = coverBB(b.file) end
+        local DocSettings = require("docsettings")
+        for _i, b in ipairs(books) do
+            b.cover = coverBB(b.file)
+            pcall(function()
+                local ds = DocSettings:open(b.file)
+                b.pct = ds:readSetting("percent_finished")
+                local props = ds:readSetting("doc_props")
+                b.author = props and props.authors and tostring(props.authors):match("[^\n]+")
+                if props and props.title and props.title ~= "" then b.title = props.title end
+            end)
+        end
         table.insert(rows, UI.MenuTitle:new{ width = w, text = _("Recent") })
         table.insert(rows, VerticalSpan:new{ width = S(4) })
-        local panel = self
-        table.insert(rows, Shelf:new{ width = w, books = books, on_open = function(file)
-            panel:closeThen(function() panel.openBook(file) end)
-        end })
-        table.insert(rows, VerticalSpan:new{ width = S(6) })
+        table.insert(rows, Rows:new{ width = w, height = #books * Rows.ROW + S(8) + Look.SHADOW_SMALL + S(2), books = books,
+            on_open = function(file) panel:closeThen(function() panel.openBook(file) end) end })
+        table.insert(rows, VerticalSpan:new{ width = S(14) })
     end
-    table.insert(rows, VerticalSpan:new{ width = S(8) })
-    -- Insights: your reading as a dashboard (an app of its own:
-    -- bos_insights_app; the calendar is a key on it)
-    local panel = self
-    table.insert(rows, UI.ButtonRow:new{ width = w, menu = self, text = _("Insights"),
-        callback = function() panel:closeThen(function() require("bos_insights_app").open() end) end })
-    table.insert(rows, VerticalSpan:new{ width = S(10) })
+    -- the words due (KOReader's vocabulary builder)
+    if Store.get("summary_words") ~= false then
+        local due = {}
+        local now = os.time()
+        for _i, it in ipairs(require("bos_dict").wordsData.all()) do if it.due <= now then due[#due + 1] = it end end
+        table.sort(due, function(a, b2) return a.due < b2.due end)
+        if #due > 0 then
+            table.insert(rows, Words:new{ width = w, height = S(30) + Words.CARD + Look.SHADOW_SMALL + S(2), due = due, panel = self })
+            table.insert(rows, VerticalSpan:new{ width = S(14) })
+        end
+    end
     self.rows = rows
     self[1] = rows
     self.panel_h = rows:getSize().h

@@ -1081,6 +1081,8 @@ function M.words(ui)
     p:show()
 end
 M.wordsData = W
+M.wordContext = context
+function M.lookUp(word) lookUp(nil, word) end
 
 --- KOReader's builder opens ours instead (its own stays a ⋯ away).
 function M.installWords(ui)

@@ -10,7 +10,8 @@ local DEFAULTS = {
     home_chip_labels = false,   -- names under the icons on the home chips
     home_swipe = "summary",     -- swipe down on home: "summary" | "settings" | "menu"
     summary_stats = true,       -- the reading summary: figures
-    summary_books = 4,          -- … and how many recent books
+    summary_books = 3,          -- … and how many recent books
+    summary_words = true,       -- … and the words due for review
     summary_badges = true,      -- … with the time spent reading each
     -- In a book
     reader_swipe = "qs",        -- swipe down in a book: "qs" | "settings" | "menu"

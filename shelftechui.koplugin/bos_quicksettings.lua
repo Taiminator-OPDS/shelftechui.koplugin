@@ -12,7 +12,9 @@ status line on the reading toolbar. A panel drops from the top, Kindle-style:
     WARMTH
     🌡 [−] ━━━━━━━━━━━━●━━━ [+]  70%
     ─────────────────────────────────
-    All settings                    ›
+    All settings                    ›   ← away from home and the book
+                                          (Settings, the store…): Return
+                                          to last book
 
 The tiles, their order and what holding each does are chosen in Settings →
 ShelfTechUI → Quick Settings (bos_controls); so are the two sliders, and
@@ -263,8 +265,19 @@ function QuickSettings:init()
         table.insert(rows, UI.LightSlider:new{ kind = "warmth", width = w })
     end
     table.insert(rows, VerticalSpan:new{ width = S(10) })
-    table.insert(rows, UI.ButtonRow:new{ width = w, menu = self, text = _("All settings"),
-        callback = function() require("bos_settings").open() end })
+    -- (away from home and the book: back to the book, in place of Settings)
+    local last = self.away and G_reader_settings:readSetting("lastfile")
+    if last and require("libs/libkoreader-lfs").attributes(last, "mode") == "file" then
+        table.insert(rows, UI.ButtonRow:new{ width = w, menu = self, text = _("Return to last book"),
+            callback = function()
+                local Shelf = require("bos_shelf")
+                Shelf.home()
+                UIManager:nextTick(function() Shelf.open(last) end)
+            end })
+    else
+        table.insert(rows, UI.ButtonRow:new{ width = w, menu = self, text = _("All settings"),
+            callback = function() require("bos_settings").open() end })
+    end
     table.insert(rows, VerticalSpan:new{ width = S(10) })
     self.rows = rows
     -- our child, so its rows (tiles, sliders, the settings row) get the gestures
@@ -330,8 +343,9 @@ function QuickSettings:onClose() UIManager:close(self) return true end
 
 local M = { Panel = QuickSettings }
 
---- Show Quick Settings (toggles it if already shown).
-function M.show()
+--- Show Quick Settings (toggles it if already shown). opts.away: opened
+--- away from home and the book (its last row goes back to the book).
+function M.show(opts)
     if QuickSettings.live then
         UIManager:close(QuickSettings.live)
         return
@@ -342,7 +356,7 @@ function M.show()
         local ui = ReaderUI and ReaderUI.instance
         file = ui and ui.document and ui.document.file
     end)
-    local panel = QuickSettings:new{ file = file }
+    local panel = QuickSettings:new{ file = file, away = opts and opts.away }
     QuickSettings.live = panel
     UIManager:show(panel)
     return panel

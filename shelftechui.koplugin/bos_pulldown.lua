@@ -1,9 +1,9 @@
 --[[
 The pull-down, from any screen: a swipe down from the top edge of Settings,
 Hardcover, the store, Bookdrop's screens and ShelfTechUI's other full-screen
-pages opens what a swipe down on home opens (Settings → Home → Swipe down
-on home: the reading summary, or Settings). Over a book (its Contents,
-Notebook, Pages…) it's what a swipe down in a book opens (Quick Settings).
+pages opens Quick Settings, its last row "Return to last book" (in place of
+All settings). Over a book (its Contents, Notebook, Pages…) it's what a
+swipe down in a book opens.
 
 Only a swipe that starts in the top band of the screen, so a page's own
 swipes (turning pages, a list's scrolling) keep working below it. Screens
@@ -45,12 +45,16 @@ function M.eligible(w)
 end
 
 --- What it opens: in a book (a window over the reader), what a swipe down
---- in a book opens; otherwise home's. nil when it's KOReader's menu.
+--- in a book opens; anywhere else, Quick Settings with "Return to last book"
+--- for its last row. nil when it's KOReader's menu.
 function M.action()
     local Store = require("bos_settings_store")
     local ReaderUI = package.loaded["apps/reader/readerui"]
     local reading = ReaderUI and ReaderUI.instance and ReaderUI.instance.document
-    local target = reading and Store.get("reader_swipe") or Store.get("home_swipe")
+    -- (away from home and the book: Quick Settings, its last row back to
+    -- your book)
+    if not reading then return function() require("bos_quicksettings").show{ away = true } end end
+    local target = Store.get("reader_swipe")
     if target == "summary" then return function() require("bos_summary").show() end end
     if target == "qs" then return function() require("bos_quicksettings").show() end end
     if target == "settings" then
