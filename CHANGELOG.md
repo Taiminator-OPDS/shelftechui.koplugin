@@ -2,6 +2,16 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.42.0
+
+- **My words**: KOReader's vocabulary builder, redesigned. Every word you've looked up, with the line you met it in, its book and how well you know it; filter by due, all or learned; tap one for Look up, Forgot and Got it. Review goes a word at a time, on KOReader's own schedule, so its builder stays in step (and is one tap away in the ⋯ menu). Settings → Reading → Words.
+- **Home's pull-down, redesigned**
+  - Your figures in a black band: tap it for Insights.
+  - Recent books as rows: cover, title, author, time read and how far you are (2 to 4 of them).
+  - The next word due, reviewed right there: Got it moves to the next one.
+- **Swipe down anywhere else** (Settings, Hardcover, the store, Bookdrop): Quick Settings, with Return to last book at its end.
+- **Wrapped key**: pick the last day it stays on home, from 31 December to 10 January (Settings → Reading → Wrapped key on home until). Default: 1 January.
+
 ## 1.41.1
 
 - **Wrapped, the same on your phone**: the page the QR opens now draws exactly the cards your Kindle shows (same type, sizes and layout), and the Kindle draws them from the same numbers the QR carries.
