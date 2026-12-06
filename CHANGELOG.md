@@ -2,6 +2,15 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.42.1
+
+- **Home's pull-down, tighter**
+  - Recent books in one row: each cover solid up to how far you've read, washed out above (3 to 6 books).
+  - The word card: All words › in its corner; shuffle (another word), ✗ and ✓; tap the word to look it up.
+  - No headings, and no "finish at your pace" line.
+- **Dictionary**: ⌕ looks up another word (it was a pencil), and + keeps the word in My words (✓ once it's there).
+- Home's edge swipes for brightness and warmth no longer catch a swipe down from the top (that's the pull-down).
+
 ## 1.42.0
 
 - **My words**: KOReader's vocabulary builder, redesigned. Every word you've looked up, with the line you met it in, its book and how well you know it; filter by due, all or learned; tap one for Look up, Forgot and Got it. Review goes a word at a time, on KOReader's own schedule, so its builder stays in step (and is one tap away in the ⋯ menu). Settings → Reading → Words.
