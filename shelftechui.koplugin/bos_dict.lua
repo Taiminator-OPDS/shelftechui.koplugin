@@ -21,6 +21,13 @@ definition without a frame, and a row of rounded keys at the bottom.
 KOReader's DictQuickLookup does all the work; this only re-lays its window
 out. Its own widgets (title bar, buttons) stay alive off screen, so all of its
 methods keep working.
+
+Words (M.words(ui)): KOReader's vocabulary builder in the home style, over
+its own database (vocabulary_builder.sqlite3): the words you looked up, with
+the line you met each in, due for review on KOReader's own schedule. Review
+goes a word at a time (Got it / Forgot, and Forgot looks it up). Its ⋯ opens
+KOReader's builder (search, books, sync). It opens wherever KOReader's would
+(menu, gesture) unless Settings → Reading → Words in the ShelfTechUI look is off.
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -37,6 +44,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local UI = require("bos_ui")
 local S = UI.S
@@ -764,6 +772,326 @@ function M.restyle(dql)
     dql.region = region
     dql.align = align
     dql[1] = WidgetContainer:new{ align = align, dimen = region, dql.movable }
+end
+
+-- ---------------------------------------------------------------- Words
+
+local W = {}
+
+local function wordsDB(fn, rw)
+    local path = require("datastorage"):getSettingsDir() .. "/vocabulary_builder.sqlite3"
+    if require("libs/libkoreader-lfs").attributes(path, "mode") ~= "file" then return nil end
+    local SQ3 = require("lua-ljsqlite3/init")
+    local ok_o, conn = pcall(SQ3.open, path, not rw and "ro" or nil)
+    if not ok_o or not conn then return nil end
+    local ok, res = pcall(function() conn:exec("PRAGMA busy_timeout=2000;") return fn(conn) end)
+    conn:close()
+    if not ok then logger.warn("ShelfTechUI: words:", res) return nil end
+    return res
+end
+
+--- Every word, the newest first: { word, prev, next, due, streak, reviews, made, book }.
+function W.all()
+    return wordsDB(function(conn)
+        local out = {}
+        local st = conn:prepare([[SELECT v.word, v.prev_context, v.next_context, v.due_time, v.streak_count,
+            v.review_count, v.create_time, t.name FROM vocabulary v LEFT JOIN title t ON t.id = v.title_id
+            ORDER BY v.create_time DESC;]])
+        local r = st:step()
+        while r do
+            out[#out + 1] = { word = r[1], prev = r[2], next = r[3], due = tonumber(r[4]) or 0, streak = tonumber(r[5]) or 0,
+                reviews = tonumber(r[6]) or 0, made = tonumber(r[7]) or 0, book = r[8] }
+            r = st:step()
+        end
+        st:close()
+        return out
+    end) or {}
+end
+
+-- KOReader's schedule (vocabbuilder's gotOrForgot): the next review, by
+-- how many times in a row you've known it.
+local STEPS = { 30 * 60, 12 * 3600, 24 * 3600, 48 * 3600, 96 * 3600, 7 * 86400, 15 * 86400 }
+function W.answer(item, got)
+    local now = os.time()
+    local streak = got and item.streak + 1 or 0
+    local wait = streak == 0 and 5 * 60 or STEPS[streak] or 60 * 86400 * 2 ^ math.min(streak - 8, 6)
+    item.streak, item.reviews, item.due = streak, math.max(0, item.reviews + (got and 1 or -1)), now + wait
+    return wordsDB(function(conn)
+        local st = conn:prepare("UPDATE vocabulary SET streak_count = ?, review_count = ?, review_time = ?, due_time = ? WHERE word = ?;")
+        st:bind(item.streak, item.reviews, now, item.due, item.word):step()
+        st:close()
+        return true
+    end, true)
+end
+
+function W.remove(item)
+    return wordsDB(function(conn)
+        local st = conn:prepare("DELETE FROM vocabulary WHERE word = ?;")
+        st:bind(item.word):step()
+        st:close()
+        return true
+    end, true)
+end
+
+--- How many are due now (home's pull-down asks; one small query).
+function W.dueCount()
+    return wordsDB(function(conn)
+        return tonumber(conn:rowexec("SELECT count(*) FROM vocabulary WHERE due_time <= " .. os.time() .. ";")) or 0
+    end) or 0
+end
+
+local function learned(it) return it.streak >= 5 end
+local function isDue(it, now) return it.due <= now end
+
+local function whenText(it, now)
+    if isDue(it, now) then return _("due") end
+    local d = it.due - now
+    if d < 3600 then return T(_("in %1 min"), math.max(1, math.floor(d / 60))) end
+    if d < 86400 then return T(_("in %1 h"), math.floor(d / 3600)) end
+    return T(_("in %1 d"), math.floor(d / 86400 + 0.5))
+end
+
+local function context(it)
+    local a, b = (it.prev or ""):gsub("%s+", " "), (it.next or ""):gsub("%s+", " ")
+    if a == "" and b == "" then return nil end
+    -- the words around it, a few each side
+    a = a:match("([^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*)%s*$") or a
+    b = b:match("^%s*([^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*%s?[^%s]*)") or b
+    return "…" .. a .. " " .. it.word .. " " .. b .. "…"
+end
+
+local function theUI()
+    return require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
+end
+local function lookUp(ui, word)
+    ui = ui or theUI()
+    if ui and ui.dictionary then ui.dictionary:onLookupWord(word, true) end
+end
+
+-- streak dots: one per time in a row you knew it, of five
+local function dots(bb, x, y, n, size)
+    for k = 0, 4 do
+        local cx = x + k * (size + S(5))
+        bb:paintRoundedRect(cx, y, size, size, BLACK, math.floor(size / 2))
+        if k >= n then
+            local b = Size1() + 1
+            bb:paintRoundedRect(cx + b, y + b, size - 2 * b, size - 2 * b, WHITE, math.floor(size / 2) - b)
+        end
+    end
+end
+
+--- One word, close: where you met it, how well you know it, and what to do.
+function W.sheet(ui, it, after)
+    local Page = require("bos_page")
+    local Look = require("bos_look")
+    local p
+    p = Page:new{
+        caption = _("Word"), card = { h = S(470) }, home = false,
+        draw = function(self, bb, y, w)
+            local x, now = self.pad, os.time()
+            y = y + Page.wrap(bb, it.word, Look.serif(34, true), x, y, w, 2, S(48)) + S(6)
+            if it.book then y = y + Page.wrap(bb, it.book, Look.serif(15, false, true), x, y, w, 1, S(22)) + S(12) end
+            local c = context(it)
+            if c then
+                Look.box(bb, x, y, w - Look.SHADOW_SMALL, S(112), {})
+                Page.wrap(bb, c, Look.serif(17), x + S(14), y + S(12), w - S(32), 3, S(28))
+                y = y + S(112) + S(16)
+            end
+            Look.label(bb, learned(it) and _("learned") or T(_("next review: %1"), whenText(it, now)), x, y, w - S(130), S(22), 11)
+            dots(bb, x + w - S(5 * 19), y + S(4), math.min(5, it.streak), S(14))
+            y = y + S(40)
+            local gap, kh = S(12), S(52)
+            local kw = math.floor((w - 2 * gap - Look.SHADOW_SMALL) / 3)
+            local function key(i, label, fn, on)
+                self:hit(Look.button(bb, x + (i - 1) * (kw + gap), y, kw, kh, label, { size = 12, on = on }), fn)
+            end
+            key(1, _("Look up"), function() UIManager:close(p) lookUp(ui, it.word) end)
+            key(2, _("Forgot"), function() W.answer(it, false) UIManager:close(p) if after then after() end lookUp(ui, it.word) end)
+            key(3, _("Got it"), function() W.answer(it, true) UIManager:close(p) if after then after() end end, true)
+            y = y + kh + S(14)
+            local r = Geom:new{ x = x, y = y, w = w, h = S(30) }
+            Look.label(bb, _("Remove from my words"), x, y, w, S(30), 10, { align = "center", color = GRAY })
+            self:hit(r, function()
+                UIManager:show(require("ui/widget/confirmbox"):new{
+                    text = T(_("Remove “%1” from your words?"), it.word), ok_text = _("Remove"),
+                    ok_callback = function() W.remove(it) UIManager:close(p) if after then after() end end })
+            end)
+        end,
+    }
+    p:show()
+end
+
+--- Review: the due words, one at a time.
+function W.review(ui, list, after)
+    local Page = require("bos_page")
+    local Look = require("bos_look")
+    local i, got, forgot = 1, 0, 0
+    local p
+    p = Page:new{
+        caption = _("Review"), home = false,
+        on_close = function() if after then after() end end,
+        draw = function(self, bb, y, w)
+            local x, H = self.pad, self.dimen.h
+            local it = list[i]
+            -- progress: a stripe each word
+            local n = #list
+            local gap = n > 40 and 0 or S(4)
+            local sw = (w - (n - 1) * gap) / n
+            for k = 1, n do
+                local sx = x + math.floor((k - 1) * (sw + gap))
+                local ww = math.max(1, math.floor(sw))
+                if k < i then bb:paintRect(sx, y, ww, S(6), BLACK)
+                else bb:paintRect(sx, y + S(2), ww, S(2), BLACK) end
+            end
+            Look.label(bb, T(_("%1 of %2"), math.min(i, n), n), x, y + S(14), w, S(22), 11)
+            if not it then
+                -- done
+                local cy = y + math.floor(H * 0.22)
+                Look.label(bb, _("All reviewed"), x, cy, w, S(26), 14, { align = "center" })
+                cy = cy + S(40)
+                Page.wrap(bb, T(_("%1 known, %2 to see again soon."), got, forgot), Look.serif(22, false, true), x + S(20), cy, w - S(40), 2, S(34))
+                self:hit(Look.button(bb, x, H - S(30) - S(56), w - Look.SHADOW_SMALL, S(56), _("Done"), { size = 13, on = true }),
+                    function() UIManager:close(p) end)
+                return
+            end
+            local cy = y + math.floor(H * 0.16)
+            local tw = w - S(40)
+            cy = cy + Page.wrap(bb, it.word, Look.serif(46, true), x + S(20), cy, tw, 2, S(64)) + S(16)
+            local c = context(it)
+            if c then cy = cy + Page.wrap(bb, c, Look.serif(19, false, true), x + S(20), cy, tw, 4, S(32)) + S(14) end
+            if it.book then Look.label(bb, it.book, x + S(20), cy, tw, S(22), 11, { color = GRAY }) end
+            local ky = H - S(30) - S(56)
+            local kw = math.floor((w - S(14) - Look.SHADOW_SMALL) / 2)
+            Look.label(bb, _("Do you know it?"), x, ky - S(44), w, S(24), 12, { align = "center" })
+            self:hit(Look.button(bb, x, ky, kw, S(56), _("Forgot"), { size = 13 }), function()
+                W.answer(it, false) forgot = forgot + 1 i = i + 1 self:refresh() lookUp(ui, it.word)
+            end)
+            self:hit(Look.button(bb, x + kw + S(14), ky, kw, S(56), _("Got it"), { size = 13, on = true }), function()
+                W.answer(it, true) got = got + 1 i = i + 1 self:refresh()
+            end)
+        end,
+    }
+    p:show()
+end
+
+--- The words page.
+function M.words(ui)
+    ui = ui or theUI()
+    local Page = require("bos_page")
+    local Look = require("bos_look")
+    local items = W.all()
+    local filter, page = "due", 1
+    local p
+    local function reload() items = W.all() if p then p:refresh() end end
+    -- (none due: the page opens on every word)
+    do local now = os.time() local any for _i, it in ipairs(items) do if isDue(it, now) then any = true break end end
+       if not any then filter = "all" end end
+    p = Page:new{
+        caption = _("Words"),
+        on_more = function(self, rect)
+            UI.openList({
+                { text = _("KOReader's vocabulary builder"), callback = function()
+                    UIManager:close(p)
+                    local vb = ui and ui.vocabbuilder
+                    if vb and vb._stui_show then vb._stui_show(vb) end
+                end },
+            }, rect, function() end)
+        end,
+        on_swipe = function(self, dir)
+            page = page + (dir == "west" and 1 or -1)
+            self:refresh()
+        end,
+        draw = function(self, bb, y, w)
+            local x, H, now = self.pad, self.dimen.h, os.time()
+            local due, nlearned, books = {}, 0, {}
+            for _i, it in ipairs(items) do
+                if isDue(it, now) then due[#due + 1] = it end
+                if learned(it) then nlearned = nlearned + 1 end
+                if it.book then books[it.book] = true end
+            end
+            table.sort(due, function(a, b) return a.due < b.due end)
+            local nbooks = 0
+            for _k in pairs(books) do nbooks = nbooks + 1 end
+            -- the count, and review
+            local TextWidget = require("ui/widget/textwidget")
+            local num = TextWidget:new{ text = tostring(#items), face = Look.text(52, true) or UI.boldFace(52) }
+            num:paintTo(bb, x - S(2), y)
+            local nw, nh = num:getSize().w, num:getSize().h
+            num:free()
+            Look.label(bb, #items == 1 and _("word") or _("words"), x + nw + S(12), y + nh - S(40), S(160), S(26), 18)
+            local rw = math.floor(w * 0.42)
+            if #due > 0 then
+                self:hit(Look.button(bb, x + w - rw - Look.SHADOW_SMALL, y + S(10), rw, S(56), T(_("Review %1 ›"), #due), { size = 13, on = true }),
+                    function() W.review(ui, due, reload) end)
+            else
+                Look.label(bb, _("Nothing due"), x + w - rw, y + S(10), rw, S(56), 12, { align = "right", color = GRAY })
+            end
+            y = y + nh + S(4)
+            local line = #items == 0 and _("Look a word up in a book and it's kept here, with the line you met it in.")
+                or T(_("From %1 books. %2 learned: known five times in a row."), nbooks, nlearned)
+            y = y + Page.wrap(bb, line, Look.serif(16, false, true), x, y, w, 2, S(24)) + S(16)
+            -- filters
+            local chips = { { key = "due", text = T(_("Due %1"), #due) }, { key = "all", text = T(_("All %1"), #items) },
+                { key = "learned", text = T(_("Learned %1"), nlearned) } }
+            local rects, ch = Page.chips(bb, chips, x, y, w, 11, { [filter] = true })
+            for k, r in ipairs(rects) do self:hit(r, function() filter = chips[k].key page = 1 self:refresh() end) end
+            y = y + ch + S(16)
+            local list = {}
+            for _i, it in ipairs(filter == "due" and due or items) do
+                if filter ~= "learned" or learned(it) then list[#list + 1] = it end
+            end
+            -- the cards, a page at a time (swipe for more)
+            local card_h, gap = S(118), S(12)
+            local foot = S(44)
+            local per = math.max(1, math.floor((H - y - foot + gap) / (card_h + gap)))
+            local pages = math.max(1, math.ceil(#list / per))
+            page = math.max(1, math.min(page, pages))
+            for k = (page - 1) * per + 1, math.min(#list, page * per) do
+                local it = list[k]
+                local cw = w - Look.SHADOW_SMALL
+                Look.box(bb, x, y, cw, card_h, { shadow = Look.SHADOW_SMALL })
+                local ix, iw = x + S(16), cw - S(32)
+                local when = learned(it) and _("learned") or whenText(it, now)
+                local tag_w = Look.textWidth(Look.case(when), 10) + S(18)
+                local dueNow = isDue(it, now)
+                Look.box(bb, ix + iw - tag_w, y + S(14), tag_w, S(24), { fill = dueNow and BLACK or WHITE })
+                Look.label(bb, when, ix + iw - tag_w, y + S(14), tag_w, S(24), 10, { align = "center", color = dueNow and WHITE or BLACK })
+                Page.wrap(bb, it.word, Look.serif(22, true), ix, y + S(8), iw - tag_w - S(12), 1, S(34))
+                local c = context(it)
+                if c then Page.wrap(bb, c, Look.serif(14, false, true), ix, y + S(46), iw, 1, S(22)) end
+                if it.book then Look.label(bb, it.book, ix, y + card_h - S(32), iw - S(110), S(20), 9, { color = GRAY }) end
+                dots(bb, ix + iw - S(5 * 15), y + card_h - S(28), math.min(5, it.streak), S(10))
+                self:hit(Geom:new{ x = x, y = y, w = cw, h = card_h }, function() W.sheet(ui, it, reload) end)
+                y = y + card_h + gap
+            end
+            if #list == 0 then
+                Page.wrap(bb, filter == "due" and _("Nothing to review now. Words come back on KOReader's schedule: in minutes, then days, then weeks.")
+                    or _("No words here yet."), Look.serif(17, false, true), x, y + S(20), w, 3, S(26))
+            end
+            if pages > 1 then
+                local fy = H - foot
+                Look.label(bb, T(_("%1 / %2"), page, pages), x, fy, w, foot - S(10), 11, { align = "center" })
+                self:hit(Geom:new{ x = x, y = fy - S(10), w = math.floor(w / 3), h = foot }, function() page = page - 1 self:refresh() end)
+                self:hit(Geom:new{ x = x + w - math.floor(w / 3), y = fy - S(10), w = math.floor(w / 3), h = foot }, function() page = page + 1 self:refresh() end)
+                Look.label(bb, "\u{2039}", x, fy, S(40), foot - S(10), 16, { align = "center" })
+                Look.label(bb, "\u{203A}", x + w - S(40), fy, S(40), foot - S(10), 16, { align = "center" })
+            end
+        end,
+    }
+    p:show()
+end
+M.wordsData = W
+
+--- KOReader's builder opens ours instead (its own stays a ⋯ away).
+function M.installWords(ui)
+    local vb = ui and ui.vocabbuilder
+    if not vb or vb._stui_show then return end
+    vb._stui_show = vb.onShowVocabBuilder
+    vb.onShowVocabBuilder = function(self, ...)
+        if require("bos_settings_store").get("words_look") == false then return vb._stui_show(self, ...) end
+        M.words(self.ui)
+        return true
+    end
 end
 
 return M

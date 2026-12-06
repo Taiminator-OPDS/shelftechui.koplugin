@@ -910,12 +910,18 @@ end
 --- December, last year's until 10 January (with an hour of reading in it).
 --- Returns year, seen (opened once) -- or nil.
 local ready_memo = {}
+--- The last day of January the Wrapped key stays on home (0: it goes with
+--- the old year; Settings → Reading → Wrapped key until).
+function M.lastDay()
+    return tonumber(Store.get("wrapped_until")) or 1
+end
+
 function M.ready(now)
     if Store.get("wrapped_notify") == false then return nil end
     local d = os.date("*t", now or os.time())
     local year
     if d.month == 12 then year = d.year
-    elseif d.month == 1 and d.day < 10 then year = d.year - 1
+    elseif d.month == 1 and d.day <= M.lastDay() then year = d.year - 1
     else return nil end
     -- (the hour of reading asked once a day: it reads the statistics)
     local day = os.date("%Y-%m-%d", now or os.time())
@@ -934,7 +940,7 @@ function M.maybeNotify(now)
         year, key = d.year, "wrapped_shown_" .. d.year
     elseif d.month == 1 then
         year, key, again = d.year - 1, "wrapped_reminded_" .. (d.year - 1), true
-        if Store.get("wrapped_opened_" .. year) then return false end
+        if Store.get("wrapped_opened_" .. year) or d.day > M.lastDay() then return false end
     else
         return false
     end
@@ -1104,6 +1110,39 @@ function M.settingsItems()
             description = _("On home from 1 December, once: your year is ready. If you haven't opened it by New Year, once more in January."),
             checked_func = function() return Store.get("wrapped_notify") ~= false end,
             callback = function() Store.set("wrapped_notify", Store.get("wrapped_notify") == false and true or false) end,
+        },
+        {
+            text_func = function()
+                local u = M.lastDay()
+                return T(_("Wrapped key on home until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
+            end,
+            description = _("The gift key at the end of home's shelf tabs comes on 1 December. Pick the last day it stays."),
+            keep_menu_open = true,
+            callback = function(touchmenu)
+                local function show(v) return v == 0 and _("31 December") or T(_("%1 January"), v) end
+                local original, dialog = M.lastDay(), nil
+                local function set(v) Store.set("wrapped_until", v) if dialog then dialog:refresh() end end
+                local function done(revert)
+                    if revert then set(original) end
+                    UIManager:close(dialog)
+                    if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
+                end
+                dialog = require("lib/bookshelf_page_dialog").show{
+                    title = function() return _("Wrapped key until") .. ": " .. show(M.lastDay()) end,
+                    page = function() return { blocks = {
+                        { type = "slider", value = M.lastDay(), min = 0, max = 10, step = 1, default = 1,
+                          format = show, on_change = set, no_value = true },
+                    } } end,
+                    at_bottom = true,
+                    on_tap_outside = function() done(false) end,
+                    footer = {
+                        { text = _("Cancel"), callback = function() done(true) end },
+                        { text = _("Default"), enabled_func = function() return M.lastDay() ~= 1 end, callback = function() set(1) end },
+                        { text = _("Done"), primary = true, callback = function() done(false) end },
+                    },
+                    on_close = function() if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end end,
+                }
+            end,
         },
         { heading = _("Reading statistics") },
         {

@@ -938,6 +938,12 @@ function Page.sections(plugin)
     table.insert(reading.items, moreOptions(reading_more))
     fold(reading, "navi", _("Navigation"))
     fold(reading, "typeset", _("Typesetting"))
+    table.insert(reading.items, { heading = _("Words") })
+    table.insert(reading.items, { text = _("My words"),
+        description = _("The words you've looked up, with the line you met each in, and their review."),
+        callback = function() require("bos_dict").words() end })
+    table.insert(reading.items, toggle("words_look", _("Words in the ShelfTechUI look"),
+        _("KOReader's vocabulary builder opens as My words. Off: KOReader's own.")))
     table.insert(reading.items, { heading = _("Wrapped: your year in books") })
     for _i, it in ipairs(require("bos_wrapped").settingsItems()) do table.insert(reading.items, it) end
 

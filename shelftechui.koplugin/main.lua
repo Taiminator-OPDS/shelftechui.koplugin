@@ -299,6 +299,8 @@ function BookshelfOS:init()
         require("bos_online").syncShelves()
         require("bos_online").dailyShelf()
     end) end)
+    -- KOReader's vocabulary builder opens as My words (bos_dict)
+    UIManager:nextTick(function() pcall(function() require("bos_dict").installWords(self.ui) end) end)
     -- the Settings app in Bookshelf's start menu (once; Settings → Home to change)
     UIManager:nextTick(function() pcall(function() require("bos_startmenu").seed() end) end)
     if self.ui.document then
