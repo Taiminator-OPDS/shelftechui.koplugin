@@ -360,6 +360,7 @@ M.GLYPH = {
     puzzle = "\u{F12E}", plug = "\u{F1E6}", bolt = "\u{F0E7}", flag = "\u{F024}",
     music = "\u{F001}", download = "\u{F019}", upload = "\u{F093}", terminal = "\u{F120}",
     rss = "\u{F09E}", key = "\u{F084}", bell = "\u{F0F3}", pencil = "\u{F040}",
+    plus = "\u{F067}", check = "\u{F00C}", times = "\u{F00D}", shuffle = "\u{F074}",
 }
 
 function M.symbolFace(size)

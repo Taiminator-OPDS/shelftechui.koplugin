@@ -6,7 +6,6 @@ The reading summary (Bookshelf home): swipe down from the top of the shelf.
     █ 42 MIN │ 5 H 10 │ 6 DAYS │ 12             ›  █     ← your figures, white on
     █ TODAY  │ 7 DAYS │ STREAK │ THIS YEAR         █        black: tap for Insights
     ████████████████████████████████████████████████
-    RECENT
     ┌──────────────────────────────────────────────┐
     │ ▣  Piranesi                            3H12  │     ← tap: open it
     │    Susanna Clarke                            │
@@ -14,13 +13,11 @@ The reading summary (Bookshelf home): swipe down from the top of the shelf.
     ├──────────────────────────────────────────────┤
     │ ▣  …                                         │
     └──────────────────────────────────────────────┘
-    WORDS · 1 OF 4 TO REVIEW                  ALL ›
     ┌──────────────────────────────────────────────┐
-    │ lugubrious                                   │     ← the next word due, from
+    │ lugubrious                       ALL WORDS › │     ← the next word due, from
     │ …It is a lugubrious and melancholy sight…    │        KOReader's vocabulary
-    │ MOBY-DICK                                    │        builder (bos_dict's Words)
-    │ LOOK UP              [ FORGOT ] [■ GOT IT ■] │
-    └──────────────────────────────────────────────┘
+    │ MOBY-DICK                    [⟳] [✗] [■✓■]   │        builder (bos_dict's Words);
+    └──────────────────────────────────────────────┘        tap the word: look it up
 
 Figures from KOReader's reading statistics (statistics.sqlite3), read only;
 covers from Bookshelf (or KOReader's cover browser). Tap outside it, swipe
@@ -270,9 +267,10 @@ function Rows:paintTo(bb, x, y)
     end
 end
 
---- The next word due, reviewed here: Look up, Forgot, Got it; then the next.
+--- The next word due, reviewed here: ✓ (got it), ✗ (forgot), ⟳ (another);
+--- tap the word to look it up, "All words ›" for My words.
 local Words = Part:extend{ due = nil, panel = nil }
-Words.CARD = S(164)
+Words.CARD = S(150)
 
 function Words:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
@@ -280,45 +278,69 @@ function Words:paintTo(bb, x, y)
     local Dict = require("bos_dict")
     local Page = require("bos_page")
     local sh = Look.SHADOW_SMALL
-    local w = self.width - sh
-    local n, i = #self.due, self.i or 1
+    local w, ch = self.width - sh, Words.CARD
+    local i = self.i or 1
     local it = self.due[i]
-    bb:paintRect(x, y, self.width, self.height, WHITE)
-    Look.label(bb, it and T(_("Words · %1 of %2 to review"), i, n) or _("Words"), x, y, w - S(120), S(24), 11)
-    Look.label(bb, _("All") .. " \u{203A}", x + w - S(120), y, S(120), S(24), 11, { align = "right" })
     local panel = self.panel
-    self:hit(Geom:new{ x = x + w - S(140), y = y - S(6), w = S(140), h = S(36) },
-        function() panel:closeThen(function() Dict.words() end) end)
-    local by = y + S(30)
-    local ch = Words.CARD
-    Look.box(bb, x, by, w, ch, { shadow = sh })
+    bb:paintRect(x, y, self.width, self.height, WHITE)
+    Look.box(bb, x, y, w, ch, { shadow = sh })
     local ix, iw = x + S(16), w - S(32)
+    -- All words ›, in the card's corner (as Insights' › in the band)
+    local aw = S(170)
+    Look.label(bb, _("All words") .. " \u{203A}", ix + iw - aw, y + S(12), aw, S(24), 11, { align = "right" })
+    self:hit(Geom:new{ x = ix + iw - aw - S(10), y = y, w = aw + S(26), h = S(46) },
+        function() panel:closeThen(function() Dict.words() end) end)
     if not it then
         Page.wrap(bb, T(_("All reviewed: %1 known, %2 to see again soon."), self.got or 0, self.forgot or 0),
-            Look.serif(19, false, true), ix, by + S(30), iw, 2, S(30))
+            Look.serif(19, false, true), ix, y + S(52), iw, 2, S(30))
         return
     end
-    Page.wrap(bb, it.word, Look.serif(26, true), ix, by + S(10), iw, 1, S(40))
+    Page.wrap(bb, it.word, Look.serif(26, true), ix, y + S(10), iw - aw - S(10), 1, S(40))
+    self:hit(Geom:new{ x = x, y = y, w = w - aw - S(30), h = S(52) },
+        function() panel:closeThen(function() Dict.lookUp(it.word) end) end)
     local c = Dict.wordContext(it)
-    if c then Page.wrap(bb, c, Look.serif(15, false, true), ix, by + S(52), iw, 1, S(24)) end
-    if it.book then Look.label(bb, it.book, ix, by + S(80), iw, S(20), 9, { color = Look.GRAY }) end
-    local kh, kw = S(42), S(150)
-    local ky = by + ch - kh - S(14)
+    local kh = S(52)
+    local ky = y + ch - kh - S(14)
+    local kw = kh + S(14)
+    local gap = S(10)
+    local tw = iw - 3 * kw - 2 * gap - S(14)
+    if c then Page.wrap(bb, c, Look.serif(15, false, true), ix, y + S(54), iw, 1, S(24)) end
+    if it.book then Look.label(bb, it.book, ix, ky, tw, kh, 9, { color = Look.GRAY }) end
     local function answer(got)
         Dict.wordsData.answer(it, got)
         if got then self.got = (self.got or 0) + 1 else self.forgot = (self.forgot or 0) + 1 end
         self.i = i + 1
         self:repaint()
     end
-    self:hit(Look.button(bb, ix + iw - 2 * kw - S(10), ky, kw, kh, _("Forgot"), { size = 11 }), function()
-        answer(false)
-        panel:closeThen(function() Dict.lookUp(it.word) end)
+    local function key(k, g, fn, on)
+        local kx = ix + iw - (4 - k) * kw - (3 - k) * gap
+        local r = Look.button(bb, kx, ky, kw, kh, nil, { on = on, paint = function(bb2, bx, by, bw, bh, ink)
+            local t = require("ui/widget/textwidget"):new{ text = g, face = UI.symbolFace(UI.ptForPx(S(20))), fgcolor = ink }
+            local sz = t:getSize()
+            t:paintTo(bb2, bx + math.floor((bw - sz.w) / 2), by + math.floor((bh - sz.h) / 2))
+            t:free()
+        end })
+        self:hit(r, fn)
+    end
+    -- another word: a different one due, or (none) any of yours
+    key(1, UI.GLYPH.shuffle, function()
+        local pool = {}
+        for k = i + 1, #self.due do pool[#pool + 1] = k end
+        if #pool > 0 then
+            local k = pool[math.random(#pool)]
+            self.due[i], self.due[k] = self.due[k], self.due[i]
+        else
+            local all = Dict.wordsData.all()
+            if #all > 1 then
+                local pick
+                repeat pick = all[math.random(#all)] until pick.word ~= it.word
+                self.due[i] = pick
+            end
+        end
+        self:repaint()
     end)
-    self:hit(Look.button(bb, ix + iw - kw, ky, kw, kh, _("Got it"), { size = 11, on = true }), function() answer(true) end)
-    Look.label(bb, _("Look up"), ix, ky, S(140), kh, 11, { color = Look.GRAY })
-    self:hit(Geom:new{ x = ix - S(8), y = ky, w = S(160), h = kh }, function()
-        panel:closeThen(function() Dict.lookUp(it.word) end)
-    end)
+    key(2, UI.GLYPH.times, function() answer(false) end)
+    key(3, UI.GLYPH.check, function() answer(true) end, true)
 end
 
 -- ---------------------------------------------------------------------------
@@ -363,17 +385,6 @@ function Summary:init()
 
     local n = math.min(4, Store.get("summary_books") or 3)
     local books = recentFiles(n)
-    -- when the book you're on will be finished, at your pace
-    for _i, b in ipairs(books) do
-        local fc = require("bos_reading").forecastFile(b.file)
-        if fc then
-            if fc.day_short then
-                table.insert(rows, UI.InfoRow:new{ width = w, text = T("%1 · %2", titleOf(b), fc.long) })
-                table.insert(rows, VerticalSpan:new{ width = S(6) })
-            end
-            break
-        end
-    end
     if #books > 0 then
         withDB(function(conn)
             for _i, b in ipairs(books) do
@@ -392,8 +403,6 @@ function Summary:init()
                 if props and props.title and props.title ~= "" then b.title = props.title end
             end)
         end
-        table.insert(rows, UI.MenuTitle:new{ width = w, text = _("Recent") })
-        table.insert(rows, VerticalSpan:new{ width = S(4) })
         table.insert(rows, Rows:new{ width = w, height = #books * Rows.ROW + S(8) + Look.SHADOW_SMALL + S(2), books = books,
             on_open = function(file) panel:closeThen(function() panel.openBook(file) end) end })
         table.insert(rows, VerticalSpan:new{ width = S(14) })
@@ -405,7 +414,7 @@ function Summary:init()
         for _i, it in ipairs(require("bos_dict").wordsData.all()) do if it.due <= now then due[#due + 1] = it end end
         table.sort(due, function(a, b2) return a.due < b2.due end)
         if #due > 0 then
-            table.insert(rows, Words:new{ width = w, height = S(30) + Words.CARD + Look.SHADOW_SMALL + S(2), due = due, panel = self })
+            table.insert(rows, Words:new{ width = w, height = Words.CARD + Look.SHADOW_SMALL + S(2), due = due, panel = self })
             table.insert(rows, VerticalSpan:new{ width = S(14) })
         end
     end

@@ -460,10 +460,12 @@ local function glyph(bb, g, x, y, w, h, px, color)
 end
 
 --- The head: the word, big; under it the dictionary and the count (tap: the
---- other dictionaries); ✎ (look up another) and × at the right.
+--- other dictionaries); + (to My words: ✓ once it's there), ⌕ (look up
+--- another) and × at the right.
 local function header(dql, w)
     local h = ST.head_h
     local key = S(42)
+    local function theWord() return dql.lookupword or dql.word end
     return Painted:new{
         width = w, height = h,
         draw = function(self, bb, x, y)
@@ -474,8 +476,16 @@ local function header(dql, w)
             uiText(bb, "\u{00D7}", right - key, y + S(6), key, S(38), { size = 26, align = "center" })
             right = right - key
             self.edit_rect = Geom:new{ x = right - key, y = y, w = key, h = S(50) }
-            glyph(bb, UI.GLYPH.pencil, right - key, y + S(6), key, S(38), S(17))
-            right = right - key - S(4)
+            glyph(bb, UI.GLYPH.search, right - key, y + S(6), key, S(38), S(17))
+            right = right - key
+            self.add_rect = nil
+            if not dql.is_wiki and theWord() then
+                local kept = M.wordsData.has(theWord())
+                self.add_rect = Geom:new{ x = right - key, y = y, w = key, h = S(50) }
+                glyph(bb, kept and UI.GLYPH.check or UI.GLYPH.plus, right - key, y + S(6), key, S(38), S(17))
+                right = right - key
+            end
+            right = right - S(4)
             uiText(bb, dql.displayword or dql.word or "", x + m, y + S(8), right - x - m, S(38),
                 { serif = true, bold = true, size = 22 })
             local line = dql.displaydictname or ""
@@ -486,6 +496,7 @@ local function header(dql, w)
         tap = function(self, pos)
             if inside(pos, self.close_rect) then dql:onClose() return true end
             if inside(pos, self.edit_rect) then dql:onLookupInputWord(dql.word) return true end
+            if self.add_rect and inside(pos, self.add_rect) then M.keepWord(dql, self) return true end
             if inside(pos, self.name_rect) then M.openStartMenu(dql, self.name_rect) return true end
             return false
         end,
@@ -500,6 +511,28 @@ local function header(dql, w)
             end
         end,
     }
+end
+
+--- + : the word into KOReader's vocabulary builder (as its own "Add to
+--- vocabulary builder" does), with the line around it; ✓ : out again.
+function M.keepWord(dql, head)
+    local word = dql.lookupword or dql.word
+    local function redraw() head:repaint() end
+    if M.wordsData.has(word) then
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = T(_("Remove “%1” from My words?"), word), ok_text = _("Remove"),
+            ok_callback = function() M.wordsData.remove({ word = word }) redraw() end,
+        })
+        return
+    end
+    local ui = dql.ui or require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
+    if not ui then return end
+    local title = (ui.doc_props and ui.doc_props.display_title) or _("Dictionary lookup")
+    ui:handleEvent(Event:new("WordLookedUp", word, title, true))
+    local Notification = require("ui/widget/notification")
+    Notification:notify(M.wordsData.has(word) and T(_("“%1” kept in My words"), word)
+        or _("KOReader's vocabulary builder is off: Tools → More tools → Vocabulary builder."))
+    redraw()
 end
 
 --- Dictionary <-> Wikipedia for the word. Delayed like KOReader's own
@@ -831,6 +864,16 @@ function W.remove(item)
         st:close()
         return true
     end, true)
+end
+
+--- Is the word among yours?
+function W.has(word)
+    return wordsDB(function(conn)
+        local st = conn:prepare("SELECT 1 FROM vocabulary WHERE word = ?;")
+        local r = st:bind(word):step()
+        st:close()
+        return r ~= nil
+    end) or false
 end
 
 --- How many are due now (home's pull-down asks; one small query).

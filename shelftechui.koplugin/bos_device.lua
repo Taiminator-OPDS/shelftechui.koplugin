@@ -67,6 +67,8 @@ function M.homeGesture(ges)
         return true
     end
     if ges.direction ~= "north" and ges.direction ~= "south" then return false end
+    -- (a swipe down from the top is the pull-down, even at an edge)
+    if ges.pos.y < 2 * require("bos_pulldown").band() then return false end
     local W = Screen:getWidth()
     if ges.pos.x < W * EDGE then return brightness(ges) end
     if ges.pos.x > W * (1 - EDGE) then return warmth(ges) end
