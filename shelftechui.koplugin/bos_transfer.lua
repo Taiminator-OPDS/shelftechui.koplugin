@@ -14,6 +14,14 @@ The QR code's address signs the phone in. Typed by hand, the address asks
 for the 6-digit code on the page (a new one each time Transfer is turned
 on), unless "Ask for a code" is off.
 
+Calibre: KOReader's own calibre plugin (calibre's "Connect to wireless
+device") is Transfer's other way in. The card's Calibre row connects (and
+finds calibre on the Wi-Fi the first time); once calibre has been found it
+connects on its own, quietly, when Transfer comes on and when the device
+wakes on Wi-Fi -- only when that computer answers, so no "searching" or
+"can't connect" on the way. Books from calibre land in KOReader's inbox
+folder (Transfer's folder, if there wasn't one).
+
 The address is this device's Wi-Fi one: taken from the wireless interface
 (it used to be the first address KOReader listed, which on a Kindle can be
 its USB network's, so the QR code led nowhere).
@@ -39,6 +47,102 @@ local OLD_PID_FILE = "/tmp/filebrowserplus_koreader.pid" -- FilebrowserPlus's se
 local function exists(path) return lfs.attributes(path, "mode") ~= nil end
 
 --- Always here: the server is part of ShelfTechUI.
+
+-- ---------------------------------------------------------------- calibre
+
+local Cal = { received = 0 }
+M.calibre = Cal
+
+--- KOReader's calibre plugin (its wireless part), when it's on.
+function Cal.mod()
+    local w = package.loaded["wireless"]
+    if type(w) == "table" and type(w.connect) == "function" and type(w.sendBook) == "function" then return w end
+end
+function Cal.state()
+    local w = Cal.mod()
+    if not w then return "absent" end
+    if not w.calibre_socket then return "off" end
+    return (w.calibre and w.calibre.version_string) and "on" or "connecting"
+end
+function Cal.auto() return require("bos_settings_store").get("calibre_auto") ~= false end
+
+local function refreshPage() if M._page then M._page:refresh("ui") end end
+
+-- (once: what calibre sends is counted, where calibre was is kept)
+local function hook(w)
+    if w._stui then return end
+    w._stui = true
+    local init, send, disc = w.getInitInfo, w.sendBook, w.disconnect
+    w.getInitInfo = function(self, ...)
+        local sock = self.calibre_socket
+        if sock and sock.host and sock.port then
+            require("bos_settings_store").set("calibre_last", { address = sock.host, port = sock.port })
+        end
+        Cal.received = 0
+        local r = init(self, ...)
+        UIManager:scheduleIn(1, refreshPage)
+        return r
+    end
+    w.sendBook = function(self, arg, ...)
+        Cal.received = Cal.received + 1
+        UIManager:scheduleIn(1, refreshPage)
+        return send(self, arg, ...)
+    end
+    w.disconnect = function(self, ...)
+        local r = disc(self, ...)
+        UIManager:scheduleIn(0.5, refreshPage)
+        return r
+    end
+end
+
+local function answers(host, port)
+    local ok, socket = pcall(require, "socket")
+    if not ok then return false end
+    local tcp = socket.tcp()
+    tcp:settimeout(0.8)
+    local c = tcp:connect(host, port)
+    tcp:close()
+    return c ~= nil
+end
+
+--- Connect. quiet: only to the calibre already known, only if it answers
+--- (nothing shown otherwise); not quiet: as KOReader's own (it searches).
+function Cal.connect(quiet)
+    local w = Cal.mod()
+    if not w or w.calibre_socket then return end
+    hook(w)
+    local NetworkMgr = require("ui/network/manager")
+    local inbox = G_reader_settings:readSetting("inbox_dir")
+    if not inbox or not exists(inbox) then
+        if quiet then return end
+        G_reader_settings:saveSetting("inbox_dir", M.folder())
+    end
+    if not quiet then
+        UIManager:scheduleIn(0.5, refreshPage)
+        return w:connect()
+    end
+    if not NetworkMgr:isConnected() then return end
+    local set_url = G_reader_settings:readSetting("calibre_wireless_url")
+    local known = set_url or require("bos_settings_store").get("calibre_last")
+    if not (known and known.address and known.port and answers(known.address, known.port)) then return end
+    -- (KOReader's connect goes to calibre_wireless_url when there's one:
+    -- the one we know, for this connect only)
+    if not set_url then G_reader_settings:saveSetting("calibre_wireless_url", known) end
+    pcall(w.connect, w)
+    if not set_url then G_reader_settings:delSetting("calibre_wireless_url") end
+    UIManager:scheduleIn(0.5, refreshPage)
+end
+
+function Cal.disconnect()
+    local w = Cal.mod()
+    if w and w.calibre_socket then w:disconnect() end
+end
+
+--- Woke on Wi-Fi, or Transfer came on: calibre too, quietly.
+function Cal.onWake()
+    if not Cal.auto() then return end
+    UIManager:scheduleIn(3, function() pcall(Cal.connect, true) end)
+end
 
 -- ---------------------------------------------------------------- settings
 
@@ -379,6 +483,7 @@ function M.start()
     UIManager:unschedule(fwCheck)
     if Device:isKindle() then UIManager:scheduleIn(60, fwCheck) end
     armAutoStop()
+    Cal.onWake()
     logger.info("ShelfTechUI: transfer on port", M.port(), "for", folder)
     return true
 end
@@ -544,7 +649,7 @@ function M.show()
                 qr_cache.url = url
             end
             if qr_cache.widget then qr_cache.widget:paintTo(bb, qx + qpad, qy + qpad) end
-            Look.label(bb, _("Scan, or type in a browser"), tx, y + S(18), tw, S(20), 10, { color = Look.GRAY })
+            Look.label(bb, M.status or _("Scan, or type in a browser"), tx, y + S(18), tw, S(20), 10, { color = Look.GRAY, keep_case = M.status and true or nil })
             Page.wrap(bb, shown, Page.serif(19, true), tx, y + S(42), tw, 3, S(26))
             -- (the network's name, when the device tells: the phone must be on this one)
             if qr_cache.net == nil then qr_cache.net = M.network() or false end
@@ -569,23 +674,28 @@ function M.show()
         end
         y = y + card_h + gap
 
-        -- 3. what's coming in, or the usual reasons a phone can't reach it
-        local th = S(40)
-        if on and M.status then
-            box(bb, x, y, w, th)
-            Look.label(bb, M.status, x + inset, y, w - 2 * inset, th, 10, { keep_case = true })
-        else
-            box(bb, x, y, w, th)
-            local tip = on and (_("Phone can't open it? Same Wi-Fi, and any VPN off") .. "  \u{203A}")
-                or (_("A phone can't open it?") .. "  \u{203A}")
-            Look.label(bb, tip, x + inset, y, w - 2 * inset, th, 10, { color = Look.GRAY })
-            self:hit(Geom:new{ x = x, y = y, w = w, h = th }, function() phoneHelp() end)
+        -- 3. calibre: its state, and connect / disconnect
+        local ch3 = S(56)
+        box(bb, x, y, w, ch3)
+        local cs = Cal.state()
+        local ctext = ({ absent = _("Calibre: turn on KOReader's calibre plugin"),
+            off = _("Calibre: not connected"), connecting = _("Calibre: connecting…"),
+            on = Cal.received > 0 and T(_("Calibre: connected · %1 received"), Cal.received) or _("Calibre: connected") })[cs]
+        local cbw = S(150)
+        Look.label(bb, ctext, x + inset, y, w - (cs ~= "absent" and cbw or 0) - 3 * inset, ch3, 11)
+        if cs ~= "absent" then
+            local cr = pill(bb, x + w - cbw - inset, y + math.floor((ch3 - S(38)) / 2), cbw, S(38),
+                cs == "off" and _("Connect") or _("Disconnect"), cs == "off")
+            self:hit(cr, function()
+                if Cal.state() == "off" then Cal.connect(false) else Cal.disconnect() end
+                self:refresh("ui")
+            end)
         end
-        y = y + th + gap
+        y = y + ch3 + gap
 
         -- 4. the settings, each a row: NAME ........ (value)
         local rh = S(44)
-        local rows_h = 3 * rh + S(40) + 2 * S(8)
+        local rows_h = 4 * rh + S(58) + 2 * S(8)
         box(bb, x, y, w, rows_h)
         local ry = y + S(8)
         local function row(name, value, fn, last)
@@ -617,17 +727,22 @@ function M.show()
             -- (a plain switch: what turning it off means is said below it)
             local off = not M.noPassword()
             apply(self, function() set("allow_no_password", off) end)
+        end)
+        row(_("Calibre on its own"), Cal.auto() and _("Yes") or _("No"), function()
+            require("bos_settings_store").set("calibre_auto", not Cal.auto())
+            self:refresh("ui")
         end, true)
-        Page.wrap(bb, M.noPassword()
+        Page.wrap(bb, (M.noPassword()
             and _("Without a code, anyone on this Wi-Fi can open the page: it stays inside the folder it opens in.")
-            or _("With a code, the page can reach every folder on the device."),
-            Page.serif(12, false, true), x + inset, ry, w - 2 * inset, 2, S(18), Look.GRAY)
+            or _("With a code, the page can reach every folder on the device."))
+            .. " " .. _("Calibre on its own: connects when Transfer comes on and when this device wakes, once calibre's been found."),
+            Page.serif(12, false, true), x + inset, ry, w - 2 * inset, 3, S(18), Look.GRAY)
         return y + rows_h
     end
 
     local page
     -- a large card over Home (or wherever it was opened), not a whole screen
-    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(650), radius = S(26) },
+    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(720), radius = S(26) },
         on_close = function()
             M._page = nil
             if qr_cache.widget then qr_cache.widget:free() end

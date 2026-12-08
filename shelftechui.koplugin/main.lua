@@ -474,6 +474,7 @@ function BookshelfOS:onNetworkConnected()
     pokeHome()
     -- (a Kindle loads its firewall again: Transfer's port, let through again)
     pcall(function() if package.loaded["bos_transfer"] then require("bos_transfer").onNetwork() end end)
+    pcall(function() require("bos_transfer").calibre.onWake() end)
     pcall(function() require("bos_hardcover_sync").online() end)
     UIManager:scheduleIn(10, function() pcall(function() require("bos_update").autoCheck() end) end)
 end
