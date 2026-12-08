@@ -1,6 +1,8 @@
 --[[
-ShelfTechUI's own ways around a book (separate from KOReader's lists, which
-stay as they are), three pages behind one tab strip:
+ShelfTechUI's own ways around a book, three pages behind one tab strip, in
+place of KOReader's lists: its Table of contents, Bookmarks, page browser
+and skim bar (menu, gestures, the toolbar) open these (Nav.installSkim;
+Developer settings → Contents, Notebook and Pages off: KOReader's own):
 
   Contents    the chapters, in pages: indented by level, page numbers on a
               dotted leader, the chapter you're in inverted.
@@ -1413,18 +1415,25 @@ end
 --- gestures) opens PAGES instead, while ShelfTechUI's screens are on.
 function Nav.installSkim()
     if Nav._skim_installed then return end
-    local ok, ReaderGoto = pcall(require, "apps/reader/modules/readergoto")
-    if not ok or not ReaderGoto then return end
     Nav._skim_installed = true
-    local orig = ReaderGoto.onShowSkimtoDialog
-    ReaderGoto.onShowSkimtoDialog = function(self, ...)
-        local on = require("bos_settings_store").get("custom_nav") ~= false
-        if on and self.ui and self.ui.document and Device:isTouchDevice() then
-            Nav.showScrubber(self.ui)
-            return true
-        end
-        return orig(self, ...)
+    local function on(self)
+        return require("bos_settings_store").get("custom_nav") ~= false
+            and self.ui and self.ui.document and Device:isTouchDevice()
     end
+    -- KOReader's module, its method, and ours in its place
+    local function take(mod, method, ours)
+        local ok, M = pcall(require, mod)
+        if not ok or type(M) ~= "table" or type(M[method]) ~= "function" then return end
+        local orig = M[method]
+        M[method] = function(self, ...)
+            if on(self) then ours(self.ui) return true end
+            return orig(self, ...)
+        end
+    end
+    take("apps/reader/modules/readergoto", "onShowSkimtoDialog", Nav.showScrubber)
+    take("apps/reader/modules/readertoc", "onShowToc", Nav.showContents)
+    take("apps/reader/modules/readerbookmark", "onShowBookmark", function(ui) Nav.showNotebook(ui) end)
+    take("apps/reader/modules/readerthumbnail", "onShowPageBrowser", Nav.showPages)
 end
 
 return Nav

@@ -23,6 +23,9 @@ device statistics are theirs alone). This is Hardcover's reader page: there's
 no app of its own.
 
   M.open(who)     who: nil (you) or { id, name, who } (any reader)
+  M.install(ui)   KOReader's Reading progress (its statistics' page, menu
+                  and gesture) opens Insights instead (Developer settings:
+                  Insights for reading progress)
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -337,6 +340,19 @@ function M.open(who)
     -- the list of readers, fresh for the next time it's opened
     pcall(function() HC().socialTouch() end)
     return page
+end
+
+--- KOReader's "Reading progress" is Insights.
+function M.install(ui)
+    local st = ui and ui.statistics
+    if not st or st._stui_progress or type(st.onShowReaderProgress) ~= "function" then return end
+    local own = st.onShowReaderProgress
+    st._stui_progress = own
+    st.onShowReaderProgress = function(self, ...)
+        if require("bos_settings_store").get("insights_look") == false then return own(self, ...) end
+        M.open()
+        return true
+    end
 end
 
 return M

@@ -342,11 +342,12 @@ local function summary(sec)
         SUMMARY = {
             stui_home = _("Layout, status bar, library, start menu"),
             stui_reading = _("Toolbar, Quick Settings, navigation, typesetting"),
-            stui_look = _("Themes, interface size, KOReader's screens"),
+            stui_look = _("Themes, interface size"),
             stui_connect = _("Transfer, store, Hardcover, recommendations"),
             stui_device = _("Light, night mode, Wi-Fi, screen, keyboard"),
             stui_tools = _("Statistics, Calibre, highlights, look-up"),
             stui_system = _("Updates, shortcuts, power, about"),
+            stui_dev = _("KOReader's original screens, switch by switch"),
         }
     end
     if SUMMARY[sec.id] then return SUMMARY[sec.id] end

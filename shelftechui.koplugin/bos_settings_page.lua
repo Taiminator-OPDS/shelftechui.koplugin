@@ -673,8 +673,6 @@ local function toolbarItems()
         },
         toggle("toolbar_edges", _("Tapping the top or bottom edge"),
             _("Tapping near the top or bottom of the page opens the toolbar too. Off: the top opens what swiping down opens, and the bottom opens the text sheet.")),
-        toggle("custom_nav", _("ShelfTechUI's Contents, Notebook and Pages"),
-            _("The toolbar's CONTENTS, NOTEBOOK and PAGES buttons open ShelfTechUI's own pages, and KOReader's skim bar becomes PAGES too. Off: KOReader's lists, page browser and skim bar.")),
         { heading = _("What it shows") },
         toggle("status_icons", _("Status line with icons"),
             _("The status line at the top (here, in Quick Settings, on the reading summary and in Settings): the time, then a sun with the brightness, a Wi-Fi icon, and a battery that fills with the charge next to its percentage. Off: the shelves' own status line (Top panel → Status line).")),
@@ -932,10 +930,9 @@ function Page.sections(plugin)
     fold(home, "filemanager")
 
     local reading = { id = "stui_reading", name = _("Reading"), icon = "book.opened", items = { { heading = _("In a book") } } }
-    pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"),
-        _("ShelfTechUI text sheet"), _("Glimpse"), _("A card at a book's end") })
+    pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"), _("Glimpse") })
     local reading_more = {}
-    pick(reading_more, { _("Handles on a selection"), _("Compact selection menu"), _("Progress sync in the background") })
+    pick(reading_more, { _("Handles on a selection"), _("Progress sync in the background") })
     table.insert(reading.items, moreOptions(reading_more))
     fold(reading, "navi", _("Navigation"))
     fold(reading, "typeset", _("Typesetting"))
@@ -943,8 +940,6 @@ function Page.sections(plugin)
     table.insert(reading.items, { text = _("My words"),
         description = _("The words you've looked up, with the line you met each in, and their review."),
         callback = function() require("bos_dict").words() end })
-    table.insert(reading.items, toggle("words_look", _("Words in the ShelfTechUI look"),
-        _("KOReader's vocabulary builder opens as My words. Off: KOReader's own.")))
     table.insert(reading.items, { heading = _("Wrapped: your year in books") })
     for _i, it in ipairs(require("bos_wrapped").settingsItems()) do table.insert(reading.items, it) end
 
@@ -953,14 +948,14 @@ function Page.sections(plugin)
     local note = table.remove(look.items)
     local note_heading = table.remove(look.items)
     table.insert(look.items, { heading = _("Fine-tuning") })
-    pick(look.items, { _("Interface size"), _("KOReader screens") })
+    pick(look.items, { _("Interface size") })
     table.insert(look.items, note_heading)
     table.insert(look.items, note)
 
     local Transfer = require("bos_transfer")
     local connect_more = { {
         text = _("Hide Wi-Fi progress messages"),
-        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it. Questions and the list of networks still show."),
+        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it; \"Error connecting to the network\" is a note that goes by itself. Questions and the list of networks still show."),
         checked_func = function() return Store.get("wifi_quiet") ~= false end,
         callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
     } }
@@ -1072,12 +1067,6 @@ function Page.sections(plugin)
         checked_func = function() return Store.get("quick_keyboard") ~= false end,
         callback = function() Store.set("quick_keyboard", Store.get("quick_keyboard") == false) end,
     })
-    table.insert(device.items, {
-        text = _("Kindle-style keyboard"),
-        description = _("White rounded keys for letters and numbers, grey ones for shift, backspace and return, on a light grey panel, as a Kindle's own keyboard. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
-        checked_func = function() return Store.get("keyboard_look") ~= "koreader" end,
-        callback = function() Store.set("keyboard_look", Store.get("keyboard_look") ~= "koreader" and "koreader" or nil) end,
-    })
     if require("bos_usbdrive").available() then
         table.insert(device.items, { heading = _("USB drive") })
         table.insert(device.items, {
@@ -1151,8 +1140,38 @@ function Page.sections(plugin)
     table.insert(system.items, { heading = _("ShelfTechUI") })
     pick(system.items, { _("About ShelfTechUI"), _("Reset all ShelfTechUI settings") })
 
+    -- Developer settings: every switch that gives KOReader's original
+    -- screen back in place of ShelfTechUI's (all on as it comes), kept out of
+    -- the way of everyday settings
+    local dev = { id = "stui_dev", name = _("Developer settings"), icon = "appbar.tools", items = {
+        { heading = _("ShelfTechUI in place of KOReader's own") },
+        { text = _("Off: KOReader's original comes back"), enabled = false },
+        toggle("custom_nav", _("Contents, Notebook and Pages"),
+            _("The toolbar's CONTENTS, NOTEBOOK and PAGES buttons open ShelfTechUI's own pages, and KOReader's skim bar becomes PAGES too. Off: KOReader's lists, page browser and skim bar.")),
+    } }
+    pick(dev.items, { _("ShelfTechUI text sheet"), _("Compact selection menu"), _("ShelfTechUI's book page") })
+    table.insert(dev.items, toggle("words_look", _("My words"),
+        _("KOReader's vocabulary builder opens as My words. Off: KOReader's own.")))
+    table.insert(dev.items, toggle("insights_look", _("Insights for reading progress"),
+        _("KOReader's Reading progress (Reading statistics, and its gesture) opens Insights. Off: KOReader's own page.")))
+    table.insert(dev.items, {
+        text = _("Kindle-style keyboard"),
+        description = _("White rounded keys for letters and numbers, grey ones for shift, backspace and return, on a light grey panel, as a Kindle's own keyboard. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
+        checked_func = function() return Store.get("keyboard_look") ~= "koreader" end,
+        callback = function() Store.set("keyboard_look", Store.get("keyboard_look") ~= "koreader" and "koreader" or nil) end,
+    })
+    -- (KOReader's screens in your theme, one switch each)
+    local screens = by[_("KOReader screens")]
+    if screens and screens.sub_item_table_func then
+        for _i, it in ipairs(screens.sub_item_table_func()) do
+            if it.heading == _("In your theme") then it = { heading = _("KOReader's screens in your theme") } end
+            table.insert(dev.items, it)
+        end
+        placed[_("KOReader screens")] = true
+    end
+
     local sections = {}
-    for _i, sec in ipairs{ home, reading, look, connect, device, tools, system } do
+    for _i, sec in ipairs{ home, reading, look, connect, device, tools, system, dev } do
         local rows = 0
         for _j, it in ipairs(sec.items) do if not it.heading then rows = rows + 1 end end
         if rows > 0 then table.insert(sections, sec) end

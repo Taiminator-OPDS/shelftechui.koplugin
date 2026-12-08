@@ -10,6 +10,10 @@ Questions ("Do you want to turn on Wi-Fi?"), menus (the list of networks)
 and anything else that merely mentions Wi-Fi still show: hiding those would
 make what's behind them do nothing.
 
+"Error connecting to the network" (it stays until tapped: the progress
+sync raises it on every wake away from known Wi-Fi) becomes a note that
+goes by itself.
+
 On unless turned off: Settings → Connect → Wi-Fi messages.
 
   M.install()   once, at start
@@ -90,6 +94,10 @@ function M.install()
             if ok and hide then
                 logger.dbg("ShelfTechUI: Wi-Fi message not shown:", widget.text)
                 return
+            end
+            -- (the error that waits for a tap: a note that goes)
+            if type(widget) == "table" and not widget.timeout and widget.text == require("gettext")("Error connecting to the network") then
+                return orig(self, require("ui/widget/notification"):new{ text = require("gettext")("Couldn't connect to Wi-Fi") }, ...)
             end
         end
         return orig(self, widget, ...)
