@@ -511,43 +511,38 @@ function M.page(file, reader, opts)
             y = y + S(30)
             bb:paintRect(x, y, w, Look.LINE, Look.INK)
             y = y + S(16)
-            -- what's next
+            -- what's next: tap it (its cover, its title) to read it, or find it
             Look.label(bb, _("Next"), x, y, w, S(18), 9, {})
             y = y + S(28)
             local cw, ch = S(70), S(105)
             local tx, tw = x + cw + S(18), w - cw - S(18)
-            local keys = {}
+            local open
             if nxt then
                 require("bos_cover").paint(bb, nxt.filepath, x, y, cw, ch)
                 Page.wrap(bb, nxt.title or "", Look.serif(14, true), tx, y, tw, 2, S(22))
                 Look.label(bb, T(_("%1, book %2 · on this device"), nxt.series or "", nxt.series_num), tx, y + S(48), tw, S(18), 9,
                     { keep_case = true, color = Look.GRAY })
-                keys[#keys + 1] = { _("Read it"), go(function() require("bos_shelf").open(nxt.filepath) end) }
+                Look.label(bb, _("Read it") .. " \u{203A}", tx, y + S(70), tw, S(22), 11, {})
+                open = go(function() require("bos_shelf").open(nxt.filepath) end)
             elseif me and me.series then
                 Look.box(bb, x, y, cw, ch, { dashed = true })
                 Page.wrap(bb, T(_("%1, book %2"), me.series, (me.series_num or 0) + 1), Look.serif(14, true), tx, y, tw, 2, S(22))
                 Look.label(bb, _("Not on this device"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
-                keys[#keys + 1] = { _("Find it"), go(function() require("bos_store").open{ query = me.series } end) }
+                Look.label(bb, _("Find it") .. " \u{203A}", tx, y + S(70), tw, S(22), 11, {})
+                open = go(function() require("bos_store").open{ query = me.series } end)
+            elseif author then
+                Look.box(bb, x, y, cw, ch, { dashed = true })
+                Page.wrap(bb, T(_("More by %1"), author), Look.serif(14, true), tx, y, tw, 2, S(22))
+                Look.label(bb, _("In the store") .. " \u{203A}", tx, y + S(70), tw, S(22), 11, {})
+                open = go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end)
             else
                 Look.box(bb, x, y, cw, ch, { dashed = true })
-                Page.wrap(bb, author and T(_("More by %1"), author) or _("Something new"), Look.serif(14, true), tx, y, tw, 2, S(22))
-                Look.label(bb, _("In your libraries"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+                Page.wrap(bb, _("Something new"), Look.serif(14, true), tx, y, tw, 2, S(22))
+                Look.label(bb, _("In the store") .. " \u{203A}", tx, y + S(70), tw, S(22), 11, {})
+                open = go(function() require("bos_store").open() end)
             end
-            if author then
-                -- (the surname: the keys share one line)
-                keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""):match("(%S+)$") or author)),
-                    go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end) }
-            end
-            y = y + ch + S(20)
-            if #keys > 0 then
-                local k2 = math.floor((w - gap * (#keys - 1)) / #keys)
-                for i, k in ipairs(keys) do
-                    local kx = x + (i - 1) * (k2 + gap)
-                    Look.button(bb, kx, y, k2, S(48), k[1], {})
-                    self:hit(Geom:new{ x = kx, y = y, w = k2, h = S(48) }, k[2])
-                end
-                y = y + S(48) + gap
-            end
+            if open then self:hit(Geom:new{ x = x, y = y, w = w, h = ch }, open) end
+            y = y + ch + S(16)
         end
         -- (in the book: keep reading, or close it; at home: done)
         local last = reader and {
@@ -566,7 +561,7 @@ function M.page(file, reader, opts)
     -- (its height at the start: with "Next" once it's finished)
     local done0 = opts.ending or summary().status == "complete"
     page = Page:new{ caption = opts.ending and _("Finished") or _("Book"), draw = draw,
-        card = { h = done0 and S(690) or S(500), radius = S(26) },
+        card = { h = done0 and S(640) or S(500), radius = S(26) },
         on_close = function()
             M._end_open = nil
             if reader and reader.doc_settings then pcall(function() reader.doc_settings:flush() end) end
