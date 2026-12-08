@@ -138,6 +138,85 @@ function Cal.disconnect()
     if w and w.calibre_socket then w:disconnect() end
 end
 
+--- KOReader's calibre plugin (its menu's owner), in the UI on screen.
+local function plugin()
+    local ui = require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
+    return ui and ui.calibre
+end
+
+--- Where calibre is: automatic (searched for), or an address set here.
+function Cal.serverText()
+    local url = G_reader_settings:readSetting("calibre_wireless_url")
+    if url and url.address then return url.address .. ":" .. tostring(url.port) end
+    return _("automatic")
+end
+
+--- ⋯ on the Calibre row: the server, the password, the inbox, the rest.
+function Cal.settings(anchor, page)
+    local w = Cal.mod()
+    if not w then return end
+    local UI = require("bos_ui")
+    local Store = require("bos_settings_store")
+    local function redo() if page and not page.closed then page:refresh("ui") end end
+    local function server(rect)
+        local last = Store.get("calibre_last")
+        local items = {
+            { text = _("Automatic: search the Wi-Fi"), callback = function()
+                G_reader_settings:delSetting("calibre_wireless_url") redo() end },
+        }
+        if last and last.address then
+            table.insert(items, { text = T(_("The one found last: %1"), last.address .. ":" .. tostring(last.port)),
+                callback = function() G_reader_settings:saveSetting("calibre_wireless_url", last) redo() end })
+        end
+        table.insert(items, { text = _("Type an address…"), callback = function()
+            local InputDialog = require("ui/widget/inputdialog")
+            local cur = G_reader_settings:readSetting("calibre_wireless_url") or last or {}
+            local dlg
+            dlg = InputDialog:new{
+                title = _("Calibre's address and port"),
+                input = cur.address and (cur.address .. ":" .. tostring(cur.port or 9090)) or "",
+                input_hint = "192.168.1.5:9090",
+                buttons = { {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                    { text = _("Save"), is_enter_default = true, callback = function()
+                        local host, port = dlg:getInputText():match("^%s*([^:%s]+):?(%d*)%s*$")
+                        UIManager:close(dlg)
+                        if host then
+                            G_reader_settings:saveSetting("calibre_wireless_url", { address = host, port = tonumber(port) or 9090 })
+                            redo()
+                        end
+                    end },
+                } },
+            }
+            UIManager:show(dlg)
+            dlg:onShowKeyboard()
+        end })
+        UI.openList(items, rect, function() end)
+    end
+    local inbox = G_reader_settings:readSetting("inbox_dir")
+    UI.openList({
+        { text = T(_("Server: %1"), Cal.serverText()), callback = function() server(anchor) end },
+        { text = G_reader_settings:readSetting("calibre_wireless_password") and _("Password: set (change)") or _("Password: none (set)"),
+          callback = function() w:setPassword() end },
+        { text = T(_("Books land in: %1"), inbox and (#inbox > 26 and ("…" .. inbox:sub(-25)) or inbox) or _("not set")),
+          callback = function() w:setInboxDir(function() redo() end) end },
+        { text = _("More calibre settings"), callback = function()
+            local p = plugin()
+            if not p then return end
+            local mi = {}
+            p:addToMainMenu(mi)
+            local items = mi.calibre and mi.calibre.sub_item_table
+            local S2 = require("bos_settings").top()
+            if not (items and S2) then return end
+            S2:showHome()
+            local screen = S2.screen
+            if not screen then return end
+            screen.stack = { screen.stack[1] or screen:rootLevel(), { kind = "list", title = _("Calibre"), items = items, page = 1 } }
+            screen:render()
+        end },
+    }, anchor, function() end)
+end
+
 --- Woke on Wi-Fi, or Transfer came on: calibre too, quietly.
 function Cal.onWake()
     if not Cal.auto() then return end
@@ -633,9 +712,9 @@ function M.show()
         y = y + sh + gap
 
         -- 2. connecting: the QR code in its own square, the address and code
-        local card_h = S(232)
+        local card_h = S(196)
         box(bb, x, y, w, card_h)
-        local q = S(176)
+        local q = S(146)
         local qpad = S(10)
         local qx, qy = x + inset, y + math.floor((card_h - q - 2 * qpad) / 2)
         box(bb, qx, qy, q + 2 * qpad, q + 2 * qpad, { r = S(14), fill = WHITE })
@@ -649,20 +728,20 @@ function M.show()
                 qr_cache.url = url
             end
             if qr_cache.widget then qr_cache.widget:paintTo(bb, qx + qpad, qy + qpad) end
-            Look.label(bb, M.status or _("Scan, or type in a browser"), tx, y + S(18), tw, S(20), 10, { color = Look.GRAY, keep_case = M.status and true or nil })
-            Page.wrap(bb, shown, Page.serif(19, true), tx, y + S(42), tw, 3, S(26))
+            Look.label(bb, M.status or _("Scan, or type in a browser"), tx, y + S(14), tw, S(20), 10, { color = Look.GRAY, keep_case = M.status and true or nil })
+            Page.wrap(bb, shown, Page.serif(19, true), tx, y + S(38), tw, 2, S(26))
             -- (the network's name, when the device tells: the phone must be on this one)
             if qr_cache.net == nil then qr_cache.net = M.network() or false end
             Look.label(bb, qr_cache.net and T(_("Phone on Wi-Fi: %1"), qr_cache.net) or _("Same Wi-Fi as this device"),
-                tx, y + S(124), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
+                tx, y + S(96), tw, S(20), 10, { color = Look.GRAY, keep_case = qr_cache.net and true or nil })
             if M.code() then
                 -- typed in instead of scanning: the browser asks for this,
                 -- on a white chip of its own
-                Look.label(bb, _("Code"), tx, y + S(150), tw, S(20), 10, { color = Look.GRAY })
+                Look.label(bb, _("Code"), tx, y + S(122), tw, S(20), 10, { color = Look.GRAY })
                 local big = require("ui/widget/textwidget"):new{ text = M.code(), face = Page.serif(24, true), fgcolor = BLACK }
                 local bsz = big:getSize()
-                box(bb, tx, y + S(172), bsz.w + S(24), bsz.h + S(8), { r = S(10), fill = WHITE })
-                big:paintTo(bb, tx + S(12), y + S(176))
+                box(bb, tx, y + S(142), bsz.w + S(24), bsz.h + S(8), { r = S(10), fill = WHITE })
+                big:paintTo(bb, tx + S(12), y + S(146))
                 big:free()
             end
         else
@@ -670,7 +749,7 @@ function M.show()
             if starting then msg = _("Starting the server…")
             elseif not on then msg = why or _("Transfer is off. Turn it on to get an address.")
             else msg = _("No Wi-Fi address yet. Connect to Wi-Fi: the address appears here.") end
-            Page.wrap(bb, msg, Page.serif(16, false, true), tx, y + S(50), tw, 6, S(25))
+            Page.wrap(bb, msg, Page.serif(16, false, true), tx, y + S(30), tw, 5, S(25))
         end
         y = y + card_h + gap
 
@@ -682,8 +761,13 @@ function M.show()
             off = _("Calibre: not connected"), connecting = _("Calibre: connecting…"),
             on = Cal.received > 0 and T(_("Calibre: connected · %1 received"), Cal.received) or _("Calibre: connected") })[cs]
         local cbw = S(150)
-        Look.label(bb, ctext, x + inset, y, w - (cs ~= "absent" and cbw or 0) - 3 * inset, ch3, 11)
+        local more = S(46)
+        Look.label(bb, ctext, x + inset, y, w - (cs ~= "absent" and (cbw + more + S(8)) or 0) - 3 * inset, ch3, 11)
         if cs ~= "absent" then
+            -- ⋯ : calibre's settings (the server, its password, the inbox)
+            local mr = Geom:new{ x = x + w - inset - cbw - S(8) - more, y = y, w = more, h = ch3 }
+            Look.label(bb, "\u{22EF}", mr.x, mr.y, mr.w, mr.h, 16, { align = "center" })
+            self:hit(mr, function() Cal.settings(mr, self) end)
             local cr = pill(bb, x + w - cbw - inset, y + math.floor((ch3 - S(38)) / 2), cbw, S(38),
                 cs == "off" and _("Connect") or _("Disconnect"), cs == "off")
             self:hit(cr, function()
@@ -742,7 +826,7 @@ function M.show()
 
     local page
     -- a large card over Home (or wherever it was opened), not a whole screen
-    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(720), radius = S(26) },
+    page = Page:new{ caption = _("Transfer"), draw = draw, card = { h = S(684), radius = S(26) },
         on_close = function()
             M._page = nil
             if qr_cache.widget then qr_cache.widget:free() end
