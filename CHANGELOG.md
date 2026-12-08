@@ -2,6 +2,15 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.43.0
+
+- **Calibre in Transfer**: calibre is Transfer's other way in.
+  - The card's Calibre row connects to calibre (its "Connect to wireless device"), and counts the books that arrive.
+  - Once calibre's been found, it connects on its own, quietly, when Transfer comes on and when the device wakes on Wi-Fi (only if that computer answers: no "searching" or "can't connect"). Transfer's settings: Calibre on its own.
+  - ⋯ on the row: the server (automatic, the one found last, or an address), the password, where books land, and KOReader's other calibre settings.
+  - The QR square is smaller, to make room.
+- KOReader's "Error connecting to the network" (it stayed until tapped, every time the device woke away from known Wi-Fi) is now a note that goes by itself.
+
 ## 1.42.1
 
 - **Home's pull-down, tighter**
