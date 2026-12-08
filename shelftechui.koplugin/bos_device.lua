@@ -5,6 +5,9 @@ Device comforts (Aleph ideas C4, C5).
                      for brightness, the RIGHT edge for warmth (a longer slide,
                      a bigger change), and a diagonal swipe anywhere for a full
                      refresh of the screen. Settings → Home → Edge swipes.
+  Quiet Wi-Fi errors KOReader's "Error connecting to the network" (it stays
+                     until tapped: the progress sync, on waking away from
+                     known Wi-Fi, raises it every time) as a toast that goes.
   Interface size     100% to 120%: KOReader's own screen DPI, scaled from the
                      device's, so everything (KOReader, Bookshelf, ShelfTechUI)
                      grows together. Takes effect after a restart.
@@ -88,6 +91,21 @@ function M.installHome()
             if not okG then logger.warn("ShelfTechUI: home edge swipe:", done) end
         end
         return orig(self, event)
+    end
+end
+
+-- ---------------------------------------------------------------- quiet Wi-Fi errors
+
+function M.installQuietNetworkError()
+    if M._quiet then return end
+    M._quiet = true
+    local ERR = _("Error connecting to the network")
+    local show = UIManager.show
+    UIManager.show = function(self, widget, ...)
+        if type(widget) == "table" and widget.text == ERR and not widget.timeout then
+            return show(self, require("ui/widget/notification"):new{ text = _("Couldn't connect to Wi-Fi") }, ...)
+        end
+        return show(self, widget, ...)
     end
 end
 

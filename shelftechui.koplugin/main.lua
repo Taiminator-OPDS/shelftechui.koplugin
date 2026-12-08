@@ -285,6 +285,7 @@ function BookshelfOS:init()
     UIManager:nextTick(function() pcall(function() require("stui_retro").squareBookshelf() end) end)
     -- home edge swipes (brightness, warmth, refresh)
     pcall(function() require("bos_device").installHome() end)
+    pcall(function() require("bos_device").installQuietNetworkError() end)
     -- the Library in the start menu (once)
     UIManager:nextTick(function() pcall(function() require("bos_library").seedStartMenu() end) end)
     -- For you: recommendation shelves, the want-to-read shelf
