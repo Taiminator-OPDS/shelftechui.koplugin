@@ -12,12 +12,14 @@ to it.
                               device (the store's, Hardcover's): its cover
                               as the banner, pills for what can be done,
                               About / Reviews / Quotes as tabs
-  M.finished(file, reader)    the card at a book's end: your stars (kept here
-                              and sent to Hardcover), now on Finished, and
-                              what to read next. In the book (reader: its
-                              ReaderUI, past its last page, in place of
-                              KOReader's end-of-book page): Close book too
-  M.installEnd(ui)            the book's end opens it (ReaderStatus)
+  M.page(file, reader, opts)  KOReader's book page (Book status), redone: how
+                              far you are, its status, your stars (kept here
+                              and sent to Hardcover), your review; once
+                              finished, what to read next. In a book: Keep
+                              reading / Close book. M.finished(file): the
+                              same, at a book's end (home, once it's closed)
+  M.installEnd(ui)            in a book, KOReader's Book status and its end
+                              open it (ReaderStatus)
   M.status(b)                 one answer, wherever a book shows, to "is it
                               mine, how far am I, is it on Hardcover"
   M.html(text)                plain text as the window's HTML
@@ -389,11 +391,14 @@ local function nextAfter(file)
     return best, me
 end
 
---- The card at a book's end (on home, once the book is closed): you finished
---- it -- your stars (to the book and, when you're signed in, Hardcover) -- it
---- now stands on Finished -- and what's next: the next in its series when
---- it's here, else looking for it (the store), or more by its author.
-function M.finished(file, reader)
+--- KOReader's book page (its BookStatusWidget), redone: the book, how far
+--- you are, its status (Reading / On hold / Finished), your stars (to the
+--- book and, when you're signed in, Hardcover), your review -- and, once
+--- it's finished, what's next: the next in its series when it's here, else
+--- looking for it (the store), or more by its author. In a book (reader:
+--- its ReaderUI) it ends with Keep reading / Close book; at home, Done.
+function M.page(file, reader, opts)
+    opts = opts or {}
     if M._end_open then return M._end_open end
     local Page = require("bos_page")
     local Look = require("bos_look")
@@ -407,26 +412,59 @@ function M.finished(file, reader)
     local nxt, me = nextAfter(file)
     local HC
     pcall(function() HC = require("bos_hardcover") if not HC.signedIn() then HC = nil end end)
-    local stars
-    pcall(function()
-        local DocSettings = require("docsettings")
-        local summary = DocSettings:open(file):readSetting("summary") or {}
-        stars = tonumber(summary.rating)
-    end)
-    local page
-    local function rate(v)
-        stars = v
-        pcall(function()
-            local DocSettings = require("docsettings")
-            local ds = DocSettings:open(file)
-            local summary = ds:readSetting("summary") or {}
-            summary.rating = v
-            ds:saveSetting("summary", summary)
-            ds:flush()
-            Repo.invalidateProgressCache(file)
+    local function summary()
+        local ui = readerUI(file)
+        local ok, sm = pcall(function()
+            local ds = ui and ui.doc_settings or require("docsettings"):open(file)
+            return ds:readSetting("summary") or {}, ds
         end)
-        if HC then pcall(HC.rating, file, v, title, author) end
+        return ok and sm or {}
+    end
+    -- how far: KOReader's own figures (its reading statistics, in a book)
+    local function progress()
+        local parts = {}
+        local ui = readerUI(file)
+        local pct, total
+        pcall(function()
+            local ds = ui and ui.doc_settings or require("docsettings"):open(file)
+            pct = ds:readSetting("percent_finished")
+            total = ui and ui.document:getPageCount() or ds:readSetting("doc_pages")
+        end)
+        if pct then parts[#parts + 1] = T(_("%1%"), math.floor(pct * 100 + 0.5)) end
+        local st = {}
+        pcall(function() st = ui and ui.statistics and ui.statistics:getStatsBookStatus() or {} end)
+        if st.pages and total then parts[#parts + 1] = T(_("%1 of %2 pages read"), st.pages, total)
+        elseif total then parts[#parts + 1] = T(_("%1 pages"), total) end
+        if st.time and st.time > 0 then
+            local m = math.floor(st.time / 60 + 0.5)
+            parts[#parts + 1] = m >= 60 and T(_("%1 h %2"), math.floor(m / 60), string.format("%02d", m % 60)) or T(_("%1 min"), m)
+        end
+        if st.days and st.days > 0 then parts[#parts + 1] = T(st.days == 1 and _("%1 day") or _("%1 days"), st.days) end
+        return table.concat(parts, " · ")
+    end
+    local page
+    local function set(field, value)
+        M.setSummary(file, field, value)
+        if field == "rating" and HC then pcall(HC.rating, file, value, title, author) end
         page:refresh("ui")
+    end
+    local function review()
+        local InputDialog = require("ui/widget/inputdialog")
+        local dlg
+        dlg = InputDialog:new{
+            title = _("Review"), input = summary().note or "", scroll = true, allow_newline = true,
+            text_height = S(150),
+            buttons = { {
+                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                { text = _("Save review"), is_enter_default = true, callback = function()
+                    local note = dlg:getInputText()
+                    UIManager:close(dlg)
+                    set("note", note ~= "" and note or nil)
+                end },
+            } },
+        }
+        UIManager:show(dlg)
+        dlg:onShowKeyboard()
     end
     local function go(fn)
         return function()
@@ -436,82 +474,127 @@ function M.finished(file, reader)
     end
     local function draw(self, bb, y, w)
         local x = self.pad
-        Page.wrap(bb, title, Look.serif(20, true), x, y, w, 2, S(30))
-        y = y + S(64)
-        if author then Look.label(bb, author, x, y - S(6), w, S(20), 11, { keep_case = true, color = Look.GRAY }) y = y + S(24) end
-        -- your stars
-        Look.label(bb, _("Your rating"), x, y + S(6), w, S(18), 9, {})
-        y = y + S(30)
-        local rects = Page.stars(bb, x, y, S(40), stars)
-        for i, r in ipairs(rects) do self:hit(r, function() rate(i) end) end
-        y = y + S(52)
-        Look.label(bb, HC and _("On your Finished shelf, here and on Hardcover") or _("On your Finished shelf"),
-            x, y, w, S(18), 9, { keep_case = true, color = Look.GRAY })
-        y = y + S(34)
-        bb:paintRect(x, y, w, Look.LINE, Look.INK)
-        y = y + S(16)
-        -- what's next
-        Look.label(bb, _("Next"), x, y, w, S(18), 9, {})
-        y = y + S(28)
-        local cw, ch = S(70), S(105)
-        local tx, tw = x + cw + S(18), w - cw - S(18)
-        local keys = {}
-        if nxt then
-            require("bos_cover").paint(bb, nxt.filepath, x, y, cw, ch)
-            Page.wrap(bb, nxt.title or "", Look.serif(14, true), tx, y, tw, 2, S(22))
-            Look.label(bb, T(_("%1, book %2 · on this device"), nxt.series or "", nxt.series_num), tx, y + S(48), tw, S(18), 9,
-                { keep_case = true, color = Look.GRAY })
-            keys[#keys + 1] = { _("Read it"), go(function() require("bos_shelf").open(nxt.filepath) end) }
-        elseif me and me.series then
-            Look.box(bb, x, y, cw, ch, { dashed = true })
-            Page.wrap(bb, T(_("%1, book %2"), me.series, (me.series_num or 0) + 1), Look.serif(14, true), tx, y, tw, 2, S(22))
-            Look.label(bb, _("Not on this device"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
-            keys[#keys + 1] = { _("Find it"), go(function() require("bos_store").open{ query = me.series } end) }
-        else
-            Look.box(bb, x, y, cw, ch, { dashed = true })
-            Page.wrap(bb, author and T(_("More by %1"), author) or _("Something new"), Look.serif(14, true), tx, y, tw, 2, S(22))
-            Look.label(bb, _("In your libraries"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+        local sm = summary()
+        local status = sm.status or "reading"
+        y = y + Page.wrap(bb, title, Look.serif(20, true), x, y, w, 2, S(30)) + S(4)
+        if author then Look.label(bb, author, x, y, w, S(20), 11, { keep_case = true, color = Look.GRAY }) y = y + S(26) end
+        local pr = progress()
+        if pr ~= "" then Look.label(bb, pr, x, y, w, S(20), 10, { keep_case = true }) y = y + S(26) end
+        y = y + S(10)
+        -- the status: three keys, the book's filled
+        local opts3 = { { "reading", _("Reading") }, { "abandoned", _("On hold") }, { "complete", _("Finished") } }
+        local gap, kh = S(10), S(44)
+        local kw = math.floor((w - 2 * gap - Look.SHADOW_SMALL) / 3)
+        for i, o in ipairs(opts3) do
+            local kx = x + (i - 1) * (kw + gap)
+            Look.button(bb, kx, y, kw, kh, o[2], { size = 11, on = status == o[1] })
+            self:hit(Geom:new{ x = kx, y = y, w = kw, h = kh }, function() if status ~= o[1] then set("status", o[1]) end end)
         end
-        if author then
-            -- (the surname: the keys share one line)
-            keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""):match("(%S+)$") or author)),
-                go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end) }
+        y = y + kh + S(18)
+        -- your stars
+        Look.label(bb, _("Your rating"), x, y, w, S(18), 9, {})
+        y = y + S(24)
+        local rects = Page.stars(bb, x, y, S(40), tonumber(sm.rating))
+        for i, r in ipairs(rects) do self:hit(r, function() set("rating", (tonumber(sm.rating) == i and i == 1) and nil or i) end) end
+        y = y + S(52)
+        -- your review: tap to write it
+        local rh = S(78)
+        Look.box(bb, x, y, w - Look.SHADOW_SMALL, rh, {})
+        local note = sm.note and sm.note ~= "" and sm.note
+        Page.wrap(bb, note or _("A few words about the book…"), Look.serif(14, false, true), x + S(14), y + S(10), w - S(32), 2, S(24),
+            not note and Look.GRAY or nil)
+        self:hit(Geom:new{ x = x, y = y, w = w, h = rh }, review)
+        y = y + rh + S(10)
+        if status == "complete" then
+            Look.label(bb, HC and _("On your Finished shelf, here and on Hardcover") or _("On your Finished shelf"),
+                x, y, w, S(18), 9, { keep_case = true, color = Look.GRAY })
+            y = y + S(30)
+            bb:paintRect(x, y, w, Look.LINE, Look.INK)
+            y = y + S(16)
+            -- what's next
+            Look.label(bb, _("Next"), x, y, w, S(18), 9, {})
+            y = y + S(28)
+            local cw, ch = S(70), S(105)
+            local tx, tw = x + cw + S(18), w - cw - S(18)
+            local keys = {}
+            if nxt then
+                require("bos_cover").paint(bb, nxt.filepath, x, y, cw, ch)
+                Page.wrap(bb, nxt.title or "", Look.serif(14, true), tx, y, tw, 2, S(22))
+                Look.label(bb, T(_("%1, book %2 · on this device"), nxt.series or "", nxt.series_num), tx, y + S(48), tw, S(18), 9,
+                    { keep_case = true, color = Look.GRAY })
+                keys[#keys + 1] = { _("Read it"), go(function() require("bos_shelf").open(nxt.filepath) end) }
+            elseif me and me.series then
+                Look.box(bb, x, y, cw, ch, { dashed = true })
+                Page.wrap(bb, T(_("%1, book %2"), me.series, (me.series_num or 0) + 1), Look.serif(14, true), tx, y, tw, 2, S(22))
+                Look.label(bb, _("Not on this device"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+                keys[#keys + 1] = { _("Find it"), go(function() require("bos_store").open{ query = me.series } end) }
+            else
+                Look.box(bb, x, y, cw, ch, { dashed = true })
+                Page.wrap(bb, author and T(_("More by %1"), author) or _("Something new"), Look.serif(14, true), tx, y, tw, 2, S(22))
+                Look.label(bb, _("In your libraries"), tx, y + S(48), tw, S(18), 9, { keep_case = true, color = Look.GRAY })
+            end
+            if author then
+                -- (the surname: the keys share one line)
+                keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""):match("(%S+)$") or author)),
+                    go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end) }
+            end
+            y = y + ch + S(20)
+            if #keys > 0 then
+                local k2 = math.floor((w - gap * (#keys - 1)) / #keys)
+                for i, k in ipairs(keys) do
+                    local kx = x + (i - 1) * (k2 + gap)
+                    Look.button(bb, kx, y, k2, S(48), k[1], {})
+                    self:hit(Geom:new{ x = kx, y = y, w = k2, h = S(48) }, k[2])
+                end
+                y = y + S(48) + gap
+            end
         end
         -- (in the book: keep reading, or close it; at home: done)
         local last = reader and {
             { _("Keep reading"), function() page:onClose() end },
             { _("Close book"), go(function() reader:onClose() end), true },
-        } or nil
-        if not last then keys[#keys + 1] = { _("Done"), function() page:onClose() end } end
-        y = y + ch + S(24)
-        local kh, gap = S(48), S(10)
-        local function row(list)
-            local kw = math.floor((w - gap * (#list - 1)) / #list)
-            for i, k in ipairs(list) do
-                local kx = x + (i - 1) * (kw + gap)
-                Look.button(bb, kx, y, kw, kh, k[1], { on = k[3] })
-                self:hit(Geom:new{ x = kx, y = y, w = kw, h = kh }, k[2])
-            end
-            y = y + kh
+        } or { { _("Done"), function() page:onClose() end } }
+        y = y + S(6)
+        local k3 = math.floor((w - gap * (#last - 1)) / #last)
+        for i, k in ipairs(last) do
+            local kx = x + (i - 1) * (k3 + gap)
+            Look.button(bb, kx, y, k3, S(48), k[1], { on = k[3] })
+            self:hit(Geom:new{ x = kx, y = y, w = k3, h = S(48) }, k[2])
         end
-        if #keys > 0 then row(keys) if last then y = y + gap end end
-        if last then row(last) end
-        return y
+        return y + S(48)
     end
-    page = Page:new{ caption = _("Finished"), draw = draw, card = { h = reader and S(580) or S(540), radius = S(26) },
-        on_close = function() M._end_open = nil end }
+    -- (its height at the start: with "Next" once it's finished)
+    local done0 = opts.ending or summary().status == "complete"
+    page = Page:new{ caption = opts.ending and _("Finished") or _("Book"), draw = draw,
+        card = { h = done0 and S(690) or S(500), radius = S(26) },
+        on_close = function()
+            M._end_open = nil
+            if reader and reader.doc_settings then pcall(function() reader.doc_settings:flush() end) end
+            if opts.on_close then pcall(opts.on_close) end
+        end }
     M._end_open = page
     page:show()
     return page
 end
 
---- Past a book's last page: this card, in place of KOReader's end-of-book
---- page or pop-up (Settings → Reading → Card at a book's end off: KOReader's).
+--- The card at a book's end, once it's closed (home).
+function M.finished(file, reader) return M.page(file, reader, { ending = true }) end
+
+--- KOReader's book page (Book status: its menu, gestures) is this page;
+--- past a book's last page too, in place of KOReader's end-of-book page or
+--- pop-up. (Settings → ShelfTechUI's book page off: KOReader's.)
 function M.installEnd(ui)
     local st = ui and ui.status
     if not st or st._stui_end then return end
     local own = st.onEndOfBook
     st._stui_end = own
+    local ownStatus = st.onShowBookStatus
+    st.onShowBookStatus = function(self, close_callback)
+        local file = self.ui.document and self.ui.document.file
+        if require("bos_settings_store").get("end_card") == false or not file then return ownStatus(self, close_callback) end
+        M.page(file, self.ui, { on_close = close_callback })
+        return true
+    end
     st.onEndOfBook = function(self, ...)
         local file = self.ui.document and self.ui.document.file
         local qs = require("ui/quickstart").quickstart_filename
@@ -524,7 +607,7 @@ function M.installEnd(ui)
         if G_reader_settings:isTrue("end_document_auto_mark") then self:markBook(true) end
         -- (it's been shown: not again when the book closes)
         self.ui.doc_settings:saveSetting("stui_end_card", true)
-        M.finished(file, self.ui)
+        M.page(file, self.ui, { ending = true })
         return true
     end
 end

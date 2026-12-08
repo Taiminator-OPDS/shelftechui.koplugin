@@ -1293,8 +1293,8 @@ function Page.items()
             _("When you've selected text, a small bar just under it (Highlight · Note · Copy · Look up · ⋯), clear of the handles; ⋯ shows the rest of the actions. Off: KOReader's highlight menu.")),
         toggle("highlight_handles", _("Handles on a selection"),
             _("When you've selected text, a handle at each end: drag one to take in more words, or fewer, before you highlight.")),
-        toggle("end_card", _("A card at a book's end"),
-            _("Past a book's last page (in place of KOReader's end-of-book page): your stars for it (sent to Hardcover too, when you're signed in there), what to read next -- the next in its series, or more by its author -- and Close book. Off: KOReader's own.")),
+        toggle("end_card", _("ShelfTechUI's book page"),
+            _("KOReader's Book status, and the page past a book's end, in the ShelfTechUI look: how far you are, its status, your stars (sent to Hardcover too, when you're signed in there), your review, and -- once it's finished -- what to read next, with Close book. Off: KOReader's own.")),
         toggle("kosync_background", _("Progress sync in the background"),
             _("KOReader's progress sync (KOSync) asks its server for your place when a book opens and sends it when the book closes, and the screen used to wait for the answer (2 s or more each time). With this on, it doesn't wait: the answer is used when it comes.")),
         {
