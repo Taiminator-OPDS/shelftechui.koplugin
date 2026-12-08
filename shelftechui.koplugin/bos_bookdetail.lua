@@ -12,9 +12,12 @@ to it.
                               device (the store's, Hardcover's): its cover
                               as the banner, pills for what can be done,
                               About / Reviews / Quotes as tabs
-  M.finished(file)            the card at a book's end: your stars (kept here
+  M.finished(file, reader)    the card at a book's end: your stars (kept here
                               and sent to Hardcover), now on Finished, and
-                              what to read next
+                              what to read next. In the book (reader: its
+                              ReaderUI, past its last page, in place of
+                              KOReader's end-of-book page): Close book too
+  M.installEnd(ui)            the book's end opens it (ReaderStatus)
   M.status(b)                 one answer, wherever a book shows, to "is it
                               mine, how far am I, is it on Hardcover"
   M.html(text)                plain text as the window's HTML
@@ -390,7 +393,8 @@ end
 --- it -- your stars (to the book and, when you're signed in, Hardcover) -- it
 --- now stands on Finished -- and what's next: the next in its series when
 --- it's here, else looking for it (the store), or more by its author.
-function M.finished(file)
+function M.finished(file, reader)
+    if M._end_open then return M._end_open end
     local Page = require("bos_page")
     local Look = require("bos_look")
     local S = Look.S
@@ -473,20 +477,56 @@ function M.finished(file)
             keys[#keys + 1] = { T(_("More by %1"), (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""):match("(%S+)$") or author)),
                 go(function() require("bos_store").open{ query = (author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", "")) } end) }
         end
-        keys[#keys + 1] = { _("Done"), function() page:onClose() end }
+        -- (in the book: keep reading, or close it; at home: done)
+        local last = reader and {
+            { _("Keep reading"), function() page:onClose() end },
+            { _("Close book"), go(function() reader:onClose() end), true },
+        } or nil
+        if not last then keys[#keys + 1] = { _("Done"), function() page:onClose() end } end
         y = y + ch + S(24)
         local kh, gap = S(48), S(10)
-        local kw = math.floor((w - gap * (#keys - 1)) / #keys)
-        for i, k in ipairs(keys) do
-            local kx = x + (i - 1) * (kw + gap)
-            Look.button(bb, kx, y, kw, kh, k[1], {})
-            self:hit(Geom:new{ x = kx, y = y, w = kw, h = kh }, k[2])
+        local function row(list)
+            local kw = math.floor((w - gap * (#list - 1)) / #list)
+            for i, k in ipairs(list) do
+                local kx = x + (i - 1) * (kw + gap)
+                Look.button(bb, kx, y, kw, kh, k[1], { on = k[3] })
+                self:hit(Geom:new{ x = kx, y = y, w = kw, h = kh }, k[2])
+            end
+            y = y + kh
         end
-        return y + kh
+        if #keys > 0 then row(keys) if last then y = y + gap end end
+        if last then row(last) end
+        return y
     end
-    page = Page:new{ caption = _("Finished"), draw = draw, card = { h = S(540), radius = S(26) } }
+    page = Page:new{ caption = _("Finished"), draw = draw, card = { h = reader and S(580) or S(540), radius = S(26) },
+        on_close = function() M._end_open = nil end }
+    M._end_open = page
     page:show()
     return page
+end
+
+--- Past a book's last page: this card, in place of KOReader's end-of-book
+--- page or pop-up (Settings → Reading → Card at a book's end off: KOReader's).
+function M.installEnd(ui)
+    local st = ui and ui.status
+    if not st or st._stui_end then return end
+    local own = st.onEndOfBook
+    st._stui_end = own
+    st.onEndOfBook = function(self, ...)
+        local file = self.ui.document and self.ui.document.file
+        local qs = require("ui/quickstart").quickstart_filename
+        if require("bos_settings_store").get("end_card") == false or not file
+                or (qs and file == qs) then
+            return own(self, ...)
+        end
+        -- (swiping on past the end: the card's already up)
+        if M._end_open then return true end
+        if G_reader_settings:isTrue("end_document_auto_mark") then self:markBook(true) end
+        -- (it's been shown: not again when the book closes)
+        self.ui.doc_settings:saveSetting("stui_end_card", true)
+        M.finished(file, self.ui)
+        return true
+    end
 end
 
 return M

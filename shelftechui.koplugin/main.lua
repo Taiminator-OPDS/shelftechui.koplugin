@@ -569,6 +569,8 @@ function BookshelfOS:onReaderReady()
     pcall(function() require("bos_pins").attach(self.ui) end)
     pcall(function() require("bos_pins").installHighlightButton(self.ui) end)
     pcall(function() require("bos_hardcover_sync").opened(self.ui) end)
+    -- past the last page: our Finished card (bos_bookdetail)
+    pcall(function() require("bos_bookdetail").installEnd(self.ui) end)
 end
 
 function BookshelfOS:onPageUpdate()
