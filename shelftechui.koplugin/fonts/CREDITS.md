@@ -20,10 +20,12 @@ is compliant.
 
 ## ShelfTechUI themes
 
-The Book theme (Settings → Themes) uses these, under the SIL Open Font License 1.1 (`OFL-themes.txt`, with each project's copyright line):
+The themes (Settings → Themes) use these, under the SIL Open Font License 1.1 (`OFL-themes.txt`, with each project's copyright line):
 
 | Theme | Font file(s) | Source |
 |---|---|---|
+| Retro | `VT323-Regular.ttf` | VT323 (Google Fonts), **unmodified** |
+| Book | `UnifrakturMaguntia-Book.ttf` | UnifrakturMaguntia (Google Fonts), **unmodified** (it has a Reserved Font Name) |
 | Book | `stui-CormorantSC-Bold.ttf`, `stui-LibreCaslonText-Regular.ttf`, `stui-LibreCaslonText-Italic.ttf`, `stui-LibreCaslonText-Bold.ttf` | Cormorant SC, Libre Caslon Text (Google Fonts) |
 
-**Modification note:** the `stui-` files are modified versions: variable fonts instantiated at one weight, then subset to Latin (Basic, Latin-1, Extended-A) plus common punctuation and symbols, with hinting removed. Neither family declares a Reserved Font Name. Retro uses KOReader's own Droid Sans Mono; Modern uses KOReader's own Noto Sans and the Inter ExtraBold above.
+**Modification note:** the `stui-` files are modified versions: variable fonts instantiated at one weight, then subset to Latin (Basic, Latin-1, Extended-A) plus common punctuation and symbols, with hinting removed. Neither family declares a Reserved Font Name. Retro's text is KOReader's own Droid Sans Mono; Modern uses KOReader's own Noto Sans and the Inter ExtraBold above.

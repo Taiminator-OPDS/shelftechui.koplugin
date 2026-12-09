@@ -89,7 +89,7 @@ function Page:paintCard(bb)
     -- keys are found before it)
     self:hit(Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }, function(p) p:onClose() end)
     self:hit(r, function() end)
-    if self.card.radius then
+    if self.card.radius and Look.RADIUS > 0 then
         -- rounded (card.radius): a soft grey edge for its shadow, then the
         -- white card with a thin line round it
         local rad = self.card.radius
@@ -105,13 +105,14 @@ function Page:paintCard(bb)
     local inner = r.w - Look.LINE * 2
     -- (Retro, a terminal: a prompt before the caption, a block cursor after)
     local term = Look.theme.cursor
+    local disp = Look.theme.display
     local tw = Look.label(bb, (term and "> " or "") .. tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE,
-        inner - kw - S(40), hh, 15, { bold = true })
+        inner - kw - S(40), hh, 15, { bold = not disp, face = disp and Look.display(21), keep_case = disp ~= nil })
     if term and tw then
         bb:paintRect(r.x + S(20) + tw + S(6), r.y + Look.LINE + math.floor((hh - S(20)) / 2), S(11), S(20), BLACK)
     end
     local kx = r.x + r.w - kw - S(10)
-    if self.card.radius then
+    if self.card.radius and Look.RADIUS > 0 then
         -- (× on a round outlined key, as the rest of a rounded card's keys)
         local d = S(34)
         local bx, by = kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2)
@@ -134,7 +135,7 @@ function Page:paintCard(bb)
         self:hit(Geom:new{ x = mx - S(4), y = r.y, w = kw + S(4), h = hh },
             function(p) p.on_more(p, Geom:new{ x = mx, y = r.y, w = kw, h = hh }) end)
     end
-    if not self.card.radius then bb:paintRect(r.x + S(12), r.y + hh, r.w - S(24), 1, Look.LIGHT or BLACK) end
+    if not (self.card.radius and Look.RADIUS > 0) then bb:paintRect(r.x + S(12), r.y + hh, r.w - S(24), 1, Look.LIGHT or BLACK) end
     if self.draw then
         local ok, err = pcall(self.draw, self, bb, r.y + hh + S(14), r.w - S(40))
         if not ok then logger.warn("ShelfTechUI: page draw:", err) end
@@ -186,13 +187,14 @@ function Page:paintTo(bb, x, y)
     local sx0, sx1 = S(6) + kw + S(8), rx - S(8)
     Look.stripes(bb, sx0, math.floor((hh - S(20)) / 2), sx1 - sx0, S(20))
     local term = Look.theme.cursor
-    local cap = (term and "> " or "") .. require("bos_look").case(tostring(self.caption or ""))
+    local face = Look.theme.display and Look.display(16)
+    local cap = (term and "> " or "") .. (face and tostring(self.caption or "") or Look.case(tostring(self.caption or "")))
     local cur = term and S(12) or 0
-    local cw = Look.textWidth(cap, 11) + S(18) + cur
+    local cw = Look.textWidth(cap, 11, nil, face) + S(18) + cur
     local cx = sx0 + math.floor((sx1 - sx0 - cw) / 2)
     local cy = math.floor((hh - S(24)) / 2)
     Look.box(bb, cx, cy, cw, S(24))
-    Look.label(bb, cap, cx, cy, cw - cur, S(24), 11, { align = "center" })
+    Look.label(bb, cap, cx, cy, cw - cur, S(24), 11, { align = "center", face = face, keep_case = true })
     if term then bb:paintRect(cx + cw - S(9) - cur + S(2), cy + S(5), S(8), S(14), BLACK) end
     bb:paintRect(0, hh - Look.LINE, W, Look.LINE, BLACK)
     if self.draw then

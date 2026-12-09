@@ -54,10 +54,10 @@ local WEEKDAYS = { _("Sunday"), _("Monday"), _("Tuesday"), _("Wednesday"), _("Th
 
 -- ---------------------------------------------------------------- drawing
 
--- (Retro: Roboto Condensed, as the phone's page draws the cards; other
--- themes: their text face)
+-- (the cards: Roboto Condensed, as the phone's page draws them; elsewhere:
+-- the theme's text face)
 local function tface(size, bold, italic)
-    if Look.theme.id == "retro" then
+    if Look.CLASSIC then
         return Look.face(bold and "RobotoCondensed-Bold.ttf" or italic and "RobotoCondensed-Italic.ttf"
             or "RobotoCondensed-Regular.ttf", size)
     end
@@ -609,6 +609,8 @@ function Story:hit(rect, fn) table.insert(self.hits, { rect = rect, fn = fn }) e
 
 --- One card, with its frame: the bars along the top, the year, ✕.
 function Story:paintCard(bb, id, for_picture)
+    -- (in Wrapped's fixed look, whatever the theme: the phone draws the same)
+    if not Look.CLASSIC then return Look.classic(self.paintCard, self, bb, id, for_picture) end
     local W, H = Screen:getWidth(), Screen:getHeight()
     local dark = id == "persona"
     local paper, ink = dark and BLACK or Look.PAPER, dark and WHITE or Look.INK

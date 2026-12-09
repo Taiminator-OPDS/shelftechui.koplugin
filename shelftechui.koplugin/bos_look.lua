@@ -1,21 +1,8 @@
 --[[
-ShelfTechUI's design language, in one place: the "retro tech" Bookshelf look
-every screen is drawn with.
-
-  type      Bookshelf's own faces for text people read; the monospaced
-            "infont" in bold capitals for chrome (tabs, labels, buttons,
-            numbers)
-  boxes     square corners, a 2px black outline, a hard black shadow
-            down and to the right (no soft grey, no rounding)
-  titles    a pinstriped strip with a close box (Retro.TitleStrip)
-  fills     pinstripes for a filled part (progress, brightness)
-  handles   a square handle that sits on its shadow, and drops onto it
-            (black) while held
-  pressed   black, pushed down onto the shadow
-
-Every primitive follows the theme in use (bos_theme): its type, frames,
-shadows, bands, tracks and handles. The descriptions above are Retro's; the
-other themes swap each part for their own.
+ShelfTechUI's design language, in one place: the primitives every screen is
+drawn with (type, boxes, buttons, bands, fills, tracks, handles, panel edges).
+Each follows the theme in use (bos_theme), so a screen draws once and looks
+like Retro, Modern or Book. L.classic(fn) draws in Wrapped's fixed look.
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -49,7 +36,8 @@ L.LINE = math.max(1, math.floor(S(th.line == 0 and 1 or th.line) + 0.5))  -- out
 L.THIN = math.max(1, S(1.5))        -- separators inside a strip
 L.SHADOW = S(4)                     -- room for the shadow of a panel or a card
 L.SHADOW_SMALL = S(3)               -- of a button or a tile
-L.RADIUS = th.frame == "round" and S(th.radius) or 0  -- KOReader frames' corners
+local function radius() return th.frame == "round" and S(th.radius) or 0 end
+L.RADIUS = radius()                 -- KOReader frames' corners
 
 local PLUGIN_DIR = (debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".")
 local FONT_DIR = PLUGIN_DIR .. "/fonts"
@@ -76,6 +64,8 @@ if not Font._stui_themed then
     Font.getFace = function(self, font, size, faceindex)
         local real = (font and self.fontmap[font]) or font
         if not isOurs(real) then return orig(self, font, size, faceindex) end
+        -- (a small face drawn larger, to sit as KOReader's does)
+        if real == th.chrome and th.size and not L.CLASSIC then size = math.floor(size * th.size + 0.5) end
         local FontList = require("fontlist")
         local old = FontList.fontdir
         FontList.fontdir = FONT_DIR
@@ -89,6 +79,7 @@ if not Font._stui_themed then
     end
     -- the controls' face, everywhere KOReader's widgets ask for "infont"
     -- (every screen the retro skin restyled sets its controls in it)
+    Font._stui_infont = Font.fontmap.infont
     if th.chrome ~= "infont" then
         Font.fontmap.infont = th.chrome
         Font.fontmap.smallinfont = th.chrome
@@ -104,7 +95,13 @@ end
 
 --- The face for controls (Retro: KOReader's monospaced "infont").
 function L.mono(size)
+    if L.CLASSIC then return Font:getFace(Font._stui_infont or "infont", size) end
     return Font:getFace("infont", size)
+end
+
+--- The face for titles (Book: blackletter), else the controls' face.
+function L.display(size)
+    return th.display and L.face(th.display, size) or L.mono(size)
 end
 
 --- The theme's reading-UI face (lists, rows, dialogs, Bookshelf's home), or
@@ -159,8 +156,8 @@ function L.case(text)
     return th.upper and text:upper() or text
 end
 
-function L.textWidth(text, size, bold)
-    local t = tw(text, L.mono(size), nil, nil, bold)
+function L.textWidth(text, size, bold, face)
+    local t = tw(text, face or L.mono(size), nil, nil, bold)
     local w = t:getSize().w
     t:free()
     return w
@@ -170,7 +167,7 @@ end
 function L.label(bb, text, x, y, w, h, size, opts)
     opts = opts or {}
     local s = opts.keep_case and text or L.case(text)
-    local t = tw(s, L.mono(size or 13), opts.color, math.max(1, w), opts.bold)
+    local t = tw(s, opts.face or L.mono(size or 13), opts.color, math.max(1, w), opts.bold)
     local sz = t:getSize()
     local tx = x
     if opts.align == "center" then tx = x + math.floor((w - sz.w) / 2)
@@ -206,6 +203,26 @@ local function disc(bb, cx, cy, r, c)
 end
 L.disc = disc
 
+--- A box with its corners cut at 45° (Retro), k px.
+local function chamfer(bb, x, y, w, h, k, c)
+    for j = 0, k - 1 do
+        local d = k - j
+        bb:paintRect(x + d, y + j, w - 2 * d, 1, c)
+        bb:paintRect(x + d, y + h - 1 - j, w - 2 * d, 1, c)
+    end
+    bb:paintRect(x, y + k, w, h - 2 * k, c)
+end
+
+--- A fleuron centred on cx, cy: a diamond between two small ones (Book).
+local function fleuron(bb, cx, cy, c, paper)
+    local r = S(6)
+    bb:paintRect(cx - 3 * r, cy - S(3), 6 * r, S(6), paper or WHITE)
+    diamond(bb, cx, cy, r + S(1), paper or WHITE)
+    diamond(bb, cx, cy, r, c)
+    diamond(bb, cx, cy, math.floor(r / 2), paper or WHITE)
+    for _i, sx in ipairs({ -1, 1 }) do diamond(bb, cx + sx * (r + S(7)), cy, S(3), c) end
+end
+
 -- ------------------------------------------------------------ bands and fills
 
 --- The theme's band: the decoration in a title strip's free room (Retro:
@@ -234,6 +251,10 @@ function L.fill(bb, x, y, w, h)
     if f == "stripes" then
         local line = math.max(1, S(1))
         for yy = y, y + h - line, S(3) do bb:paintRect(x, yy, w, line, BLACK) end
+    elseif f == "segments" then
+        -- a meter's lit blocks
+        local step = math.max(S(5), math.min(S(10), math.floor(h * 0.7)))
+        for xx = x, x + w - 1, step do bb:paintRect(xx, y, math.min(step - math.max(1, S(2)), x + w - xx), h, BLACK) end
     elseif f == "hatch" then
         for xx = x, x + w - 1, S(4) do bb:paintRect(xx, y, math.min(S(2), x + w - xx), h, L.LIGHT) end
     else
@@ -280,11 +301,39 @@ function L.box(bb, x, y, w, h, opts)
         end
         return
     end
+    if f == "chamfer" then
+        local k = math.min(S(th.radius), math.floor(math.min(w, h) / 3))
+        if b > 0 then
+            chamfer(bb, x, y, w, h, k, c)
+            chamfer(bb, x + b, y + b, w - 2 * b, h - 2 * b, math.max(0, k - math.floor(b * 0.6 + 0.5)), fill)
+        else
+            chamfer(bb, x, y, w, h, k, fill)
+        end
+        return
+    end
     if b > 0 then
         bb:paintRect(x, y, w, h, c)
         bb:paintRect(x + b, y + b, w - 2 * b, h - 2 * b, fill)
     else
         bb:paintRect(x, y, w, h, fill)
+    end
+    if f == "ornate" and b > 0 and w > S(24) and h > S(20) then
+        -- a tome's frame: a hairline inside the rule; large boxes get corner
+        -- pieces, wide ones a fleuron on the top rule
+        local hl = math.max(1, S(0.75))
+        local big = w > S(90) and h > S(56)
+        local g = b + (big and S(3) or S(2))
+        local lc = fill == th.press and WHITE or c
+        outline(bb, x + g, y + g, w - 2 * g, h - 2 * g, hl, lc)
+        if big then
+            local cs = S(10)
+            for _i, p in ipairs({ { x, y }, { x + w - cs, y }, { x, y + h - cs }, { x + w - cs, y + h - cs } }) do
+                bb:paintRect(p[1], p[2], cs, cs, c)
+                bb:paintRect(p[1] + hl + 1, p[2] + hl + 1, cs - 2 * hl - 2, cs - 2 * hl - 2, fill)
+                diamond(bb, p[1] + math.floor(cs / 2), p[2] + math.floor(cs / 2), S(2.5), c)
+            end
+            if w > S(220) then fleuron(bb, x + math.floor(w / 2), y + math.floor(b / 2), c, fill) end
+        end
     end
 end
 
@@ -300,16 +349,6 @@ function L.button(bb, x, y, w, h, label, opts)
     local o = 0
     L.box(bb, x + o, y + o, w, h, { shadow = (enabled and not down) and sh or 0,
         fill = (down or on) and th.press or th.paper, color = enabled and th.ink or L.LIGHT, border = opts.border })
-    if th.frame == "page" and not (down or on) and w > S(30) and h > S(24) then
-        -- a dog-eared corner
-        local d = S(9)
-        for i = 0, d - 1 do
-            bb:paintRect(x + o + w - d + i, y + o + 1, d - i, 1, WHITE)
-            bb:paintRect(x + o + w - d, y + o + 1 + i, i + 1, 1, L.LIGHT)
-        end
-        bb:paintRect(x + o + w - d, y + o + 1, 1, d, th.ink)
-        bb:paintRect(x + o + w - d, y + o + d, d, 1, th.ink)
-    end
     local ink = (down or on) and WHITE or (enabled and BLACK or L.MID)
     if opts.paint then
         opts.paint(bb, x + o, y + o, w, h, ink)
@@ -329,6 +368,9 @@ function L.edge(bb, x, y, w, dir, sh)
     local s = th.shadow
     local ry = dir > 0 and (y - t) or y
     bb:paintRect(x, ry, w, t, c)
+    if th.frame == "ornate" then
+        bb:paintRect(x, dir > 0 and (ry - S(3)) or (ry + t + S(2)), w, math.max(1, S(0.75)), c)
+    end
     if s == "soft" then
         bb:paintRect(x, dir > 0 and y or (y - S(3)), w, S(3), th.shade)
     elseif s == "pages" then
@@ -359,6 +401,13 @@ local function knobShape(bb, cx, cy, held, big)
                 bb:paintRect(x0 + math.floor(w / 2) + cut, y0 + yy, w - math.floor(w / 2) - cut, 1, held and L.GRAY or BLACK)
             end
         end
+    elseif k == "bar" then
+        -- a block cursor
+        local w, h = big and S(10) or S(8), big and S(30) or S(24)
+        local x0, y0 = cx - math.floor(w / 2), cy - math.floor(h / 2)
+        bb:paintRect(x0 - S(2), y0 - S(2), w + S(4), h + S(4), th.paper)
+        bb:paintRect(x0, y0, w, h, th.ink)
+        if held then bb:paintRect(x0 + S(2), y0 + S(2), w - S(4), h - S(4), th.paper) end
     else
         return false
     end
@@ -380,8 +429,14 @@ local function trackBody(bb, x, y, w, h, fw, b)
         outline(bb, x, gy, w, gh, 1, th.ink)
         L.fill(bb, x + 1, gy + 1, w - 2, gh - 2)
         if fw > 0 then bb:paintRect(x, gy, math.min(fw, w), gh, th.press) end
+    elseif tk == "segments" then
+        -- a framed meter, lit in blocks
+        L.box(bb, x, y, w, h, { border = b })
+        local pad = math.max(1, S(2))
+        local iw = math.min(fw, w - 2 * b) - 2 * pad
+        if iw > 0 then L.fill(bb, x + b + pad, y + b + pad, iw, h - 2 * b - 2 * pad) end
     else
-        -- retro: a framed pinstriped bar, filled black
+        -- a framed pinstriped bar, filled black
         L.box(bb, x, y, w, h, { border = b })
         L.fill(bb, x + b, y + b + 1, w - 2 * b, h - 2 * b - 2)
         if fw > 0 then bb:paintRect(x + b, y + b, math.min(fw, w - 2 * b), h - 2 * b, BLACK) end
@@ -574,6 +629,26 @@ function L.rounded(widget, line, color)
         bb:paintBorder(x, y, sz.w, sz.h, line or L.LINE, color or th.ink, rr)
     end
     return widget
+end
+
+--- Draw `fn` in Wrapped's fixed look (bos_theme.CLASSIC), whatever the theme:
+--- its phone page draws the same cards.
+function L.classic(fn, ...)
+    if L.CLASSIC then return fn(...) end
+    local saved = {}
+    for k, v in pairs(Theme.CLASSIC) do saved[k] = th[k]; th[k] = v end
+    local keep = { "text", "serif", "display", "cursor" }
+    for _i, k in ipairs(keep) do saved[k] = th[k]; th[k] = nil end
+    local line, rad, ink, paper, press = L.LINE, L.RADIUS, L.INK, L.PAPER, L.PRESS
+    L.CLASSIC = true
+    L.LINE, L.RADIUS = math.max(1, math.floor(S(th.line) + 0.5)), radius()
+    L.INK, L.PAPER, L.PRESS = th.ink, th.paper, th.press
+    local ok, a, b, c = pcall(fn, ...)
+    for k, v in pairs(saved) do th[k] = v end
+    L.CLASSIC = nil
+    L.LINE, L.RADIUS, L.INK, L.PAPER, L.PRESS = line, rad, ink, paper, press
+    if not ok then error(a, 0) end
+    return a, b, c
 end
 
 return L

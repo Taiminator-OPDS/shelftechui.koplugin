@@ -1,5 +1,8 @@
 Fonts for ShelfTechUI's themes. Each is under the SIL Open Font License 1.1 (full text below).
 
+Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com)
+Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturMaguntia.
+Copyright (c) 2009, Peter Wiegel.
 Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)
 Copyright 2018 The Libre Caslon Text Project Authors (https://github.com/thundernixon/Libre-Caslon)
 

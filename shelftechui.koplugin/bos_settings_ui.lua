@@ -127,6 +127,9 @@ local function bflag(size) local _f, b = UI.boldFace(size) return b end
 -- ---------------------------------------------------------------------------
 
 local Look = require("bos_look")
+-- titles: the theme's display face (Book: blackletter), else bold
+local function tface(size) return Look.theme.display and Look.display(math.floor(size * 1.15)) or bface(size) end
+local function tflag(size) return not Look.theme.display and bflag(size) end
 local LINE = Look.LINE          -- outline thickness
 local RADIUS = Look.RADIUS      -- the theme's corners (Retro: square)
 local HAIRLINE = Blitbuffer.COLOR_LIGHT_GRAY
@@ -1321,7 +1324,7 @@ function HubScreen:pageHeader(w)
     if lvl.kind == "root" then
         -- top left: back (out of the app, to where it was opened)
         local back = self:key("\u{2039}", function() self:closeAll() end, { plain = true, face = bface(26), bold = bflag(26) })
-        local title = TextWidget:new{ text = _("Settings"), face = bface(30), bold = bflag(30), max_width = w - S(140) }
+        local title = TextWidget:new{ text = _("Settings"), face = tface(30), bold = tflag(30), max_width = w - S(140) }
         table.insert(vg, spread(HorizontalGroup:new{ align = "center", back, HorizontalSpan:new{ width = S(6) }, title }, close))
         table.insert(vg, VerticalSpan:new{ width = S(12) })
         table.insert(vg, self:searchField(w))
@@ -1345,7 +1348,7 @@ function HubScreen:pageHeader(w)
         local right = HorizontalGroup:new{ align = "center", find, HorizontalSpan:new{ width = S(10) }, close }
         table.insert(vg, spread(back, right))
         table.insert(vg, VerticalSpan:new{ width = S(6) })
-        table.insert(vg, TextWidget:new{ text = lvl.title or "", face = bface(26), bold = bflag(26), max_width = w })
+        table.insert(vg, TextWidget:new{ text = lvl.title or "", face = tface(26), bold = tflag(26), max_width = w })
     end
     table.insert(vg, VerticalSpan:new{ width = S(6) })
     return vg
