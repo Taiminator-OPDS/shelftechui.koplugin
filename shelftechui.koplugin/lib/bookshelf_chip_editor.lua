@@ -703,7 +703,7 @@ function Editor:editTab(tab_id, opts)
     end
 
     -- copyShelf(): a copy of this shelf, everything in it included (a shelf
-    -- of shelves' own shelves, a Shelf module's own shelf), right after it,
+    -- of shelves' own shelves), right after it,
     -- opened in its editor so the one thing to change is a tap away.
     local function copyShelf()
         if closed then return end
@@ -738,7 +738,6 @@ function Editor:editTab(tab_id, opts)
     -- canMove(): somewhere to go -- a shelf of shelves other than this one
     -- and its own, or the shelf menu when it sits inside one.
     local function canMove()
-        if draft.card_only then return false end
         local targets = TabModel.moveTargets(TabModel.load(), tab_id)
         return #targets > 1 or draft.parent ~= nil
     end
@@ -1398,11 +1397,6 @@ function Editor:editTab(tab_id, opts)
                     -- "grouping" in the label: readers asking how to make a
                     -- shelf of series or authors did not look for it under
                     -- "Source" (maintainer).
-                    -- A Shelf module's shelf is offered no grouping
-                    -- (_pickSource), so its row says Source alone.
-                    if TabModel.isCardOnly(draft) then
-                        return _("Source: ") .. _resolveSourceLabel(draft.source)
-                    end
                     return _("Source / grouping: ") .. _resolveSourceLabel(draft.source)
                 end,
                 icon_func = function() return Editor._sourceIcon(draft.source) end,
@@ -1527,78 +1521,6 @@ function Editor:editTab(tab_id, opts)
         }
 
         local look_row = {}
-        -- A module among this shelf's books (covers or spines). The shelf
-        -- on screen only, never a module's own shelf. With Modules > On the
-        -- shelf off, or on a List shelf, the card stays, greyed, saying why:
-        -- it vanished with nothing to say so (maintainer).
-        if opts.bw and opts.bw.chip == tab_id and not draft.card_only
-                and opts.bw._editShelfModules then
-            local why
-            if not require("lib/bookshelf_settings_store").microOnShelf() then
-                why = _("Off in Settings")
-            elseif opts.bw:_isListMode() then
-                why = _("Not in List view")
-            end
-            -- How many the shelf has (maintainer); none yet, the way to add one.
-            local n_mods = #(require("lib/bookshelf_shelf_modules").list(draft) or {})
-            local value = why or (n_mods > 0 and T(_("%1 on this shelf"), n_mods))
-            look_row[#look_row + 1] = {
-                text = value and T(_("Modules: %1"), value) or _("Modules: Add to this shelf\xE2\x80\xA6"),
-                icon = "\u{EB94}",   -- shape-plus
-                enabled = why == nil,
-                -- The picker as a page of the editor (Home > Modules), like
-                -- Theme: it was a window of its own over the editor, titled
-                -- differently, with no way back (user test). Picking closes
-                -- the editor and adds the module as before.
-                callback = why == nil and function()
-                    local function addOne()
-                        require("lib/bookshelf_module_picker"):show(function(key)
-                            finish()
-                            opts.bw:_editShelfModules(nil, { add = true, key = key })
-                        end, { for_hero = true, over = Editor._over({ _("Modules") }) })
-                    end
-                    -- On spines: a page of them, each to its own menu (a
-                    -- spine row is no grid, so the layout editor is the
-                    -- covers' only; the card closed the editor and opened
-                    -- nothing, maintainer), and Add module.
-                    local function modulesPage()
-                        local Modules = require("lib/bookshelf_start_menu_modules")
-                        local d
-                        d = Editor._menu{ title = _("Modules"), page = function()
-                            local blocks = {}
-                            for _i, m in ipairs(require("lib/bookshelf_shelf_modules").list(draft) or {}) do
-                                local def = Modules.get(m.module)
-                                blocks[#blocks + 1] = { type = "row",
-                                    label = (def and def.title) or m.module,
-                                    value = m.ornament and m.ornament:gsub("%.%w+$", "") or nil,
-                                    icon = "\u{EB94}",
-                                    callback = function()
-                                        finish()
-                                        opts.bw:_spineShowModule(m.id)
-                                        opts.bw:_spineModuleMenu(m)
-                                    end }
-                            end
-                            blocks[#blocks + 1] = { type = "row", label = _("Add module\xE2\x80\xA6"),
-                                icon = "\xEF\x91\x8D", callback = addOne }   -- plus, as + Add
-                            return { strip = { { type = "summary",
-                                text = _("Modules stand among this shelf's books. Tap one to move, size or remove it.") } },
-                                blocks = blocks }
-                        end }
-                        return d
-                    end
-                    -- Some there: on covers the layout editor, which moves,
-                    -- removes and adds them; none: straight to the picker.
-                    if n_mods > 0 and opts.bw:_isSpineMode() then return modulesPage() end
-                    if n_mods > 0 then
-                        finish()
-                        opts.bw:_editShelfModules()
-                        return
-                    end
-                    addOne()
-                end or nil,
-            }
-        end
-
         -- (ShelfTechUI) A series' books as one stack (a box set on spines), or
         -- one by one: a tap switches, the shelf behind follows. Single series
         -- can be set apart by holding a stack or a book of it.
@@ -1667,7 +1589,7 @@ function Editor:editTab(tab_id, opts)
             pair_row,
             -- Where a source's own rows replace Sort (src_rows, below).
             src_rows and sort_row or {},
-            -- The shelf's Theme, and a module among its books (look_row).
+            -- The shelf's Theme (look_row).
             look_row,
             -- The foot row: Delete | New shelf | Close (maintainer). One
             -- Close, not Cancel and Save: every change has already been
@@ -1737,7 +1659,7 @@ function Editor:editTab(tab_id, opts)
                     -- Not greyed when there is nowhere to go: a fresh install
                     -- has no shelf of shelves, and a dead button said nothing
                     -- about why (user test). A tap says how to make one.
-                    enabled_func = function() return hasSource() and not draft.card_only end,
+                    enabled_func = function() return hasSource() end,
                     callback     = function()
                         if canMove() then return moveShelf() end
                         UIManager:show(require("ui/widget/infomessage"):new{
@@ -1819,15 +1741,6 @@ function Editor:editTab(tab_id, opts)
             })
         end
 
-        -- A Shelf module's own shelf: not in the shelf menu, so nothing to
-        -- move along it; and it lives and dies with its module (removing the
-        -- module deletes it, its settings switch to another), so no Delete,
-        -- Copy, Move to or new shelf beside it. The first row keeps Edit
-        -- shelf name alone; the last row is the actions.
-        if draft.card_only then
-            buttons[1] = { buttons[1][1] }
-            buttons[#buttons] = {}
-        end
 
         -- Laid out to the popup style guide (STYLE.md), from the same rows:
         -- the first row (move left, Edit label, move right) and the last
@@ -2971,7 +2884,7 @@ function Editor:_pickSource(draft, on_close)
             title    = (opts and opts.title) or PICK_CRUMB[kind] or kind,
             -- A page of the editor: Home > Source > Series.
             over     = Editor._over({
-                TabModel.isCardOnly(draft) and _("Shelf module source") or _("Source"),
+                _("Source"),
                 PICK_CRUMB[kind] or kind }),
             -- No selected state: pickers are one-shot select-and-close.
             on_cell_tap = function(item)
@@ -3262,12 +3175,6 @@ function Editor:_pickSource(draft, on_close)
         return { text = (on and idText(cur_id) and (label .. ": " .. idText(cur_id)) or label) .. CHEV,
             on = on, callback = on_pick }
     end
-    -- A module's shelf: one of a kind only.
-    local function one(specific, label, on_pick)
-        local on = cur == specific
-        return { type = "row", half = true, label = label,
-            value = on and idText(cur_id) or _("Pick one"), on = on, callback = on_pick }
-    end
     local function group_pick(kind_value)
         return function() open_group_picker(kind_value, kind_value,
             kind_value == "series" and "single_series" or kind_value) end
@@ -3276,88 +3183,64 @@ function Editor:_pickSource(draft, on_close)
     local function page()
         local blocks = {}
         local function add(b) blocks[#blocks + 1] = b end
-        local card_only = TabModel.isCardOnly(draft)
         local more
         add({ type = "heading", text = _("Books") })
-        if card_only then
-            -- The module shows a folder shelf's books flattened anyway (its
-            -- bookSource), so the folder-tree twins were the same shelf twice
-            -- (maintainer).
-            add({ type = "option", half = true, text = _("Home"), desc = DESC.library,
-                on = cur == "library", callback = set_simple("library") })
-            add({ type = "option", half = true, text = _("A folder"), desc = DESC.folder_flat,
-                on = cur == "folder_flat", callback = function() open_folder_picker("folder_flat") end })
-        else
-            add({ type = "option", half = true, text = _("Home (flattened)"), desc = DESC.library,
-                icon = "\u{EA31}",
-                on = cur == "library", callback = set_simple("library") })
-            add({ type = "option", half = true, text = _("Home (folders)"), desc = DESC.all,
-                icon = "\u{E952}",
-                on = cur == "all", callback = set_simple("all") })
-            -- One folder, as folders or flattened (#76): the same picker,
-            -- differing only in how the shelf draws it.
-            add({ type = "option", text = _("A folder"), icon = "\u{E94A}",
-                desc = ((cur == "folder" or cur == "folder_flat") and idText(cur_id)) or _("Any folder on the device."),
-                on = cur == "folder" or cur == "folder_flat",
-                callback = function() open_folder_picker("folder") end,
-                links = {
-                    { text = _("As folders") .. CHEV, on = cur == "folder",
-                      callback = function() open_folder_picker("folder") end },
-                    { text = _("Flattened") .. CHEV, on = cur == "folder_flat",
-                      callback = function() open_folder_picker("folder_flat") end },
-                } })
-        end
+        add({ type = "option", half = true, text = _("Home (flattened)"), desc = DESC.library,
+            icon = "\u{EA31}",
+            on = cur == "library", callback = set_simple("library") })
+        add({ type = "option", half = true, text = _("Home (folders)"), desc = DESC.all,
+            icon = "\u{E952}",
+            on = cur == "all", callback = set_simple("all") })
+        -- One folder, as folders or flattened (#76): the same picker,
+        -- differing only in how the shelf draws it.
+        add({ type = "option", text = _("A folder"), icon = "\u{E94A}",
+            desc = ((cur == "folder" or cur == "folder_flat") and idText(cur_id)) or _("Any folder on the device."),
+            on = cur == "folder" or cur == "folder_flat",
+            callback = function() open_folder_picker("folder") end,
+            links = {
+                { text = _("As folders") .. CHEV, on = cur == "folder",
+                  callback = function() open_folder_picker("folder") end },
+                { text = _("Flattened") .. CHEV, on = cur == "folder_flat",
+                  callback = function() open_folder_picker("folder_flat") end },
+            } })
         add({ type = "chips", items = {
             chip("recent", _("Recently read")),
             chip("latest", _("Latest added")),
             { text = _("Favorites"), icon = Editor._favGlyph(), on = cur == "favorites",
               callback = set_simple("favorites") },
         } })
-        if card_only then
-            -- It shows books, so no stacks (series, authors, a shelf of
-            -- shelves...) and nothing online; a shelf of one of them is books.
-            add({ type = "heading", text = _("Just one") })
-            add(one("single_series", _("Series"), group_pick("series")))
-            add(one("author", _("Author"), group_pick("author")))
-            add(one("genre", _("Genre"), group_pick("genre")))
-            add(one("collection", _("Collection"), open_tag_picker))
-            add(one("format", _("Format"), group_pick("format")))
-            add(one("rating", _("Rating"), open_rating_picker))
-            add(one("language", _("Language"), group_pick("language")))
-        else
-            -- Grouped: what readers looked for and did not find under
-            -- "Source" (maintainer). Stacks and a shelf of one of them are
-            -- two sections, so each reads as a choice of its own.
-            add({ type = "heading", text = _("Grouped: a stack for each") })
-            add({ type = "chips", items = {
-                stackChip("series", _("Series"), "\u{E97A}"),
-                stackChip("authors", _("Authors"), "\u{E703}"),
-                stackChip("genres", _("Genres"), "\u{EA14}"),
-                stackChip("tags", _("Collections"), "\u{E7BF}"),
-                stackChip("formats", _("Formats"), "\u{E918}"),
-                stackChip("ratings", _("Ratings"), "\u{EBCD}"),
-                stackChip("languages", _("Languages"), "\u{ECC9}"),
-            } })
-            add({ type = "heading", text = _("Just one") })
-            add({ type = "chips", items = {
-                oneChip("single_series", _("A series"), group_pick("series")),
-                oneChip("author", _("An author"), group_pick("author")),
-                oneChip("genre", _("A genre"), group_pick("genre")),
-                oneChip("collection", _("A collection"), open_tag_picker),
-                oneChip("format", _("A format"), group_pick("format")),
-                oneChip("rating", _("A rating"), open_rating_picker),
-                oneChip("language", _("A language"), group_pick("language")),
-            } })
-            add({ type = "heading", text = _("More") })
-            -- Shelf of shelves (5.4): tiles that are shelves of their own.
-            -- OPDS always offered, even with no catalog set up yet: its
-            -- picker is also where catalogs are added, edited and deleted.
-            more = {
-                { text = _("Shelf of shelves"), on = cur == "shelves", callback = set_simple("shelves") },
-                { text = ((cur == "opds") and _resolveSourceLabel(draft.source) or _("OPDS catalog")) .. CHEV,
-                  on = cur == "opds", callback = function() open_opds_picker() end },
-            }
-        end
+        -- Grouped: what readers looked for and did not find under
+        -- "Source" (maintainer). Stacks and a shelf of one of them are
+        -- two sections, so each reads as a choice of its own.
+        add({ type = "heading", text = _("Grouped: a stack for each") })
+        add({ type = "chips", items = {
+            stackChip("series", _("Series"), "\u{E97A}"),
+            stackChip("authors", _("Authors"), "\u{E703}"),
+            stackChip("genres", _("Genres"), "\u{EA14}"),
+            stackChip("tags", _("Collections"), "\u{E7BF}"),
+            stackChip("formats", _("Formats"), "\u{E918}"),
+            stackChip("ratings", _("Ratings"), "\u{EBCD}"),
+            stackChip("languages", _("Languages"), "\u{ECC9}"),
+        } })
+        add({ type = "heading", text = _("Just one") })
+        add({ type = "chips", items = {
+            oneChip("single_series", _("A series"), group_pick("series")),
+            oneChip("author", _("An author"), group_pick("author")),
+            oneChip("genre", _("A genre"), group_pick("genre")),
+            oneChip("collection", _("A collection"), open_tag_picker),
+            oneChip("format", _("A format"), group_pick("format")),
+            oneChip("rating", _("A rating"), open_rating_picker),
+            oneChip("language", _("A language"), group_pick("language")),
+        } })
+        add({ type = "heading", text = _("More") })
+        -- Shelf of shelves (5.4): tiles that are shelves of their own.
+        -- OPDS always offered, even with no catalog set up yet: its
+        -- picker is also where catalogs are added, edited and deleted.
+        more = {
+            { text = _("Shelf of shelves"), on = cur == "shelves", callback = set_simple("shelves") },
+            { text = ((cur == "opds") and _resolveSourceLabel(draft.source) or _("OPDS catalog")) .. CHEV,
+              on = cur == "opds", callback = function() open_opds_picker() end },
+        }
         -- Registered sources (lib/bookshelf_sources): the Kindle's own
         -- library, and any plugin's (issue 452), shown only when usable.
         local Sources = require("lib/bookshelf_sources")
@@ -3386,16 +3269,13 @@ function Editor:_pickSource(draft, on_close)
             more[#more + 1] = { text = Sources.label(id) or id, on = cur == id, callback = on_tap }
         end
         if more then
-            if card_only then add({ type = "heading", text = _("More") }) end
             add({ type = "chips", items = more })
         end
         return { blocks = blocks }
     end
 
     d = Editor._menu{
-        -- A module's shelf is offered no grouping, so the title says what it
-        -- is choosing (maintainer).
-        title   = TabModel.isCardOnly(draft) and _("Shelf module source") or _("Source"),
+        title   = _("Source"),
         page    = page,
         on_back = on_close,
         anchor  = _highAnchor(function() return d end),

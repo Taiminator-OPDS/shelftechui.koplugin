@@ -73,7 +73,8 @@ local _settings = nil
 
 -- Large values are routed to their OWN files (not bookshelf.lua), so saving an
 -- ordinary preference doesn't rewrite them:
---   * "micromodule_*" keys      -> settings/bookshelf/micromodule_data.lua
+--   * "micromodule_*" keys      -> settings/bookshelf/micromodule_data.lua (the
+--     start menu's quote: its source, refresh, books and colours left out)
 --   * "hardcover_links" (cache) -> settings/bookshelf/hardcover_links.lua
 --   * "opds_cache" (cache)      -> cache/bookshelf/opds.lua
 --   * "ornament_decks"          -> settings/bookshelf/ornament_decks.lua (every
@@ -85,7 +86,7 @@ local _settings = nil
 -- touched (and so the standalone test runner can stub them).
 local _mm, _hc, _opds, _od
 local function mm()
-    _mm = _mm or require("lib/bookshelf_micromodule_store")
+    _mm = _mm or require("lib/bookshelf_file_store").new(Paths.settingsFile("micromodule_data.lua"))
     return _mm
 end
 local function hc()
@@ -275,44 +276,6 @@ function Store.save(key, value)
     _generation = _generation + 1
 end
 
--- Per-surface micro-module placement. Three INDEPENDENT surfaces -- the start
--- menu, the hero area, and the full-screen footer button -- each on/off, so a
--- user can run modules in any combination (e.g. a clock in the hero AND a
--- different set behind the full-screen button). Toggling all three off makes
--- microAnyEnabled() false, the kill switch that lets the loader skip all
--- micro-module code (handy for ruling out performance issues).
---
--- Supersedes the old 3-way micro_modules_placement ("hero"/"fullscreen"/"off").
--- Unset per-surface keys fall back to that legacy value so existing installs
--- migrate transparently: "hero" -> hero on, "fullscreen" -> full-screen on,
--- "off" -> hero+full-screen off. The start-menu surface defaults ON regardless
--- (start menus have always shown module cards, independent of the old
--- placement, so upgraders don't lose them).
-local function legacyPlacement()
-    local p = Store.read("micro_modules_placement")
-    if p == "hero" or p == "fullscreen" or p == "off" then return p end
-    if Store.read("micro_modules_disabled") == true then return "off" end
-    return "hero"
-end
-
-function Store.microInStartMenu()
-    local v = Store.read("micro_in_start_menu")
-    if v ~= nil then return v == true end
-    return true  -- start-menu module cards predate (and never keyed off) placement
-end
-
-function Store.microInHero()
-    local v = Store.read("micro_in_hero")
-    if v ~= nil then return v == true end
-    return legacyPlacement() == "hero"
-end
-
-function Store.microFullscreenButton()
-    local v = Store.read("micro_fullscreen_button")
-    if v ~= nil then return v == true end
-    return legacyPlacement() == "fullscreen"
-end
-
 -- What a tap on a book in the EXPANDED shelf does:
 --   "show_detail"  -- restore the hero showing that book
 --   "open"         -- open the book on a single tap (default)
@@ -323,20 +286,6 @@ function Store.expandedTapAction()
     local v = Store.read("expanded_tap_action")
     if v == "show_detail" or v == "open" or v == "open_double" then return v end
     return Store.isTrue("tap_to_open_double") and "open_double" or "open"
-end
-
--- Modules among a shelf's books (Shelf editor > Add a module to this shelf,
--- an ornament's Pin here). On by default; off, a shelf shows only its books
--- and the ornaments it deals, and its modules are kept for when it is on.
-function Store.microOnShelf()
-    return Store.read("micro_on_shelf") ~= false
-end
-
--- Kill switch: true while ANY surface is on. When false the micro-module
--- registry scan / loader is skipped entirely (no rendering, no async fetches).
-function Store.microAnyEnabled()
-    return Store.microInStartMenu() or Store.microInHero() or Store.microFullscreenButton()
-        or Store.microOnShelf()
 end
 
 -- saveDeferred(key, value): in-memory write only -- no flush. For hot-path

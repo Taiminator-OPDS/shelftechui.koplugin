@@ -624,10 +624,8 @@ ListRow.dividerColor = dividerColor
 -- it separates.
 --
 -- Two thirds, which on this surface's endpoints paints byte 85 -- exactly
--- Blitbuffer.COLOR_GRAY_5, which is this plugin's declared MUTED role
--- (lib/bookshelf_start_menu_modules.lua:42 names it, and the hero modules and
--- the module kit draw every heading, hint and attribution with it). So the
--- list's secondary line is the same grey as every other piece of secondary
+-- Blitbuffer.COLOR_GRAY_5, the plugin's muted grey. So the list's secondary
+-- line is the same grey as every other piece of secondary
 -- text in the plugin; it is reached the way THIS surface has to reach a colour
 -- rather than by naming the constant.
 --

@@ -270,7 +270,7 @@ end
 function TabModel.getActive()
     local out = {}
     for _i, t in ipairs(TabModel.load()) do
-        if t.enabled ~= false and not t.parent and not t.card_only then
+        if t.enabled ~= false and not t.parent then
             out[#out + 1] = t
         end
     end
@@ -362,20 +362,18 @@ function TabModel.isSibling(a, b)
 end
 
 -- inOrder(t, me) -> true when t takes a place in me's order: shown, at
--- me's level, and neither a card's own shelf (those have no place on the bar).
+-- me's level.
 local function inOrder(t, me)
     return t.enabled ~= false and TabModel.isSibling(t, me)
-        and not TabModel.isCardOnly(t) and not TabModel.isCardOnly(me)
 end
 
 -- orderSiblings(tabs, id) -> the shelves at id's level as the bar shows them
--- (hidden ones and cards' shelves left out), id among them; {} when id is
--- missing or a card's shelf. The shelf editor's Shelf order page lists these.
+-- (hidden ones left out), id among them; {} when id is missing. The shelf editor's Shelf order page lists these.
 function TabModel.orderSiblings(tabs, id)
     local me
     for _i, t in ipairs(tabs) do if t.id == id then me = t; break end end
     local out = {}
-    if not me or TabModel.isCardOnly(me) then return out end
+    if not me then return out end
     for _i, t in ipairs(tabs) do
         if inOrder(t, me) then out[#out + 1] = t end
     end
@@ -427,33 +425,15 @@ function TabModel.newTab(tabs, label)
     }
 end
 
--- ── Card shelves (6.0) ──────────────────────────────────────────────────────
--- A shelf made for one Shelf card (micromodules/shelf.lua): an ordinary
--- record with card_only = true, edited in the normal shelf editor, shown by
--- its card and nowhere on the main screen. getActive (the chip bar, swiping,
--- the theme menu) leaves it out; the few readers of the whole list that show
--- shelves to the reader ask isCardOnly. Removed with its card.
-function TabModel.isCardOnly(t)
-    return type(t) == "table" and t.card_only == true
-end
-
--- newCardShelf(tabs) -> a pending card shelf (see newTab); the caller adds it
--- to the list and saves.
-function TabModel.newCardShelf(tabs)
-    local _ = require("lib/bookshelf_i18n").gettext
-    local t = TabModel.newTab(tabs, _("Module shelf"))
-    t.card_only = true
-    return t
-end
-
 -- prunePending() -> true when it removed anything: shelves still pending
--- (and anything inside them) from a session that stopped mid-creation.
+-- (and anything inside them) from a session that stopped mid-creation, and
+-- the shelves the removed Shelf module kept for itself (card_only).
 -- Called once at start-up; never while an editor may hold one.
 function TabModel.prunePending()
     local tabs = TabModel.load()
     local doomed = {}
     for _i, t in ipairs(tabs) do
-        if t.pending then doomed[#doomed + 1] = t.id end
+        if t.pending or t.card_only then doomed[#doomed + 1] = t.id end
     end
     if #doomed == 0 then return false end
     for _i, id in ipairs(doomed) do TabModel.removeTree(tabs, id) end
@@ -502,10 +482,8 @@ end
 -- copyTree(tabs, id, label) -> the copy's id, or nil when `id` is missing.
 -- A deep copy of `id` labelled `label`, and of every shelf inside it under
 -- its own label, each with a new id; placed right after the original's tree
--- so it sits beside it (in the same shelf of shelves, if any). A Shelf
--- module's own shelf (card_only, named by its tab_id) is copied too: the
--- two would otherwise share one, and removing either module would delete it
--- from under the other. Mutates `tabs`; the caller saves.
+-- so it sits beside it (in the same shelf of shelves, if any). Mutates
+-- `tabs`; the caller saves.
 function TabModel.copyTree(tabs, id, label)
     local pos = treeBlock(tabs, id)
     if #pos == 0 then return nil end
@@ -514,8 +492,7 @@ function TabModel.copyTree(tabs, id, label)
         local c = deepCopy(tabs[i])
         c.pending = nil
         -- newId reads the list, so every copy stays in it (at the end) until
-        -- all the ids this call hands out are taken, its modules' shelves'
-        -- included.
+        -- all the ids this call hands out are taken.
         c.id = TabModel.newId(tabs)
         remap[tabs[i].id] = c.id
         copies[#copies + 1] = c
@@ -523,13 +500,7 @@ function TabModel.copyTree(tabs, id, label)
     end
     for _i, c in ipairs(copies) do
         if c.parent and remap[c.parent] then c.parent = remap[c.parent] end
-        for _j, m in ipairs(type(c.shelf_modules) == "table" and c.shelf_modules or {}) do
-            local own
-            for _k, t in ipairs(tabs) do if t.id == m.tab_id then own = t; break end end
-            if TabModel.isCardOnly(own) then
-                m.tab_id = TabModel.copyTree(tabs, own.id, nil) or m.tab_id
-            end
-        end
+        c.shelf_modules = nil
     end
     copies[1].label = label or copies[1].label
     -- Now into place: straight after the original's tree.
@@ -545,14 +516,13 @@ function TabModel.copyTree(tabs, id, label)
 end
 
 -- moveTargets(tabs, id) -> where `id` can move: { {} } for the top level
--- (no id), then every shelf of shelves that is not `id`, not inside it, and
--- not a Shelf module's own shelf, in stored order.
+-- (no id), then every shelf of shelves that is not `id` and not inside it,
+-- in stored order.
 function TabModel.moveTargets(tabs, id)
     local inside = TabModel.descendantIds(id, tabs)
     local out = { {} }
     for _i, t in ipairs(tabs) do
-        if TabModel.isShelves(t) and t.id ~= id and not inside[t.id]
-                and not TabModel.isCardOnly(t) then
+        if TabModel.isShelves(t) and t.id ~= id and not inside[t.id] then
             out[#out + 1] = t
         end
     end

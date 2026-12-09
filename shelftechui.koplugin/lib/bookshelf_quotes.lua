@@ -1,10 +1,8 @@
 --[[
-Shared "quote of the day" provider, sourced from the user's own highlights.
-
-Extracted from the quote_of_day micromodule so the %quote / %quote_source hero
-tokens (issue #174) and the micromodule draw from ONE cache -- the home screen
-and the start-menu card show the same daily quote, and the sidecar walk runs
-once per day rather than per consumer.
+The "quote of the day" provider: the reader's own highlights, quotes files,
+or both. The start menu's quote and the %quote / %quote_source hero tokens
+(issue #174) draw from ONE cache, so the home screen and the start menu show
+the same daily quote, and the sidecar walk runs once per day.
 
 Storage shape (KOReader DocSettings sidecars, accessed ONLY via the DocSettings
 API -- never by statting sibling .sdr paths):
@@ -13,9 +11,10 @@ API -- never by statting sibling .sdr paths):
     have NO `drawer` and their `text` is auto-filler, so we require `drawer`.
   * legacy: "highlight" table keyed by page number -> array of { text, pos0, ... }.
 
-Refresh mode (micromodule_quote_of_day_refresh): "daily" (default -- one pick
-per calendar day, stable across restarts) or "open" (a fresh pick each menu
-open, keyed on the loader's menu-open generation). reroll() bumps a session
+Refresh mode (micromodule_quote_of_day_refresh, its key kept from the module
+it came from): "daily" (default -- one pick per calendar day, stable across
+restarts) or "open" (a fresh pick each time the start menu opens:
+Quotes.opened, which the start menu counts up). reroll() bumps a session
 nonce so "New quote" steps to a different pick without waiting for the date.
 ]]
 local SafeText = require("lib/bookshelf_text_safe")
@@ -83,8 +82,7 @@ end
 
 local function cacheKey()
     if Quotes.readRefresh() == "open" then
-        local Modules = require("lib/bookshelf_start_menu_modules")
-        return "g" .. tostring(Modules.menu_generation) .. ":" .. _nonce
+        return "g" .. tostring(Quotes.opened or 0) .. ":" .. _nonce
     end
     local key = "d" .. os.date("%Y-%m-%d") .. ":" .. _nonce
     local gen = filterGen()

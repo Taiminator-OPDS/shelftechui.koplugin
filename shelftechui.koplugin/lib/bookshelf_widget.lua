@@ -4,7 +4,6 @@
 --
 local InputContainer  = require("ui/widget/container/inputcontainer")
 local BookshelfSettings = require("lib/bookshelf_settings_store")
-local Breaker = require("lib/bookshelf_module_breaker")
 local GestureZones    = require("lib/bookshelf_gesture_zones")
 local TextSegments    = require("lib/bookshelf_text_segments")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -378,31 +377,6 @@ function BookshelfWidget:init()
     -- it restores on launch AND on widget re-creation (e.g. reader return).
     self._expanded = BookshelfSettings.isTrue("home_expanded")
 
-    -- Hero content mode: "current" (the currently-reading / preview book
-    -- card) or "micro" (the micro-module grid). Seeded from the
-    -- hero_area_mode setting ("Hero area starts with…"); toggled live by the
-    -- chip bar. Like _expanded, this is session state — only the *starting*
-    -- mode persists, so a fresh widget instance reseeds from the setting.
-    -- The hero only starts in micro mode when micro-modules are placed "in the
-    -- hero area" (placement == "hero"); "fullscreen" (footer-button overlay) and
-    -- "off" both keep the book hero, and the modules chip is omitted below, so
-    -- in-hero micro mode is unreachable in those placements.
-    self._hero_mode = (BookshelfSettings.microInHero()
-        and BookshelfSettings.read("hero_area_mode") == "micro_modules")
-        and "micro" or "current"
-
-    -- Home-screen crash recovery (issue #163): if the hero micro grid's paint
-    -- crashed last launch, its light-touch sentinel marker survived on disk.
-    -- Come up with the cover hero this session so the user isn't locked out of
-    -- the home screen, and clear the marker so the next launch retries the grid.
-    if self._hero_mode == "micro" then
-        local mp = Breaker.heroMarkerPath()
-        local ok_c, crashed = pcall(Breaker.fileCrashed, mp)
-        if ok_c and crashed then
-            self._hero_mode = "current"
-            pcall(Breaker.endFile, mp)
-        end
-    end
 
     local Selection = require("lib/bookshelf_selection")
     self._selection = Selection.new()
@@ -1328,11 +1302,7 @@ function BookshelfWidget:_rebuild()
     -- the book the hero is showing right now". In expanded mode there's no
     -- visible hero, so the chip is always deselected — tapping it acts as
     -- "restore hero on the lastfile" (clears _expanded AND _preview_book).
-    -- In micro mode the hero shows the module grid, not the lastfile, so the
-    -- "currently reading" chip is deselected (the "modules" chip owns the
-    -- active triangle instead — only one can point at the hero at a time).
-    local current_in_hero = (self._hero_mode ~= "micro")
-        and (not self._expanded)
+    local current_in_hero = (not self._expanded)
         and ((not self._preview_book)
              or (_lastfile_fp and self._preview_book.filepath == _lastfile_fp))
     active_chips[#active_chips + 1] = {
@@ -1417,28 +1387,6 @@ function BookshelfWidget:_rebuild()
     -- (ShelfTechUI: no search key here -- the search field at the top of
     -- home searches the library the same way, and "All in your library"
     -- opens this very results view.)
-    -- "Micro modules" hero toggle at the right end, after search. Like the
-    -- "currently reading" chip it's an action chip that renders an upward
-    -- triangle when active, pointing at the hero slot it controls; the two
-    -- are mutually exclusive (current_in_hero is gated off in micro mode), so
-    -- exactly one points at the hero at any time. Nerd-font glyph U+EC6F
-    -- (view-grid) → UTF-8 EE B1 AF.
-    -- Only present when the hero micro-module surface is on; the full-screen
-    -- button and start-menu surfaces have their own access points, not a chip.
-    if BookshelfSettings.microInHero() then
-        active_chips[#active_chips + 1] = {
-            key        = "modules",
-            nerd_glyph = "\xEE\xB1\xAF",
-            action     = true,
-            -- Action chip, but long-pressable: routes to on_hold("modules")
-            -- (the micro-module options menu) rather than the tab editor.
-            holdable   = true,
-            -- Deselected while expanded (the grid is hidden behind the strip),
-            -- mirroring the "currently reading" chip's expanded-mode behaviour;
-            -- tapping it then restores the grid.
-            selected   = (self._hero_mode == "micro") and (not self._expanded),
-        }
-    end
     -- Cache the ordered chip keys + hidden state so the edge-swipe
     -- handlers can cycle between tabs without re-deriving them. The
     -- list reflects the ordering TabModel.getActive() returned (the
@@ -1663,26 +1611,15 @@ function BookshelfWidget:_rebuild()
     -- the existing tree without rebuilding chips/shelves/pagination — see
     -- the fast-path in _previewBook below.
     local hero
-    -- Cleared each rebuild; the micro / expanded builders below re-record their
+    -- Cleared each rebuild; the expanded builder below re-records its
     -- status strip so the minute tick + device events can swap it in place
     -- (#292). Left nil for the book-detail hero, which uses the right-column
     -- swap path instead.
     self._hero_status_strip = nil
     if self._expanded then
         -- Expanded (swipe-up) collapses the hero to the thin status strip and
-        -- frees a shelf row — in BOTH modes. In micro mode this is the
-        -- "hide the micro modules" affordance; swipe-down (or tapping the
-        -- modules chip) restores the grid.
+        -- frees a shelf row.
         hero = self:_buildExpandedStrip(content_w, hero_h, PAD)
-    elseif self._hero_mode == "micro" then
-        -- Micro-module grid (with the full-width status line pinned above it,
-        -- same as the expanded strip) fills the content_w × hero_h slot the
-        -- book hero would.
-        hero = self:_buildMicroHero(content_w, hero_h, PAD)
-        -- No HeroCard is mounted under the grid; clear the stale reference so
-        -- the in-place hero / right-column swap paths (status ticks, rating,
-        -- description) no-op on a grid instead of touching a detached card.
-        self._hero_card = nil
     else
         hero = self:_buildHero(content_w, hero_cover_w, hero_cover_h, hero_h, PAD)
     end
@@ -1858,35 +1795,6 @@ function BookshelfWidget:_rebuild()
                 end
                 return
             end
-            -- "Micro modules" chip: switch the hero to the module grid.
-            -- Mutually exclusive with the book hero — clears _expanded so
-            -- the grid claims the full (non-strip) hero slot. No-op when
-            -- already in micro mode (mirrors the "current" chip's no-op
-            -- when already selected). Full rebuild: the chip's own selected
-            -- state and the "current" chip's both flip.
-            if key == "modules" then
-                -- No-op only when the grid is already visible; when collapsed
-                -- (expanded strip showing) this restores it, like swipe-down.
-                if self._hero_mode == "micro" and not self._expanded then return end
-                local was_expanded = self._expanded
-                self:_clearDpadFocus()
-                self._hero_mode = "micro"
-                self._hero_page = 1 -- always enter the grid on the first page
-                self:_setExpanded(false)
-                require("lib/bookshelf_start_menu_modules").bumpGeneration()
-                if was_expanded then
-                    -- Leaving expanded mode also changes the shelf row count,
-                    -- so the whole layout shifts — full refresh.
-                    self:_rebuild()
-                    UIManager:setDirty(self, "ui")
-                else
-                    -- Book hero <-> grid: same hero height, shelves unchanged,
-                    -- so scope the refresh to the hero + chip band instead of
-                    -- flashing the whole screen.
-                    self:_rebuildRefreshHeroAndChips()
-                end
-                return
-            end
             -- "Currently reading" chip clears the preview so the hero
             -- falls back to Repo.getCurrent() (= lastfile). Same effect
             -- as the swipe-up gesture, but discoverable via the visible
@@ -1913,7 +1821,6 @@ function BookshelfWidget:_rebuild()
                 -- refresh below covers.
                 local prior_rect = self:_shelfSlotRect(prior_fp)
                 self:_clearDpadFocus()
-                self._hero_mode    = "current"
                 self._preview_book = nil
                 self._tap_selected_fp = nil
                 self:_setExpanded(false)
@@ -1993,12 +1900,6 @@ function BookshelfWidget:_rebuild()
         -- edit_shelf_tap, already said yes); else a long-press.
         on_hold = function(key, from_tap)
             if not from_tap and not Gestures.on("edit_shelf") then return end
-            -- The modules chip isn't an editable tab; its long-press opens the
-            -- micro-module options menu instead of the tab editor.
-            if key == "modules" then
-                self:_showModulesOptions()
-                return
-            end
             if key == "search" then
                 self:_showSearchViewModePicker()
                 return
@@ -2050,7 +1951,7 @@ function BookshelfWidget:_rebuild()
         all_items, _total_hint = self:_spineCachedFetch(MAX_FETCH)
         self._draft_items_cache = { all_items = all_items, total_hint = _total_hint }
     else
-        all_items, _total_hint = self:_fetchWithShelfModules(MAX_FETCH)
+        all_items, _total_hint = self:_fetchChipItems(MAX_FETCH)
         all_items = all_items or {}
         self._draft_items_cache = { all_items = all_items, total_hint = _total_hint }
     end
@@ -4875,8 +4776,7 @@ function BookshelfWidget:_openBook(book, after_open_callback, opts)
     -- no-op when the tap didn't land on a visible cover). Painted before
     -- the launch so it also precedes an unpark splice - the squeeze then
     -- reads as the opening motion completing into the page.
-    -- opts.no_effect: the caller played it already, on a cover of its own
-    -- (a micro-module's: lib/bookshelf_module_open).
+    -- opts.no_effect: the caller played it already, on a cover of its own.
     if not (opts and opts.no_effect) then
         UIManager:forceRePaint()
         pcall(function() self:_paintOpeningEffect(book.filepath) end)
@@ -5382,153 +5282,6 @@ function BookshelfWidget:_buildHero(content_w, hero_cover_w, hero_cover_h, hero_
     return card
 end
 
--- _buildMicroHero(content_w, hero_h, PAD) — the micro-module grid with the
--- hero's status line (time / battery / wifi) pinned full-width above it, no
--- hairline, the same treatment the expanded strip uses. Keeps the status line
--- visible in micro mode. Shared by _rebuild and _swapMicroHeroInPlace so both
--- build the same structure. Falls back to a bare grid when the status region
--- is disabled / empty (buildStatusRow returns nil). The grid is sized to the
--- height left under the status line so the whole thing still fits hero_h.
--- D-pad build opts for the in-hero micro grid: reserve the focus ring on any
--- d-pad device (so moving focus in/out of the hero never resizes cells), and
--- draw it on the cursor cell only while the hero zone holds focus.
-function BookshelfWidget:_microHeroOpts()
-    local dpad = Device:hasDPad()
-    return {
-        focusable  = dpad or nil,
-        focused_id = (dpad and self._focus_zone == "hero")
-                     and self._hero_cell_cursor or nil,
-        -- The layout editor's working copy while it is open on the panel.
-        edit       = self._module_edit,
-    }
-end
-
--- True when the hero zone is a navigable micro-module grid (d-pad device,
--- micro placement, grid showing). The book hero and expanded strip keep their
--- existing single-unit focus behaviour.
-function BookshelfWidget:_heroIsMicroGrid()
-    return Device:hasDPad() and self._hero_mode == "micro" and not self._expanded
-end
-
--- Enter the hero zone onto its micro grid. Focus always arrives from below (the
--- chips or book grid), so seed the cursor on the bottom row, nearest column.
-function BookshelfWidget:_enterHeroMicro(col_hint)
-    self._focus_zone = "hero"
-    local rows = self._hero_grid_rows
-    local last = rows and rows[#rows]
-    if last and #last > 0 then
-        self._hero_cell_cursor = last[math.min(col_hint or 1, #last)]
-    else
-        self._hero_cell_cursor = nil
-    end
-    self:_swapMicroHeroInPlace()
-end
-
--- Move the hero-grid cursor. Returns true if it moved within the grid, false at
--- the edge (the caller then runs the normal zone transition / stays put).
-function BookshelfWidget:_heroMicroNav(dir)
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    local nid = HeroModules.navMove(self._hero_grid_rows, self._hero_cell_cursor, dir)
-    if nid and nid ~= self._hero_cell_cursor then
-        self._hero_cell_cursor = nid
-        self:_swapMicroHeroInPlace()
-        return true
-    end
-    return false
-end
-
-function BookshelfWidget:_buildMicroHero(content_w, hero_h, PAD)
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    local mopts = self:_microHeroOpts()
-    -- Same current-book resolution as _buildExpandedStrip; the status row only
-    -- needs the book for its progress/title tokens (device tokens come from
-    -- _buildDeviceState).
-    local current = (self._preview_book and self._preview_book.filepath
-                     and Repo.buildBook(self._preview_book.filepath))
-                     or self._preview_book
-                     or self:_currentHeroBook()
-    -- Keep the full-width status hairline in micro mode (issue #176/#180
-    -- follow-up): same separator + Y as the book hero's right-column status,
-    -- just spanning the full width like the status text already does.
-    local status_row = HeroCard.buildStatusRow(current, self:_buildDeviceState(),
-                                               content_w, true, true)
-    -- A page-dots band is ALWAYS reserved under the grid, one page or many,
-    -- so adding a second page never resizes the cells above it.
-    local dots_h = Screen:scaleBySize(16)
-    -- dotsFor(h): the dots in a content_w x h band (default the one under
-    -- the grid).
-    local function dotsFor(h)
-        -- The panel's own grid, kept apart from the shared bw._module_grid
-        -- (which the full-screen view also writes): the layout editor reads it.
-        local info = self._module_grid
-        if info and info.surface == "hero" then self._hero_grid_info = info end
-        local count = (info and info.pages) and #info.pages or 1
-        return HeroModules.pageDots(count, HeroModules.pageIndex(info), content_w, h or dots_h)
-    end
-    if not status_row then
-        self._hero_status_strip = nil
-        local grid = HeroModules.build(self, content_w, math.max(1, hero_h - dots_h), PAD, mopts)
-        return VerticalGroup:new{ align = "left", grid, dotsFor() }
-    end
-    local VerticalSpan = require("ui/widget/verticalspan")
-    local OverlapGroup = require("ui/widget/overlapgroup")
-    -- Tight gap under the status line (half the hero PAD); a full PAD read as
-    -- slightly too much space above the grid.
-    local gap     = math.max(1, math.floor((PAD or 0) / 2))
-    local status_h = status_row:getSize().h
-    -- With a status line the page dots sit in its middle (its content is at
-    -- either end), not in a band under the grid: a Shelf module in the bottom
-    -- row hangs its plank front and heading into that band, and the dots were
-    -- drawn across them (maintainer). The grid has the band's height too.
-    dots_h = 0
-    local grid_h  = math.max(1, hero_h - status_h - gap)
-    local grid    = HeroModules.build(self, content_w, grid_h, PAD, mopts)
-    -- Centred on the status text, above the row's hairline and the padding
-    -- under it (HeroCard.buildStatusRow: text, hairline, padding): centred
-    -- on the whole row they sat on the line (maintainer).
-    local text_row = rawget(status_row, 1)   -- its text line (not a shelf row)
-    local ok_t, text_h = pcall(function() return text_row:getSize().h end)
-    local dots    = dotsFor((ok_t and text_h and text_h > 0) and text_h or status_h)
-    -- The status line is swapped in place every minute (_swapHeroStatusStrip):
-    -- it is the group's first child, the dots its second.
-    local head = OverlapGroup:new{
-        dimen = Geom:new{ w = content_w, h = status_h },
-        status_row,
-        dots,
-    }
-    local vg = VerticalGroup:new{
-        align = "left",
-        head,
-        VerticalSpan:new{ width = gap },
-        grid,
-    }
-    -- Pin the whole strip to hero_h.
-    --
-    -- The grid packs its rows by division, so it can come back a pixel or two
-    -- SHORT of the grid_h it was asked for. The cover hero is exactly hero_h,
-    -- so that shortfall is the amount everything below moves by when the
-    -- reader toggles micro-modules on -- the shelf menu visibly jumping up a
-    -- pixel, which is how this was found.
-    --
-    -- Measured on the GRID, before vg is asked for its own size: VerticalGroup
-    -- caches its offsets on the first getSize, so measuring vg and then adding
-    -- to it would leave the cached offsets a child short.
-    local ok_g, gh = pcall(function() return grid:getSize().h end)
-    local slack = ok_g and gh and (hero_h - status_h - gap - gh - dots_h) or 0
-    if slack and slack > 0 then
-        vg[#vg + 1] = VerticalSpan:new{ width = slack }
-    end
-    -- Record the status row (index 1 of vg) so the minute tick and device-state
-    -- events can swap it in place (#292). In micro mode the hero card IS the
-    -- grid, so _gatedRepaint's hero-card path doesn't apply -- without this the
-    -- status line (time / battery / wifi) only refreshes on a full grid reload.
-    -- with_hairline matches the buildStatusRow arg so a swap re-renders it
-    -- identically (the expanded strip records the same shape without hairline).
-    self._hero_status_strip = { group = head, idx = 1, content_w = content_w,
-                                with_hairline = true }
-    return vg
-end
-
 -- refreshStatusLine() -- repaint just the status line, on whichever surface
 -- is showing it: the book hero's right column, or the micro-module / expanded
 -- strip. For callers outside the widget (lib/bookshelf_scan_progress) that
@@ -5540,7 +5293,7 @@ function BookshelfWidget:refreshStatusLine()
 end
 
 -- Rebuild the hero status strip (micro-module page header OR expanded strip) in
--- place -- same swap-and-scope pattern as HeroModules._swapCell -- so its
+-- place so its
 -- clock / battery / wifi line stays current without re-rolling the grid or
 -- rebuilding the whole strip (#292). Both surfaces record self._hero_status_strip
 -- so this one path serves both. Returns true on success.
@@ -6521,7 +6274,6 @@ function BookshelfWidget:_shelfCallbacks()
                     local gidx = bw:_globalIndexOfFilepath(b.filepath)
                     bw._tap_selected_fp = nil
                     bw:_clearDpadFocus()
-                    bw._hero_mode    = "current"
                     bw._preview_book = bw:_hydrateBook(b)
                     bw:_opdsEnsurePreviewCover(bw._preview_book)
                     pcall(function() require("lib/bookshelf_quotes").rerollBook() end)
@@ -6547,7 +6299,7 @@ function BookshelfWidget:_shelfCallbacks()
                 -- In micro-module hero mode the tap swaps the hero back to the
                 -- book instead (the preview state is stale there), so the modal
                 -- needs a book hero actually showing.
-                if bw:_isRemoteRecord(b) and bw._hero_mode ~= "micro"
+                if bw:_isRemoteRecord(b)
                         and bw._preview_book
                         and bw._preview_book.filepath == b.filepath then
                     -- A registered source's record: its commit is the
@@ -6756,708 +6508,12 @@ function BookshelfWidget:_buildShelfRows(items, content_w, shelf_h, PAD, n_rows)
     end
     local rows = {}
     for r = 1, n_rows do
-        local row_items, heads = {}, {}
-        for i = 1, n_cols do
-            local it = items[(r - 1) * n_cols + i]
-            -- A shelf module's slots (and blanks before one) are empty slots
-            -- under it; its first slot says where it stands.
-            if type(it) == "table" and it.shelf_slot then
-                local d = it.shelf_slot
-                if d.module and d.part == 1 then
-                    heads[#heads + 1] = { col = i, entry = d.module, span = d.span }
-                end
-                it = nil
-            end
-            row_items[i] = it
-        end
+        local row_items = {}
+        for i = 1, n_cols do row_items[i] = items[(r - 1) * n_cols + i] end
         row_opts.items = row_items
-        local row = ShelfRow.new(row_opts)
-        if #heads > 0 then row = self:_moduleRow(row, heads) end
-        rows[r] = row
+        rows[r] = ShelfRow.new(row_opts)
     end
     return rows
-end
-
--- ── Shelf modules ───────────────────────────────────────────────────────────
--- Micro-modules standing on a shelf among its books, one row tall
--- (lib/bookshelf_shelf_modules: stored by order, "after N items", so they
--- flow with the books when the layout changes).
-
--- _moduleMinW(m) -> a module's narrowest width in slots (its min_w hint).
-function BookshelfWidget._moduleMinW(m)
-    local def = require("lib/bookshelf_start_menu_modules").get(m.module)
-    return (def and def.min_w) or 1
-end
-
--- _shelfModuleOwner(tab_id) -> what a shelf module's settings, redraw and
--- long-press go through (HeroModules.adopt): the shelf, not the top panel.
-function BookshelfWidget:_shelfModuleOwner(tab_id)
-    self._shelf_module_owners = self._shelf_module_owners or {}
-    local owner = self._shelf_module_owners[tab_id]
-    if owner then return owner end
-    local bw = self
-    owner = { surface = "shelf" }
-    function owner.save(entry)
-        local TabModel = require("lib/bookshelf_tab_model")
-        local tabs = TabModel.load()
-        for _i, t in ipairs(tabs) do
-            if t.id == tab_id and type(t.shelf_modules) == "table" then
-                for i, m in ipairs(t.shelf_modules) do
-                    if m.id == entry.id then
-                        local keep = {}
-                        for k, v in pairs(entry) do
-                            if type(k) ~= "string" or k:sub(1, 1) ~= "_" then keep[k] = v end
-                        end
-                        -- Where it stands is the shelf's to say, not the module's.
-                        keep.after, keep.w = m.after, m.w
-                        t.shelf_modules[i] = keep
-                    end
-                end
-            end
-        end
-        TabModel.save(tabs)
-    end
-    -- The rows in place, refreshed over the rows only (_swapShelvesInPlace
-    -- rebuilds by itself when it can't swap). It returns nothing, so the old
-    -- "swap, else rebuild" always rebuilt too, and the whole-screen repaint
-    -- after it merged with a dialog's closing flash into a full-screen one
-    -- on every move (maintainer).
-    function owner.refresh()
-        if bw.chip ~= tab_id then return end
-        if bw._swapShelvesInPlace then
-            bw:_swapShelvesInPlace()
-        else
-            bw:_rebuild()
-            UIManager:setDirty(bw, "ui")
-        end
-    end
-    function owner.hold(entry)
-        if bw:_isSpineMode() then bw:_spineModuleMenu(entry) else bw:_editShelfModules(entry.id) end
-    end
-    self._shelf_module_owners[tab_id] = owner
-    return owner
-end
-
--- _shelfModulesFromEdit(edit) -> the shelf's modules where the layout editor
--- has them now: its grid boxes, back as order (ShelfModules.afterFromSlots).
-function BookshelfWidget:_shelfModulesFromEdit(edit)
-    local SM = require("lib/bookshelf_shelf_modules")
-    local view, cols = self:_viewSize(), self:_nCols()
-    local placed, by_id = {}, {}
-    for _i, b in ipairs(edit.boxes or {}) do
-        placed[#placed + 1] = { id = b.id, w = b.w,
-            slot = (b.page - 1) * view + (b.row - 1) * cols + b.col }
-        by_id[b.id] = b
-    end
-    local after = SM.afterFromSlots(placed)
-    local out = {}
-    for _i, it in ipairs(edit.items or {}) do
-        local b = by_id[it.id]
-        if b then
-            local c = {}
-            for k, v in pairs(it) do c[k] = v end
-            c.at = nil
-            c.after, c.w = after[it.id], b.w
-            out[#out + 1] = c
-        end
-    end
-    return out
-end
-
--- _activeShelfModules() -> this shelf's modules (the editor's working copy
--- mid-edit), or nil: cover and spine shelves at the top level.
-function BookshelfWidget:_activeShelfModules()
-    if self:_isListMode() then return nil end
-    if self._drilldown_path and #self._drilldown_path > 0 then return nil end
-    local SM = require("lib/bookshelf_shelf_modules")
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    local mods = SM.list(tab)
-    local edit = self._shelf_module_edit
-    if edit and edit.items and not self:_isSpineMode() then mods = self:_shelfModulesFromEdit(edit) end
-    if not mods or #mods == 0 then return nil end
-    local owner = self:_shelfModuleOwner(self.chip)
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    for _i, m in ipairs(mods) do HeroModules.adopt(m, owner) end
-    return mods
-end
-
--- _fetchWithShelfModules(n) -> _fetchChipItems' answer with the shelf's
--- modules in it. A spine shelf gets each one as an item after its `after`
--- items. A cover shelf gets its SLOTS: items, and { shelf_slot = d } where a
--- module (or a blank before one) stands. The cursor and every page sum count
--- slots, so nothing else that pages the shelf changes. A windowed source is
--- asked for the items from the page's first item.
-function BookshelfWidget:_fetchWithShelfModules(n)
-    local mods = self:_activeShelfModules()
-    if not mods then return self:_fetchChipItems(n) end
-    local SM = require("lib/bookshelf_shelf_modules")
-    -- A spine shelf fetches its whole list in _spineCachedFetch, which puts
-    -- the modules in it; this is the cover shelf's.
-    if self:_isSpineMode() then return self:_fetchChipItems(n) end
-    local view, cols = self:_viewSize(), self:_nCols()
-    local minw = BookshelfWidget._moduleMinW
-    local first = self._cursor or 1
-    -- Items before this page's first slot, however many items there are.
-    local before = 0
-    if first > 1 then
-        for _v, d in ipairs(SM.stream(math.huge, mods, cols, first - 1, minw)) do
-            if d.item then before = before + 1 end
-        end
-    end
-    local saved = self._cursor
-    self._cursor = before + 1
-    local ok, items, hint = pcall(self._fetchChipItems, self, n)
-    self._cursor = saved
-    if not ok then error(items, 0) end
-    items = items or {}
-    if not hint then
-        self._shelf_module_items = #items
-        local out = {}
-        for v, d in ipairs(SM.stream(#items, mods, cols, nil, minw)) do
-            out[v] = d.item and items[d.item] or { shelf_slot = d }
-        end
-        return out, nil
-    end
-    self._shelf_module_items = hint
-    local page = SM.window(hint, mods, cols, first, view, minw)
-    local out = {}
-    for k, d in ipairs(page) do
-        out[k] = d.item and items[d.item - before] or { shelf_slot = d }
-    end
-    return out, SM.total(hint, mods, cols, minw)
-end
-
--- _shelfModuleGridInfo() -> the cover shelf's slots as a module grid for the
--- layout editor: columns of slot_w + gap, rows at the shelf's row pitch, on
--- this page. The grid has one gap, so a cell is row_pitch - gap tall: its top
--- is exact.
-function BookshelfWidget:_shelfModuleGridInfo()
-    local d = self._shelf_dims
-    if not (d and d.content_w and d.row_pitch and d.shelf_top_idx and self._inner_vgroup) then return nil end
-    if self:_isListMode() or self:_isSpineMode() then return nil end
-    local row1 = self._inner_vgroup[d.shelf_top_idx]
-    local sw, gap = row1 and row1.slot_w, row1 and row1.slot_gap
-    if not (sw and gap) then return nil end
-    local cols, rows = self:_nCols(), d.n_shelves or self:_nShelves()
-    local view = cols * rows
-    local dims = { cols = cols, rows = rows, cell_w = sw, cell_h = math.max(1, d.row_pitch - gap), gap = gap }
-    local x0 = math.floor((Screen:getWidth() - d.content_w) / 2)
-    local y0 = d.wipe_rows_top or 0
-    local container = { dimen = Geom:new{ x = x0, y = y0,
-        w = cols * sw + (cols - 1) * gap, h = rows * d.row_pitch } }
-    local SM = require("lib/bookshelf_shelf_modules")
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    local mods = SM.list(tab) or {}
-    local at, spans = SM.slots(self._shelf_module_items or 0, mods, cols, BookshelfWidget._moduleMinW)
-    local boxes = {}
-    -- The widths as drawn, which the layout may have narrowed: a save that
-    -- finds a module still at its drawn width keeps the width it was given.
-    self._shelf_module_shown_w = spans
-    for _i, m in ipairs(mods) do
-        local slot = at[m.id]
-        if slot then
-            local idx = slot - 1
-            boxes[#boxes + 1] = { id = m.id, page = math.floor(idx / view) + 1,
-                col = idx % cols + 1, row = math.floor((idx % view) / cols) + 1,
-                w = spans[m.id] or SM.width(m, cols), h = 1 }
-        end
-    end
-    return { dims = dims, boxes = boxes, page = self.page or 1, key = "at",
-             container = container, ox = 0, oy = 0, surface = "shelf" }
-end
-
--- _shelfModuleHost() -> the layout editor's host for this cover shelf's
--- modules: its model reads and writes tab.shelf_modules, converting the
--- editor's grid places to order on save.
-function BookshelfWidget:_shelfModuleHost()
-    local bw = self
-    local TabModel = require("lib/bookshelf_tab_model")
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    local chip = self.chip
-    local owner = self:_shelfModuleOwner(chip)
-    local host, model = {}, {}
-    -- A shelf, to the editor: modules are one row tall (no Shorter/Taller),
-    -- and its pages are the shelf's own -- as many as the books make, plus
-    -- the next, not the module panels' four.
-    host.shelf = true
-    function host.max_pages()
-        return math.max(1, (tonumber(bw._total_pages) or 1) + 1)
-    end
-    function model.load()
-        local tab = TabModel.getById(chip)
-        local out = {}
-        for i, m in ipairs((tab and tab.shelf_modules) or {}) do
-            local e = {}
-            for k, v in pairs(m) do e[k] = v end
-            out[i] = e
-        end
-        return out
-    end
-    function model.save(items)
-        local view, cols = bw:_viewSize(), bw:_nCols()
-        local placed = {}
-        for _i, it in ipairs(items) do
-            local a = it.at
-            if a then
-                placed[#placed + 1] = { id = it.id, w = a.w,
-                    slot = (a.page - 1) * view + (a.row - 1) * cols + a.col }
-            end
-        end
-        local after = require("lib/bookshelf_shelf_modules").afterFromSlots(placed)
-        local list = {}
-        local shown_w = bw._shelf_module_shown_w or {}
-        for _i, it in ipairs(items) do
-            local e = {}
-            for k, v in pairs(it) do e[k] = v end
-            e.after = after[it.id] or e.after or 0
-            -- Narrower or wider in the editor sets the width; untouched, it
-            -- keeps the one it was given (the layout may have narrowed it).
-            local aw = it.at and it.at.w
-            if aw and aw ~= shown_w[it.id] then e.w = aw end
-            e.at = nil
-            list[#list + 1] = e
-        end
-        local tabs = TabModel.load()
-        for _i, t in ipairs(tabs) do
-            if t.id == chip then
-                -- Removed modules: what they owned goes with them.
-                local kept = {}
-                for _j, e in ipairs(list) do kept[e.id] = true end
-                for _j, m in ipairs(t.shelf_modules or {}) do
-                    if not kept[m.id] then require("lib/bookshelf_start_menu_modules").notifyRemoved(m) end
-                end
-                t.shelf_modules = (#list > 0) and list or nil
-            end
-        end
-        TabModel.save(tabs)
-    end
-    function host.model() return model end
-    function host.gridInfo() return bw:_shelfModuleGridInfo() end
-    function host.render(_self, edit)
-        bw._shelf_module_edit = edit
-        -- Follow the editor's page: a module moved to the next or previous
-        -- page takes the shelf there with it, or it would vanish from view.
-        -- The cursor counts slots on a shelf with modules (see
-        -- _fetchWithShelfModules), so a page starts at a multiple of the view.
-        if edit and edit.page and edit.page ~= bw.page then
-            bw._cursor = (edit.page - 1) * bw:_viewSize() + 1
-            bw:_syncPageFromCursor()
-        end
-        bw:_rebuild()
-        UIManager:setDirty(bw, "ui")
-    end
-    function host.footerRect()
-        if not bw.footerPanelRect then return nil end
-        local ok, x, y, w, h = pcall(function() return bw:footerPanelRect() end)
-        if ok and x then return Geom:new{ x = x, y = y, w = w, h = h } end
-    end
-    -- New modules number their own ids on this shelf.
-    function host.add_picker(on_added, pick)
-        local Edit = require("lib/bookshelf_hero_modules_edit")
-        Edit.showAdd(bw, nil, function(entry)
-            local used = {}
-            for _i, m in ipairs(model.load()) do used[m.id] = true end
-            local k = 1
-            while used["sm_" .. k] do k = k + 1 end
-            entry.id = "sm_" .. k
-            return on_added(entry)
-        end, pick)
-    end
-    -- A module's ctx here saves to the shelf (the editor holds copies):
-    -- its colours (the Style button) go through it.
-    function host.ctx_for(entry)
-        return HeroModules._ctx(bw, nil, HeroModules.adopt(entry, owner))
-    end
-    -- Module settings save to the shelf (the editor holds copies).
-    function host.open_settings(entry)
-        local Modules = require("lib/bookshelf_start_menu_modules")
-        local def = entry and Modules.get(entry.module)
-        if def and type(def.show_settings) == "function" then
-            pcall(def.show_settings, HeroModules._ctx(bw, nil, HeroModules.adopt(entry, owner)))
-        end
-    end
-    return host
-end
-
--- _editShelfModules(select_id, opts) -> the layout editor over this cover
--- shelf's modules; on a spine shelf, the module's own menu. opts.add: open
--- the add picker straight away; opts.key, a module already picked (the
--- shelf editor's Modules page), added without a second picker.
-function BookshelfWidget:_editShelfModules(select_id, opts)
-    local pick = opts and opts.key and { key = opts.key } or nil
-    if self:_isSpineMode() then
-        if opts and opts.add then return self:_addSpineModule(pick) end
-        return nil
-    end
-    local Editor = require("lib/bookshelf_module_grid_editor")
-    local ed = Editor.open{ bw = self, host = self:_shelfModuleHost(), select_id = select_id }
-    if ed and opts and opts.add then ed.session:add(nil, nil, pick) end
-    if not ed then
-        local Notification = require("ui/widget/notification")
-        UIManager:show(Notification:new{ text = _("Modules can only go on shelves shown as covers or spines") })
-    end
-    return ed
-end
-
--- _changeShelfModule(id, fn) -> fn(list, i) on this shelf's module list
--- (fn may change or remove the entry), saved, and the shelf redrawn.
-function BookshelfWidget:_changeShelfModule(id, fn)
-    local TabModel = require("lib/bookshelf_tab_model")
-    local tabs = TabModel.load()
-    for _i, t in ipairs(tabs) do
-        if t.id == self.chip and type(t.shelf_modules) == "table" then
-            for i, m in ipairs(t.shelf_modules) do
-                if m.id == id then fn(t.shelf_modules, i); break end
-            end
-            if #t.shelf_modules == 0 then t.shelf_modules = nil end
-        end
-    end
-    TabModel.save(tabs)
-    self:_shelfModuleOwner(self.chip).refresh()
-end
-
--- _spineModuleMenu(entry): a spine shelf's module, edited in place: a spine
--- row is not a grid of slots, so it moves earlier or later among the books
--- and grows by face-out widths. The same words as the layout editor.
--- _spineModulePageMove(id, dir) -> the `after` that puts a module first on
--- the page after (1) or before (-1) the one on screen, and the cursor that
--- shows it there; nil when there is no such page. From what is ON SCREEN,
--- not the page map's own boundaries: a restored cursor needn't sit on one.
--- Next is where this page's plan ended (_spine_next_item); previous is the
--- page map's start before the cursor. Positions count modules too; `after`
--- counts books only.
-function BookshelfWidget:_spineModulePageMove(id, dir)
-    local cursor = self._cursor or 1
-    local mods = self:_activeShelfModules() or {}
-    local _b, at = require("lib/bookshelf_shelf_modules").spineWindow(mods, 1)
-    local mypos
-    for pos, m in pairs(at) do if m.id == id then mypos = pos end end
-    if not mypos then return nil end
-    local start
-    if dir > 0 then
-        local nxt = self._spine_next_item
-        if not nxt then return nil end
-        start = cursor + nxt - 1
-        local total = self._total_items or 0
-        if total > 0 and start > total then return nil end
-    else
-        if cursor <= 1 then return nil end
-        local ok, firsts = pcall(self._spinePageFirsts, self, true)
-        start = 1
-        if ok and firsts then
-            for i = 1, #firsts do if firsts[i] < cursor then start = firsts[i] end end
-        end
-    end
-    local mine = (mypos < start) and 1 or 0
-    local others = 0
-    for pos, m in pairs(at) do
-        if pos < start and m.id ~= id then others = others + 1 end
-    end
-    return math.max(0, start - 1 - others - mine), start - mine
-end
-
--- _spineShowFrom(cursor): turn the spine shelf to start at `cursor` (after a
--- page move, so the module doesn't vanish from view).
--- _spineFollowModule(id) -> true when the module had left the page on screen
--- and the view went with it: to the next page when a nudge took it past this
--- page's end, to the page that holds it when it went before the start
--- (maintainer, PW5). Positions count modules too, as _spineModulePageMove's.
-function BookshelfWidget:_spineFollowModule(id)
-    local cursor = self._cursor or 1
-    local mods = self:_activeShelfModules() or {}
-    local _b, at = require("lib/bookshelf_shelf_modules").spineWindow(mods, 1)
-    local mypos
-    for pos, m in pairs(at) do if m.id == id then mypos = pos end end
-    if not mypos then return false end
-    local nxt = self._spine_next_item
-    if nxt and mypos >= cursor + nxt - 1 then
-        self:_spineShowFrom(cursor + nxt - 1)
-        return true
-    end
-    if mypos < cursor then
-        local ok, firsts = pcall(self._spinePageFirsts, self, true)
-        local start = 1
-        if ok and firsts then
-            for i = 1, #firsts do if firsts[i] <= mypos then start = firsts[i] end end
-        end
-        self:_spineShowFrom(start)
-        return true
-    end
-    return false
-end
-
-function BookshelfWidget:_spineShowFrom(cursor)
-    self._cursor = math.max(1, cursor or 1)
-    self:_syncPageFromCursor()
-    self:_rebuild()
-    UIManager:setDirty(self, "ui")
-end
-
--- _spineModuleMenu(entry): a spine shelf module's own menu (the layout editor
--- is for cover shelves). Laid out as the editor's toolbar on a shelf: two
--- rows of four, previous / next page leading them, Narrower above Wider. It
--- opens centred, clear of the module (above it when there is room), and
--- STAYS OPEN while the module changes: its buttons are re-enabled in place
--- and only the shelf rows refresh. Closing and reopening it per tap flashed
--- the whole screen (maintainer). A swipe left or right that starts on the
--- module moves it a book, as a swipe does in the layout editor. A tap
--- outside closes it.
--- hasTopPanel() -> is the top panel (the hero) on screen? Not on an
--- expanded, full-screen shelf. A menu over the shelf goes at the top when it
--- is, over the panel, so the whole shelf stays in sight (maintainer).
-function BookshelfWidget:hasTopPanel()
-    return not self._expanded
-end
-
-function BookshelfWidget:_spineModuleMenu(entry)
-    local Modules = require("lib/bookshelf_start_menu_modules")
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    local Session = require("lib/bookshelf_module_grid_session")
-    local SM = require("lib/bookshelf_shelf_modules")
-    local TabModel = require("lib/bookshelf_tab_model")
-    local def = Modules.get(entry.module)
-    local bw, id = self, entry.id
-    local min_w = (def and def.min_w) or 1
-    -- The module as stored now: every control reads it when drawn.
-    local function current()
-        for _i, m in ipairs(SM.list(TabModel.getById(bw.chip)) or {}) do
-            if m.id == id then return m end
-        end
-    end
-    if not current() then return end
-    local d
-    local function width(m) return math.max(1, math.floor(tonumber(m.w) or 2)) end
-    -- After a change the page is laid out again in place (closing and
-    -- reopening it per tap flashed the whole screen); gone, it closes.
-    local function redraw()
-        if not current() then UIManager:close(d); return end
-        d:refresh()
-    end
-    local function change(fn, then_do)
-        bw:_changeShelfModule(id, fn)
-        if then_do then then_do() end
-        redraw()
-    end
-    -- One thing along the shelf: past a book, or past a module beside it
-    -- (SM.step); the list is rewritten in shelf order.
-    local function nudge(dir)
-        change(function(l)
-            local moved = SM.step(l, id, dir)
-            if not moved then return end
-            for k = #l, 1, -1 do l[k] = nil end
-            for k, m in ipairs(moved) do l[k] = m end
-        end, function()
-            -- Nudged off the page: the view follows (the page anchors beside
-            -- the module again on its next paint).
-            bw:_spineFollowModule(id)
-        end)
-    end
-    local function pageMove(dir)
-        local to, show_from = bw:_spineModulePageMove(id, dir)
-        if not to then return end
-        change(function(l, i) l[i].after = to end, function() bw:_spineShowFrom(show_from) end)
-    end
-    local has_colors = #require("lib/bookshelf_module_card").rows(def) > 0
-    local function close() UIManager:close(d) end
-    local function remove()
-        close()
-        bw:_changeShelfModule(id, function(l, i)
-            Modules.notifyRemoved(l[i])
-            table.remove(l, i)
-        end)
-    end
-    local function page()
-        local m = current() or entry
-        -- The bar: what the module has to set, and the way to take it off.
-        local bar = {}
-        do
-            if def and type(def.show_settings) == "function" then
-                bar[#bar + 1] = { text = _("Settings"), callback = function()
-                    close()
-                    local cm = current()
-                    if cm then
-                        pcall(def.show_settings, HeroModules._ctx(bw, nil,
-                            HeroModules.adopt(cm, bw:_shelfModuleOwner(bw.chip))))
-                    end
-                end }
-            end
-            if has_colors then
-                bar[#bar + 1] = { text = _("Style"), callback = function()
-                    local cm = current()
-                    if not cm then return end
-                    close()
-                    require("lib/bookshelf_module_card_menu").show(HeroModules._ctx(bw, nil,
-                        HeroModules.adopt(cm, bw:_shelfModuleOwner(bw.chip))))
-                end }
-            end
-        end
-        bar[#bar + 1] = { text = _("Remove"), callback = remove }
-        local strip = {}
-        strip[#strip + 1] = { type = "chips", items = bar }
-        local blocks = {
-            { type = "heading", text = _("Move it") },
-            { type = "chips", items = {
-                { icon = Session.PAGE_PREV, text = _("Page"), enabled = bw:_spineModulePageMove(id, -1) ~= nil,
-                  callback = function() pageMove(-1) end },
-                { icon = Session.CHEV_LEFT, text = _("Left"),
-                  enabled = SM.canStep(SM.list(TabModel.getById(bw.chip)) or {}, id, -1),
-                  callback = function() nudge(-1) end },
-                { icon = Session.CHEV_RIGHT, text = _("Right"), callback = function() nudge(1) end },
-                { icon = Session.PAGE_NEXT, text = _("Page"), enabled = bw:_spineModulePageMove(id, 1) ~= nil,
-                  callback = function() pageMove(1) end },
-            } },
-            { type = "hint", text = _("Or swipe it on the shelf, a book at a time.") },
-        }
-        blocks[#blocks + 1] = { type = "stepper", label = _("Width"), value = tostring(width(m)),
-            on_dec = function() change(function(l, i) l[i].w = math.max(min_w, width(l[i]) - 1) end) end,
-            on_inc = function() change(function(l, i) l[i].w = math.min(6, width(l[i]) + 1) end) end }
-        return { strip = strip, blocks = blocks }
-    end
-    d = require("lib/bookshelf_page_dialog").show{
-        title = (def and def.title) or entry.module,
-        page = page,
-        -- Clear of the module by a gap: the module's rect grown by the gap
-        -- above and below (maintainer), the page under it or, with no room,
-        -- above. The x is its own, centred (KOReader v2026.03 read anchor.x
-        -- at once and crashed on nil, PW3).
-        anchor = function()
-            local cell = bw._spine_module_cells and bw._spine_module_cells[id]
-            local r = cell and cell.dimen
-            local cw = d and d.frame and d.frame:getSize().w
-            -- With the top panel up: at the top, over the panel, so the whole
-            -- shelf shows. Full screen: beside the module, out of its way.
-            if cw and bw:hasTopPanel() then
-                return { x = math.floor((Screen:getWidth() - cw) / 2), y = 0, w = cw, h = Screen:scaleBySize(8) }
-            end
-            if r and r.y and r.h and cw then
-                local gap = Screen:scaleBySize(16)
-                -- A plain table: Geom:new would fill in x = 0, pinning it left.
-                return { x = math.floor((Screen:getWidth() - cw) / 2), y = r.y - gap, w = cw, h = r.h + 2 * gap }
-            end
-        end,
-    }
-    -- A swipe that starts on the module moves it a book left or right. Ahead
-    -- of everything else: outside the page a swipe goes to KOReader's
-    -- gesture zones first (a page-turn swipe would take it).
-    local function onSwipeModule(ges)
-        local cell = bw._spine_module_cells and bw._spine_module_cells[id]
-        local r = cell and cell.dimen
-        if not (r and r.x and ges and ges.pos and ges.pos:intersectWith(r)) then return false end
-        if ges.direction == "east" then nudge(1) return true end
-        if ges.direction == "west" then nudge(-1) return true end
-        return false
-    end
-    local handle = d.handleEvent
-    function d:handleEvent(event)
-        local ev = event.handler == "onGesture" and event.args and event.args[1]
-        if ev and ev.ges == "swipe" and onSwipeModule(ev) then return true end
-        return handle(self, event)
-    end
-end
-
--- _addSpineModule(): the add picker, then the new module after the item at
--- this page's start, two face-outs wide, and its menu.
--- _spineShowModule(id): when a spine shelf module isn't on the page on
--- screen, turn to the page of the shelf's page map that holds it.
-function BookshelfWidget:_spineShowModule(id)
-    local _b, at = require("lib/bookshelf_shelf_modules").spineWindow(self:_activeShelfModules() or {}, 1)
-    local pos
-    for p, mm in pairs(at) do if mm.id == id then pos = p end end
-    if not pos then return end
-    local cursor, shown = self._cursor or 1, self._spine_shown or 0
-    if pos >= cursor and pos < cursor + shown then return end
-    local ok, firsts = pcall(self._spinePageFirsts, self, true)
-    local from = pos
-    if ok and firsts then
-        for i = 1, #firsts do if firsts[i] <= pos then from = firsts[i] end end
-    end
-    self:_spineShowFrom(from)
-end
-
-function BookshelfWidget:_addSpineModule(pick)
-    local bw = self
-    local TabModel = require("lib/bookshelf_tab_model")
-    require("lib/bookshelf_hero_modules_edit").showAdd(self, nil, function(entry)
-        local tabs = TabModel.load()
-        for _i, t in ipairs(tabs) do
-            if t.id == bw.chip then
-                t.shelf_modules = t.shelf_modules or {}
-                local used = {}
-                for _j, m in ipairs(t.shelf_modules) do used[m.id] = true end
-                local k = 1
-                while used["sm_" .. k] do k = k + 1 end
-                entry.id = "sm_" .. k
-                -- The page's first item, less the modules before it.
-                local before = math.max(0, (bw._cursor or 1) - 1)
-                for _j, m in ipairs(t.shelf_modules) do
-                    if (tonumber(m.after) or 0) < before then before = before - 1 end
-                end
-                local def = require("lib/bookshelf_start_menu_modules").get(entry.module)
-                entry.after = math.max(0, before)
-                entry.w = require("lib/bookshelf_shelf_modules").startWidth(def)
-                t.shelf_modules[#t.shelf_modules + 1] = entry
-            end
-        end
-        TabModel.save(tabs)
-        bw:_shelfModuleOwner(bw.chip).refresh()
-        bw:_spineModuleMenu(entry)
-    end, pick)
-end
-
--- _moduleRow(row, heads) -> the cover row with its modules drawn over the
--- slots they take: each a module cell the width of its slots.
-function BookshelfWidget:_moduleRow(row, heads)
-    local OverlapGroup = require("ui/widget/overlapgroup")
-    local HeroModules = require("lib/bookshelf_hero_modules")
-    local sw, sh, gap = row.slot_w, row.slot_h, row.slot_gap
-    if not (sw and sh and gap) then return row end
-    local size = row:getSize()
-    local group = OverlapGroup:new{ dimen = Geom:new{ w = size.w, h = size.h },
-        allow_mirroring = false, row }
-    -- The row's size, whatever the modules report: they never push it.
-    function group:getSize() return self.dimen end
-    HeroModules._applyPalette(self)
-    local edit = self._shelf_module_edit
-    -- A module's card is a cover's card: the slots it spans less the
-    -- shadow's room, and a cover's height (not the slot's, which also holds
-    -- the room under a cover for its badges), standing on the covers' own
-    -- shadow -- or their selection ring while the editor has it picked.
-    -- Edge to edge, it read bigger than the books beside it (maintainer).
-    local SpineWidget = require("lib/bookshelf_spine_widget")
-    local off = SpineWidget.SHADOW_OFFSET or 0
-    local card_h = math.max(1, (row.cover_h or sh) - off)
-    -- The keys' cursor on a module wears the editor's ring.
-    local keyed = self:_cursorModule()
-    for _i, h in ipairs(heads) do
-        local card_w = math.max(1, h.span * sw + (h.span - 1) * gap - off)
-        local ok, cell = pcall(HeroModules._makeCell, self, h.entry, card_w, card_h, 100, false, false)
-        if ok and cell then
-            -- Press and the hold chord find it here, as on a spine page.
-            self._spine_module_cells = self._spine_module_cells or setmetatable({}, { __mode = "v" })
-            self._spine_module_cells[h.entry.id] = cell
-            local selected = (edit and edit.selected_id == h.entry.id)
-                or (keyed and keyed.id == h.entry.id)
-            -- A bare module (an ornament) has no card, so no cover shadow
-            -- under it (maintainer); only the selection ring while picked.
-            local def = require("lib/bookshelf_start_menu_modules").get(h.entry.module)
-            local bare = def and def.bare
-            local backdrop
-            if SpineWidget.cardBackdrop and (selected or not bare) then
-                backdrop = SpineWidget.cardBackdrop(card_w, card_h, selected, bare)
-            end
-            local stack = OverlapGroup:new{
-                dimen = Geom:new{ w = card_w + off, h = card_h + off },
-                allow_mirroring = false,
-            }
-            if backdrop then stack[#stack + 1] = backdrop end
-            stack[#stack + 1] = cell
-            stack.overlap_offset = { (h.col - 1) * (sw + gap), 0 }
-            group[#group + 1] = stack
-        end
-    end
-    group.cover_w, group.cover_h = row.cover_w, row.cover_h
-    group.slot_w, group.slot_h, group.slot_gap = sw, sh, gap
-    return group
 end
 
 -- _buildSpineRows — the "spines" style row builder. Same contract as the
@@ -7522,10 +6578,7 @@ function BookshelfWidget:_noteSpineRows(plan)
             anchors[r] = { c = self._cursor + e.item_idx - 1, s = k }
             for i = row.first, row.last or row.first do
                 local b = entries[i] and entries[i].book
-                -- A module by its id: without it the keys' rows stopped at
-                -- the first module, and the books after it were out of reach.
-                local key = b and (b.filepath or (b.shelf_module and b.id))
-                if key then row_of[key] = r end
+                if b and b.filepath then row_of[b.filepath] = r end
             end
         end
     end
@@ -7967,14 +7020,6 @@ function BookshelfWidget:_spineCachedFetch(n)
     -- it every turn, which refetched every turn (device log: 10s builds).
     -- Chip edits invalidate explicitly; the TTL bounds everything else.
     local key = tostring(self.chip) .. "|" .. tip_sig
-    -- The shelf's modules stand in the list (ShelfModules.insertItems): a
-    -- move, a resize, an addition is a different list.
-    local mods = self._activeShelfModules and self:_activeShelfModules()
-    if mods then
-        local sig = {}
-        for i, m in ipairs(mods) do sig[i] = tostring(m.id) .. ":" .. tostring(m.after) .. ":" .. tostring(m.w) end
-        key = key .. "|m:" .. table.concat(sig, ",")
-    end
     local c = self._spine_fetch_cache
     if c and c.key == key and (os.time() - c.at) <= 30 then
         self._spine_fetch_live = true
@@ -7996,7 +7041,6 @@ function BookshelfWidget:_spineCachedFetch(n)
         return items, hint
     end
     items = self:_prepareSpineItems(items, hint)
-    if mods then items = require("lib/bookshelf_shelf_modules").insertItems(items, mods) end
     -- The ornament deal states (see _ornStartState) depend only on the list:
     -- a refetch that brings back the same list keeps them, or every page
     -- turn after the TTL would rebuild the whole page map to find its start.
@@ -8469,22 +7513,6 @@ end
 -- page/pages override the live values, which is what lets the width probe
 -- measure the WIDEST text the slot may ever hold rather than today's.
 function BookshelfWidget:_pageCounterText(first, last, total, open_ended, page, pages)
-    -- A spine shelf's range counts its books: its modules stand in the list
-    -- (ShelfModules.insertItems), so take out those before and on the page.
-    if first and last and total and self:_isSpineMode() then
-        local mods = self._activeShelfModules and self:_activeShelfModules()
-        if mods then
-            local _b, at = require("lib/bookshelf_shelf_modules").spineWindow(mods, 1)
-            local before, upto, all = 0, 0, 0
-            for pos in pairs(at) do
-                all = all + 1
-                if pos < first then before = before + 1 end
-                if pos <= last then upto = upto + 1 end
-            end
-            first, last, total = first - before, last - upto, total - all
-            if last < first then last = first end
-        end
-    end
     -- WHICH FORM, decided by the shelf rather than by a setting. The two
     -- counters are not preferences, they are answers to what the shelf can
     -- honestly say about itself.
@@ -9130,60 +8158,6 @@ function BookshelfWidget:_buildStartMenuIcon(focused, frame_width)
     return btn
 end
 
--- _buildMicroModuleIcon(focused, frame_width) — footer grid button (Micro-
--- modules placement == "fullscreen"); opens the full-screen micro-module grid.
--- Custom-painted 2x2 OUTLINE grid (the chip's view-grid glyph is the filled
--- variant) at the same visual stroke weight as the hamburger's bars.
-function BookshelfWidget:_buildMicroModuleIcon(focused, frame_width)
-    local art_size = Screen:scaleBySize(32)
-    frame_width    = frame_width or art_size
-    -- Match the hamburger EXACTLY so the two footer corners balance: same art box
-    -- (art_size square), same ink width (bar_w = art_size) and ink height
-    -- (span = 62% of art, vertically centred), same stroke (FOOTER_STROKE_W). A
-    -- 2x2 box grid = outer rectangle + a centre cross, all at the bar weight.
-    local t = BookshelfWidget.FOOTER_STROKE_W
-    -- Match the hamburger's ink box EXACTLY: width = art_size (= bar_w), height =
-    -- its recomputed bar span (computed identically here, so the two icons are
-    -- the same height). FOUR SEPARATE outlined boxes in a 2x2 fill that box, with
-    -- a gap between them (a joined rect-with-cross read as one shape).
-    local span = math.floor(art_size * 0.62)
-    local bgap = math.max(1, math.floor((span - 3 * t) / 2))
-    span = 3 * t + 2 * bgap
-    -- Stretch 125% vertically: four separate boxes read shorter than the solid
-    -- bars at equal span, so the grid needs the extra height to balance.
-    local W, H = art_size, math.floor(span * 1.25)
-    local gap  = math.max(2, 2 * t)
-    local cw   = math.floor((W - gap) / 2)
-    local ch   = math.floor((H - gap) / 2)
-    local Widget = require("ui/widget/widget")
-    local grid_ink = self:_chromeInk()
-    local GridWidget = Widget:extend{}
-    function GridWidget:getSize() return Geom:new{ w = art_size, h = art_size } end
-    function GridWidget:paintTo(bb, x, y)
-        local oy = y + math.floor((art_size - H) / 2)  -- centre the ink like the bars
-        -- Through Color.paintRect, as the bars beside it: the ink is a pick.
-        local paint = require("lib/bookshelf_color").paintRect
-        local function box(rx, ry)
-            paint(bb, rx, ry, cw, t, grid_ink)          -- top
-            paint(bb, rx, ry + ch - t, cw, t, grid_ink) -- bottom
-            paint(bb, rx, ry, t, ch, grid_ink)          -- left
-            paint(bb, rx + cw - t, ry, t, ch, grid_ink) -- right
-        end
-        for r = 0, 1 do
-            for c = 0, 1 do
-                box(x + c * (cw + gap), oy + r * (ch + gap))
-            end
-        end
-    end
-    local bw_ref = self
-    local btn = self:_wrapAsFooterButton(GridWidget:new{}, frame_width, focused, function()
-        bw_ref:_openMicroModulesFullscreen()
-        return true
-    end)
-    self._micromod_dimen = btn.dimen
-    return btn
-end
-
 -- _buildExitIcon(focused) — Renders the close icon as the mdi-close nerd-
 -- font glyph (U+E855) via KOReader's bundled `symbols` font face. Earlier
 -- iterations rasterised the X pixel-by-pixel because paintLine isn't in
@@ -9266,7 +8240,7 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     if mode == "hide" and not reveal then
         -- No bar: the shelf has its space. An empty row keeps the callers'
         -- contract (a row of footer_h to anchor and swap).
-        self._burger_dimen, self._micromod_dimen = nil, nil
+        self._burger_dimen = nil
         local row = OverlapGroup:new{ dimen = Geom:new{ w = self.width, h = footer_h } }
         self._footer_h_last = footer_h
         self._footer_row_widget = row
@@ -9334,25 +8308,6 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
                 dimen = Geom:new{ w = self.width, h = footer_h },
                 burger,
             }
-        end
-        -- Footer micro-module button (full-screen surface on): a grid icon in
-        -- the corner OPPOSITE the start menu so they don't collide; tap opens the
-        -- full-screen grid. start_menu "off" -> default the grid to the right.
-        if BookshelfSettings.microFullscreenButton() then
-            local grid_side = (menu_pos == "left") and "right"
-                or ((menu_pos == "right") and "left" or "right")
-            local nav_strip_w  = math.floor(content_w * 0.75)
-            local side_strip_w = math.floor((self.width - nav_strip_w) / 2)
-            local mm_focused   = (self._focus_zone == "footer")
-                and (self._footer_cursor_btn == "micromod")
-            local mm_icon      = self:_buildMicroModuleIcon(mm_focused, side_strip_w)
-            local MMContainer  = grid_side == "right" and RightContainer or LeftContainer
-            row[#row + 1] = MMContainer:new{
-                dimen = Geom:new{ w = self.width, h = footer_h },
-                mm_icon,
-            }
-        else
-            self._micromod_dimen = nil
         end
     end
     -- The footer's own panel, matching the top panel's (_paintFooterPanel).
@@ -9774,7 +8729,7 @@ function BookshelfWidget:_swapShelvesInPlace()
     if self:_isSpineMode() then
         all_items, _total_hint = self:_spineCachedFetch(MAX_FETCH)
     else
-        all_items, _total_hint = self:_fetchWithShelfModules(MAX_FETCH)
+        all_items, _total_hint = self:_fetchChipItems(MAX_FETCH)
     end
     all_items = all_items or {}
     local _perf_t1 = _gettime()
@@ -10730,10 +9685,6 @@ function BookshelfWidget:_repaintSelectionHighlight(old_fp, new_fp)
     -- back to the heavier swap so the user isn't stuck looking at a stale
     -- highlight. (Happens when preview was set on a different page before
     -- the user paginated.)
-    -- A Shelf module's book (lib/bookshelf_module_open) is none of the
-    -- shelf's own: the module rings its own, and the fallback rebuilt every
-    -- row for nothing (150-200 ms a tap on the PW5).
-    if replaced == 0 and self._preview_from_module then return end
     if replaced == 0 then
         logger.dbg("[bookshelf perf] _repaintHighlight: no slot match -> fallback _swapShelves")
         self:_swapShelvesInPlace()
@@ -10981,8 +9932,7 @@ function BookshelfWidget:_paintOpeningEffect(fp)
         -- SpineBookSlot (double tap, or the expanded second-tap), which has
         -- its own feedback -- the spine tilts forward, and the hero cover
         -- flexes when it is showing the same book.
-        -- Not under the full-screen modules: the shelf's spine is hidden.
-        if self:_isSpineMode() and not self._micro_fullscreen then
+        if self:_isSpineMode() then
             pcall(function() self:_paintSpineOpeningEffect(fp) end)
         end
         return
@@ -11199,7 +10149,7 @@ function BookshelfWidget:_paintSpineOpeningEffect(fp)
         end
     end
     -- The hero card is only trusted when it is actually mounted (expanded
-    -- mode tears it down; micro mode nils it) and showing this book.
+    -- mode tears it down) and showing this book.
     if not self._expanded then
         local hc = self._hero_card
         local hs = hc and hc._cover_spine
@@ -11580,47 +10530,6 @@ function BookshelfWidget:_needsReaderReturnShelfRefresh()
     return true
 end
 
--- Rebuild ONLY the micro-module grid and swap it into _hero_parent[1],
--- scoping the refresh to the hero region. Used after a module tap/edit so the
--- reload re-renders the grid (the tapped module reflects its new state, the
--- others return cached content) WITHOUT rebuilding or refreshing the shelf
--- below — a full _rebuild + full setDirty flashed the whole shelf on every
--- tap. Returns true if it swapped; false (so the caller can fall back to a
--- full rebuild) when not in the grid state or the live tree isn't there.
-function BookshelfWidget:_swapMicroHeroInPlace()
-    if self._hero_mode ~= "micro" or self._expanded then return false end
-    if not self._hero_parent or not self._hero_dims then return false end
-    local d = self._hero_dims
-    local old_hero = self._hero_parent[1]
-    -- The grid is a plain VerticalGroup, which doesn't stash a .dimen on paint
-    -- (unlike the book hero's HeroCard/InputContainer), so derive the hero's
-    -- screen rect from the geometry: full width, from the top down through the
-    -- top margin + hero height. Scopes the refresh to the hero band so the
-    -- chips and shelves below don't flash. While editing, the selection
-    -- outline round a bottom-row card hangs below the band: the repaint
-    -- takes it in, or its bottom edge is left off until a full paint.
-    local scope = Geom:new{
-        x = 0, y = 0,
-        w = self.width,
-        h = (d.PAD or 0) + (d.hero_h or 0),
-    }
-    if self._module_edit then
-        scope.h = scope.h + require("lib/bookshelf_hero_modules").outlineOutset()
-    end
-    self._hero_parent[1] = self:_buildMicroHero(d.content_w, d.hero_h, d.PAD)
-    self._hero_card = nil
-    if self._hero_parent.resetLayout then self._hero_parent:resetLayout() end
-    if old_hero and old_hero.free then
-        UIManager:nextTick(function() pcall(function() old_hero:free() end) end)
-    end
-    if scope then
-        UIManager:setDirty(self, function() return "ui", scope, self.dithered end)
-    else
-        UIManager:setDirty(self, "ui")
-    end
-    return true
-end
-
 -- Rebuild the hero from current state and swap it into _hero_parent[1].
 -- Shared between _previewBook (synchronous swap on user tap) and the async
 -- cover-load completion path. No-op if there's no live tree to swap into.
@@ -11738,15 +10647,6 @@ function BookshelfWidget:_attachTopPanel(vgroup, opts)
 end
 
 function BookshelfWidget:_swapHeroInPlace()
-    -- While the module grid is showing (micro + not expanded) there's no book
-    -- hero to swap; re-render the GRID instead so a d-pad focus-ring change
-    -- (entering/leaving the hero zone, moving the cell cursor) shows. Mode
-    -- switches still go through a full _rebuild. When expanded the slot holds
-    -- the same status strip as book mode, so let it through.
-    if self._hero_mode == "micro" and not self._expanded then
-        self:_swapMicroHeroInPlace()
-        return
-    end
     if not self._hero_parent or not self._hero_dims then return end
     local d = self._hero_dims
     local new_hero
@@ -11838,10 +10738,6 @@ function BookshelfWidget:_holdTickRefresh(target, rect)
 end
 
 function BookshelfWidget:_swapHeroRightColumnInPlace(regions, region_hint)
-    -- No book-hero right column under the module grid (micro + not expanded),
-    -- so status ticks / line-editor previews no-op there. When expanded the
-    -- strip is the same widget as book mode, so let it through.
-    if self._hero_mode == "micro" and not self._expanded then return false end
     if not self._hero_parent then return false end
     local hero = self._hero_card or self._hero_parent[1]
     if not hero or not hero.replaceRightColumn then return false end
@@ -11969,10 +10865,6 @@ end
 
 function BookshelfWidget:_previewBook(book, tap_t)
     if not book or not book.filepath then return end
-    -- A Shelf module lifting the book that was in the top panel drops it.
-    if self._module_lifts then
-        require("lib/bookshelf_module_open").previewChanged(self, book.filepath)
-    end
     -- A preview supersedes any pending tap-stage. _selectedFilepath ranks
     -- _tap_selected_fp above the preview book, and the hero's on_tap latches it
     -- when tap_to_open_double is on ("tap once more to open"), so without this
@@ -11985,67 +10877,6 @@ function BookshelfWidget:_previewBook(book, tap_t)
     -- pagination (#265) and _drillInto paths already do on a context change.
     self._tap_selected_fp = nil
     self:_opdsEnsurePreviewCover(book)
-    -- Tapping a shelf cover while the hero is showing the micro-module grid
-    -- means "put this book in the hero" — leave micro mode for the book hero.
-    -- The hero (grid -> book) and chip strip (the modules triangle clears)
-    -- change, plus the tapped cover gains its highlight ring. Scope the
-    -- refresh to the hero + chips band and a per-cover repaint, rather than
-    -- flashing the whole shelf. (The fast in-place hero swap further down
-    -- assumes a book hero is already mounted, so it can't cross this
-    -- boundary; _rebuildRefreshHeroAndChips rebuilds the tree first.)
-    if self._hero_mode == "micro" then
-        -- Capture the tapped cover's PAINTED rect from the current tree before
-        -- rebuilding: covers don't move between micro and book hero, so this
-        -- rect still locates the cover afterwards, and the rebuilt tree isn't
-        -- painted yet (its spine dimens are nil). Iterate the shelves the same
-        -- way _repaintSelectionHighlight does so the finder depth matches.
-        local cover_dimen
-        if self._inner_vgroup and self._shelf_dims then
-            local d = self._shelf_dims
-            for r = 1, (d.n_shelves or 2) do
-                local hg = self._inner_vgroup[(d.shelf_top_idx or 1) + 2 * (r - 1)]
-                if hg then
-                    local _p, _i, spine = _descendFindSpine(hg, book.filepath, 0)
-                    if spine and spine.dimen then
-                        cover_dimen = spine.dimen:copy()
-                        break
-                    end
-                end
-            end
-        end
-        self:_clearDpadFocus()
-        self._hero_mode    = "current"
-        self._expanded     = false
-        self._preview_book = self:_hydrateBook(book)
-        -- #174: re-roll the per-book %quote token so each selection shows a
-        -- different random highlight from the newly-selected book.
-        pcall(function() require("lib/bookshelf_quotes").rerollBook() end)
-        -- Hero (grid -> book) + chip strip change; scope to that band.
-        self:_rebuildRefreshHeroAndChips()
-        -- SPINES SELECT BY LIFTING, and a lift is not a ring.
-        --
-        -- Everything below assumes the selection is drawn INSIDE the tapped
-        -- cover's rect: the hero-and-chips rebuild leaves the shelf rows
-        -- alone, and the refresh is scoped to that one cover. On a spine
-        -- shelf neither holds -- the book rises clear of its own slot, and
-        -- the slot has to be rebuilt to learn it is selected at all. So
-        -- tapping a spine did nothing visible until something else rebuilt
-        -- the rows, which is why it lifted only after paging away and back
-        -- (maintainer, on device; the tap reached the handler and no rebuild
-        -- followed).
-        -- The rebuilt tree paints the tapped cover with its selection ring;
-        -- refresh just that cover's rect (padded for the ring, which paints
-        -- outside the card) so the border shows without flashing the shelf.
-        if cover_dimen then
-            local t = Screen:scaleBySize(4)
-            cover_dimen.x = cover_dimen.x - t
-            cover_dimen.y = cover_dimen.y - t
-            cover_dimen.w = cover_dimen.w + 2 * t
-            cover_dimen.h = cover_dimen.h + 2 * t
-            UIManager:setDirty(self, function() return "ui", cover_dimen, self.dithered end)
-        end
-        return
-    end
     local _perf_t0 = _gettime()
     local _perf_gap_ms = tap_t and ((_perf_t0 - tap_t) * 1000) or -1
     -- Tap-twice-to-open: a tap on the already-selected spine confirms
@@ -12334,7 +11165,7 @@ function BookshelfWidget:_gatedRepaint(tokens, debounce)
             end
         end
         if not self:_anyActiveRegionUses(tokens) then return end
-        -- Micro-page header or expanded strip: the status line lives above the
+        -- Expanded strip: the status line lives above the
         -- grid, not in a hero card, so refresh it via its own in-place swap
         -- (#292). One record serves both surfaces.
         if self._hero_status_strip then
@@ -12402,28 +11233,9 @@ function BookshelfWidget:_startStatusTimer()
         -- _holdTickRefresh). Cleared even if a swap throws.
         self._in_status_tick = true
         local ok_tick, err_tick = pcall(function()
-            local mfs = self._micro_fullscreen
-            if mfs and UIManager:isWidgetShown(mfs) then
-                -- The full-screen micro-modules view is on top: its clock cells
-                -- (it took over the clock-cell list when it opened) and its own
-                -- status line are what is on screen, not the shelf underneath.
-                require("lib/bookshelf_hero_modules").tickClocks(self)
-                _device_state_expires_at = 0   -- a fresh battery / wifi read
-                if mfs.refreshStatus then mfs:refreshStatus() end
-            elseif self._hero_mode == "micro" and not self._expanded then
-                -- Micro grid is the hero: advance its clock cells in place
-                -- (scoped, no re-roll of the other modules). No-op if the grid
-                -- has no clock.
-                require("lib/bookshelf_hero_modules").tickClocks(self)
-            end
-            -- Modules among the shelf's books, while the shelf is on screen.
-            if not (mfs and UIManager:isWidgetShown(mfs)) then
-                require("lib/bookshelf_hero_modules")._tickShelfMinuteHooks(self)
-            end
             if self._hero_status_strip then
-                -- Micro-page header or expanded strip: the status line isn't a
-                -- clock cell, so tick it here when it carries a time token (#292);
-                -- otherwise it lags behind the grid's own clock.
+                -- Expanded strip: tick it here when it carries a time token
+                -- (#292).
                 if self:_anyActiveRegionUses(TIMER_TOKENS) then
                     self:_swapHeroStatusStrip()
                 end
@@ -12873,9 +11685,7 @@ function BookshelfWidget:_spineItemRows()
     end
     local rows, n = {}, 0
     for i, it in ipairs(self._page_items or {}) do
-        -- A module's row is noted by its id (it has no file).
-        local r = (it.filepath and sr.row_of[it.filepath])
-            or (it.shelf_module and it.id and sr.row_of[it.id])
+        local r = it.filepath and sr.row_of[it.filepath]
         if not r and type(it.books) == "table" then
             -- A flattened group spans spines: it sits where it starts.
             for _j, b in ipairs(it.books) do
@@ -12936,35 +11746,6 @@ function BookshelfWidget._keyStep(afters, idx, k, dir)
     return nil
 end
 
--- _slotLand(items, idx, dir) -> where a covers page's cursor comes to rest
--- at idx: a module wider than a slot is one stop (its first slot), a blank
--- slot none (on in dir; dir 0, a step up or down, only the first-slot rule).
-function BookshelfWidget._slotLand(items, idx, dir)
-    local it = items[idx]
-    local s = it and it.shelf_slot
-    if not s then return idx end
-    if s.blank then
-        if dir == 0 then return idx end
-        return BookshelfWidget._slotLand(items, idx + dir, dir)
-    end
-    local part = s.part or 1
-    if part > 1 then
-        if dir > 0 then return BookshelfWidget._slotLand(items, idx + (s.span or part) - part + 1, dir) end
-        return idx - part + 1
-    end
-    return idx
-end
-
--- _cursorModule() -> the shelf module the keys' cursor is on, or nil.
-function BookshelfWidget:_cursorModule()
-    if not (self._focus_zone == nil or self._focus_zone == "grid") then return nil end
-    if self:_keyOrnIndex() then return nil end
-    local it = self._cursor_idx and self._page_items and self._page_items[self._cursor_idx]
-    if not it then return nil end
-    if it.shelf_module then return it.shelf_module end
-    return it.shelf_slot and it.shelf_slot.module or nil
-end
-
 -- _noteKeyOrn(w_): a dealt piece on the page being built, a stop for the keys
 -- (SpineShelf._noteKeyOrn). _buildSpineRows collects and orders them.
 function BookshelfWidget:_noteKeyOrn(w_)
@@ -13008,14 +11789,11 @@ function BookshelfWidget:_paintKeyRing(bb, x, y, size)
     Kit.invertRing(bb, x, y, size.w, size.h, Kit.focusWidth(), Space.px(8))
 end
 
--- _keyTargetRect() -> where the module or piece under the cursor was drawn
--- (its ring), or nil. _keyTargetRepaint(rect): that place again, after the
--- cursor came or went without a rebuild (a zone change, a menu opening). A
--- covers module's ring is built into its card, so its rows are rebuilt.
+-- _keyTargetRect() -> where the piece under the cursor was drawn (its ring),
+-- or nil. _keyTargetRepaint(rect): that place again, after the cursor came or
+-- went without a rebuild (a zone change, a menu opening).
 function BookshelfWidget:_keyTargetRect()
-    local w_ = self:_keyOrnWidget()
-    local m = not w_ and self:_cursorModule()
-    local c = w_ or (m and self._spine_module_cells and self._spine_module_cells[m.id])
+    local c = self:_keyOrnWidget()
     local d = c and c.dimen
     if not (d and d.x) then return nil end
     return Geom:new{ x = d.x, y = d.y, w = d.w, h = d.h }
@@ -13031,15 +11809,13 @@ function BookshelfWidget:_keyTargetRepaint(rect)
 end
 
 -- _keyTargetPress() / _keyTargetHold() -> true when the cursor is on a
--- module or a piece and its tap or long-press has run.
+-- piece and its tap or long-press has run.
 function BookshelfWidget:_keyTargetPress()
-    local w_ = self:_keyOrnWidget()
-    local m = not w_ and self:_cursorModule()
-    if not (w_ or m) then return false end
-    local cell = w_ or (self._spine_module_cells and self._spine_module_cells[m.id])
-    if cell and cell.onTap then
+    local cell = self:_keyOrnWidget()
+    if not cell then return false end
+    if cell.onTap then
         cell:onTap()
-    elseif cell and cell.onTapOrnament and not cell:onTapOrnament() then
+    elseif cell.onTapOrnament and not cell:onTapOrnament() then
         -- A piece with no tap of its own: its menu, what else it can do.
         return self:_keyTargetHold()
     end
@@ -13047,17 +11823,14 @@ function BookshelfWidget:_keyTargetPress()
 end
 
 function BookshelfWidget:_keyTargetHold()
-    local w_ = self:_keyOrnWidget()
-    local m = not w_ and self:_cursorModule()
-    if not (w_ or m) then return false end
-    local cell = w_ or (self._spine_module_cells and self._spine_module_cells[m.id])
+    local cell = self:_keyOrnWidget()
+    if not cell then return false end
     -- The ring off first, as the menu opens beside the piece.
     local rect = self:_keyTargetRect()
     self:_clearDpadFocus()
     self._cursor_orn = nil
     self:_keyTargetRepaint(rect)
-    if cell and cell.onHoldOrnament then cell:onHoldOrnament()
-    else self:_shelfModuleOwner(self.chip).hold(m) end
+    if cell.onHoldOrnament then cell:onHoldOrnament() end
     return true
 end
 
@@ -13073,7 +11846,7 @@ function BookshelfWidget:_moveCursor(delta)
 
     -- A step along a spine page passes through the pieces dealt between its
     -- books; along a covers page a wide module is one stop and a blank slot
-    -- none (_keyStep, _slotLand).
+    -- (_keyStep).
     if spine_n and (delta == 1 or delta == -1) then
         local afters = self:_keyOrnAfters(view_size)
         if afters then
@@ -13087,8 +11860,6 @@ function BookshelfWidget:_moveCursor(delta)
                 new_idx = v
             end
         end
-    elseif not spine_n then
-        new_idx = BookshelfWidget._slotLand(items, new_idx, (delta == 1 or delta == -1) and delta or 0)
     end
     self._cursor_orn = nil
 
@@ -13190,13 +11961,6 @@ function BookshelfWidget:onBSFocusUp()
         return true
     end
 
-    -- Hero micro grid: step up a row; at the top row stay put (hero is the
-    -- topmost zone).
-    if self._focus_zone == "hero" and self:_heroIsMicroGrid() then
-        self:_heroMicroNav("up")
-        return true
-    end
-
     if self._focus_zone == "grid" then
         local n_cols = self:_nCols()
         -- On a spine shelf the top row is the noted first row, however many
@@ -13225,14 +11989,9 @@ function BookshelfWidget:onBSFocusUp()
                         self._chip_bar:focusCursor(self._chip_cursor_key)
                     end
                 end
-            elseif self:_heroIsMicroGrid() then
-                -- Micro grid: enter the hero and land on its bottom row.
-                self._cursor_idx = nil
-                self:_swapShelvesInPlace()   -- clear cursor border from grid
-                self:_enterHeroMicro()
-            elseif not self._expanded and self._hero_mode ~= "micro" then
-                -- Book hero is a single focusable unit; the expanded strip and
-                -- non-d-pad micro mode have no focusable hero, so skip it.
+            elseif not self._expanded then
+                -- Book hero is a single focusable unit; the expanded strip
+                -- has no focusable hero, so skip it.
                 self._focus_zone = "hero"
                 self._cursor_idx = nil
                 self:_swapShelvesInPlace()   -- clear cursor border from grid
@@ -13261,12 +12020,8 @@ function BookshelfWidget:onBSFocusUp()
             end
             self._chip_cursor_key    = nil
             self._crumb_cursor_depth = nil
-            if self:_heroIsMicroGrid() then
-                self:_enterHeroMicro()
-            else
-                self._focus_zone = "hero"
-                self:_swapHeroInPlace()
-            end
+            self._focus_zone = "hero"
+            self:_swapHeroInPlace()
         end
         return true
     end
@@ -13313,11 +12068,6 @@ function BookshelfWidget:onBSFocusDown()
     end
 
     if self._focus_zone == "hero" then
-        -- Micro grid: step down a row first; only leave the hero (to chips /
-        -- grid) once the cursor is on the bottom row.
-        if self:_heroIsMicroGrid() and self:_heroMicroNav("down") then
-            return true
-        end
         self._focus_zone = nil
         self:_swapHeroInPlace()
         if not self._chip_bar_hidden then
@@ -13446,16 +12196,10 @@ end
 -- d-pad order matching the on-screen order - the menu slot sits before
 -- the chevrons when the hamburger is on the left and after them when it
 -- is on the right. "off" disables the slot via _footerBtnEnabled.
--- "micromod" (the full-screen grid button) sits in the corner OPPOSITE the
--- start menu, so it caps the order on the far side from "menu" (and, when the
--- menu is "off", on the right via the LEFT table the off case falls back to).
-local _FOOTER_ORDER_LEFT  = {"menu","first","prev","page","next","last","micromod"}
-local _FOOTER_ORDER_RIGHT = {"micromod","first","prev","page","next","last","menu"}
+local _FOOTER_ORDER_LEFT  = {"menu","first","prev","page","next","last"}
+local _FOOTER_ORDER_RIGHT = {"first","prev","page","next","last","menu"}
 local function _footerBtnEnabled(k, page, total, sel_active, menu_pos)
     if k == "menu" then return not sel_active and menu_pos ~= "off" end
-    if k == "micromod" then
-        return not sel_active and BookshelfSettings.microFullscreenButton()
-    end
     if k == "first" or k == "prev" then return page > 1 end
     if k == "page"                  then return true end
     -- "next" or "last"
@@ -13482,13 +12226,6 @@ function BookshelfWidget:onBSFocusLeft()
         self._focus_zone = "grid"
         self._cursor_idx = 1
         self:_swapShelvesInPlace()
-        return true
-    end
-
-    -- Hero micro grid: move to the previous cell in the row; stay put at the
-    -- left edge (the hero is a closed 2D field — Back leaves it).
-    if self._focus_zone == "hero" and self:_heroIsMicroGrid() then
-        self:_heroMicroNav("left")
         return true
     end
 
@@ -13551,13 +12288,6 @@ function BookshelfWidget:onBSFocusRight()
         self._focus_zone = "grid"
         self._cursor_idx = 1
         self:_swapShelvesInPlace()
-        return true
-    end
-
-    -- Hero micro grid: move to the next cell in the row; stay put at the right
-    -- edge.
-    if self._focus_zone == "hero" and self:_heroIsMicroGrid() then
-        self:_heroMicroNav("right")
         return true
     end
 
@@ -13647,17 +12377,6 @@ end
 
 function BookshelfWidget:onBSKbPress()
     if self._focus_zone == "hero" then
-        -- Micro grid: activate the focused cell exactly as a tap would.
-        if self:_heroIsMicroGrid() then
-            local HeroModules = require("lib/bookshelf_hero_modules")
-            local rec = self._hero_cell_cursor and self._hero_cells
-                        and self._hero_cells[self._hero_cell_cursor]
-            if rec and rec.entry then
-                HeroModules._tap(self, rec.entry,
-                    function() HeroModules._reloadCellById(self, rec.entry.id) end)
-            end
-            return true
-        end
         local book = self._preview_book
             or self:_currentHeroBook()
         if book then
@@ -13786,9 +12505,6 @@ function BookshelfWidget:onBSKbPress()
         if btn == "menu" and not self._selection:isActive() then
             self:_openStartMenu()
             return true
-        elseif btn == "micromod" and not self._selection:isActive() then
-            self:_openMicroModulesFullscreen()
-            return true
         elseif btn == "first" and self:_pageBackPossible() then
             self._cursor = 1
             self:_syncPageFromCursor()
@@ -13848,17 +12564,6 @@ end
 --           the Pin / Add / Remove dialog.
 function BookshelfWidget:onBSKbHold()
     if self._focus_zone == "hero" then
-        -- Micro grid: long-press the focused cell (opens the module's edit /
-        -- pin / remove menu, same as a touch hold).
-        if self:_heroIsMicroGrid() then
-            local HeroModules = require("lib/bookshelf_hero_modules")
-            local rec = self._hero_cell_cursor and self._hero_cells
-                        and self._hero_cells[self._hero_cell_cursor]
-            if rec and rec.entry and HeroModules._hold then
-                HeroModules._hold(self, rec.entry)
-            end
-            return true
-        end
         if self._selection and self._selection:isActive() then return true end
         local book = self._preview_book
             or self:_currentHeroBook()
@@ -14020,9 +12725,8 @@ function BookshelfWidget:_rebuildRefreshBelowHero()
 end
 
 -- _rebuildRefreshHeroAndChips() — the mirror of _rebuildRefreshBelowHero, for
--- changes that touch the hero + chip strip but not the shelves below (the
--- hero-mode toggle: book hero <-> micro-module grid, which also flips the
--- chip triangles). Rebuilds the tree, then scopes the "ui" refresh to the
+-- changes that touch the hero + chip strip but not the shelves below.
+-- Rebuilds the tree, then scopes the "ui" refresh to the
 -- band from the top down to the bottom of the chip strip, so the shelves and
 -- footer don't flash. Falls back to a full refresh if the chip strip's
 -- painted geometry isn't available (e.g. chips hidden).
@@ -14227,9 +12931,8 @@ function BookshelfWidget:_takePaintClip(bb)
     local rects, full = self._clip_rects, self._clip_full
     self._clip_rects, self._clip_full = nil, nil
     if full or not rects or not self._first_paint_done or BookshelfWidget._clip_off then return nil end
-    -- The screen only (the page wipe paints offscreen), and not while the
-    -- module editor is up: it fades and keeps rects of the whole screen.
-    if bb ~= Screen.bb or self._shelf_module_edit or self._micro_fullscreen then return nil end
+    -- The screen only (the page wipe paints offscreen).
+    if bb ~= Screen.bb then return nil end
     return rects
 end
 
@@ -14345,11 +13048,9 @@ function BookshelfWidget:paintTo(bb, x, y)
         self:_armPendingPreload()
         local _diag_paint_t0 = _gettime()
         InputContainer.paintTo(self, bb, x, y)
-        self:_clearHeroMarker()
         do
             local FG = require("lib/bookshelf_footer_geom")
             if self._burger_dimen and self._burger_dimen.x then FG.rememberButtonRect(self._burger_dimen) end
-            if self._micromod_dimen and self._micromod_dimen.x then FG.rememberGridRect(self._micromod_dimen) end
         end
         logger.dbg(string.format(
             "[bookshelf perf] paintTo: FIRST first_paint=%.0fms chip=%s",
@@ -14373,23 +13074,11 @@ function BookshelfWidget:paintTo(bb, x, y)
     if not clipped_ok then
         InputContainer.paintTo(self, bb, x, y)
     end
-    self:_clearHeroMarker()
     -- Remember the footer buttons' real painted rects so the in-reader launcher
     -- matches them exactly (single Lua state; see bookshelf_footer_geom).
     do
         local FG = require("lib/bookshelf_footer_geom")
         if self._burger_dimen and self._burger_dimen.x then FG.rememberButtonRect(self._burger_dimen) end
-        if self._micromod_dimen and self._micromod_dimen.x then FG.rememberGridRect(self._micromod_dimen) end
-    end
-end
-
--- Clear the home-screen hero crash marker once the shelf has actually painted.
--- If a hero module segfaults the paint pass, InputContainer.paintTo above never
--- returns, the sentinel survives, and the next launch falls back to the cover
--- hero (issue #163). Only meaningful in micro mode, which is what arms it.
-function BookshelfWidget:_clearHeroMarker()
-    if self._hero_mode == "micro" then
-        pcall(Breaker.endFile, Breaker.heroMarkerPath())
     end
 end
 
@@ -14490,9 +13179,7 @@ function BookshelfWidget:_statusStripHeight(content_w)
     -- strip still renders, and the layout needs a number before the book is
     -- known. For the first it booked Screen:scaleBySize(20) for a strip that
     -- draws nothing, so swiping up to the full shelf lost a band of height to
-    -- an empty strip (maintainer, on a PW5). _buildMicroHero already handled
-    -- its own nil row by giving the grid the full height; only this path went
-    -- through the probe.
+    -- an empty strip (maintainer, on a PW5).
     --
     -- Asking the region directly, so a disabled line does not even build a
     -- row to measure.
@@ -14641,8 +13328,7 @@ function BookshelfWidget:_anyShelfShowsCaptions()
     local tabs = ok and TabModel and TabModel.load and TabModel.load() or {}
     if #tabs == 0 then return CL.modeFor(self.chip) ~= "none" end
     for _i, t in ipairs(tabs) do
-        if t.enabled ~= false and not TabModel.isCardOnly(t)
-                and CL.modeFor(t.id) ~= "none" then return true end
+        if t.enabled ~= false and CL.modeFor(t.id) ~= "none" then return true end
     end
     return false
 end
@@ -15658,8 +14344,8 @@ function BookshelfWidget:_selectedFilepath()
     -- to the footer, the chips or the top panel, its cover kept the ring
     -- (maintainer). The index is kept, so coming back lands on that book.
     local on_grid = self._focus_zone == nil or self._focus_zone == "grid"
-    -- On a module or a piece: the ring is theirs, no book's.
-    if on_grid and (self:_keyOrnWidget() or self:_cursorModule()) then return nil end
+    -- On a piece: the ring is its, no book's.
+    if on_grid and self:_keyOrnWidget() then return nil end
     if on_grid and self._cursor_idx and self._page_items then
         local ci = self._page_items[self._cursor_idx]
         if ci then
@@ -15710,7 +14396,6 @@ function BookshelfWidget:_dropLift()
         self:_repaintSelectionHighlight(fp, nil)
         return true
     end
-    self._hero_mode = "current"
     self._preview_book = nil
     self:_rebuildRefreshHeroAndChips()
     -- The hero band is refreshed above; the row the book stood out of is not
@@ -16829,66 +15514,11 @@ function BookshelfWidget:_logSwipeLatency(dir, ges)
     end
 end
 
--- Long-press on the modules chip: options for the micro-module grid as a whole.
--- "Reset" reseeds the hero list to defaults; "Disable" turns micro-modules off
--- (revertible from Settings) and restores the book hero.
-function BookshelfWidget:_showModulesOptions()
-    local HeroModel    = require("lib/bookshelf_hero_modules_model")
-    -- A page (STYLE.md): each action a card saying what it does, the X to
-    -- leave.
-    local dialog
-    local function act(fn)
-        return function() UIManager:close(dialog); fn() end
-    end
-    local blocks = {
-        { type = "option", icon = "\u{E76E}",   -- backup-restore
-          text = _("Reset to default"),
-          desc = _("Puts back the modules the top panel starts with."),
-          callback = act(function()
-              HeroModel.save(HeroModel.DEFAULTS())
-              self._hero_page = 1
-              self:_rebuildRefreshHeroAndChips()
-          end) },
-        -- This is the hero chip's menu, so "remove" turns off only the hero
-        -- surface (the start-menu and full-screen surfaces are independent
-        -- now, toggled in Settings). Persist all three explicitly so we stop
-        -- depending on the legacy placement key, mirroring the settings menu.
-        { type = "option", icon = "\u{E908}",   -- eye-off
-          text = _("Remove from the top panel"),
-          desc = _("Settings > Modules > In the top panel brings them back."),
-          callback = act(function()
-              BookshelfSettings.save("micro_in_start_menu", BookshelfSettings.microInStartMenu())
-              BookshelfSettings.save("micro_in_hero", false)
-              BookshelfSettings.save("micro_fullscreen_button", BookshelfSettings.microFullscreenButton())
-              BookshelfSettings.delete("micro_modules_placement")  -- fully migrated
-              BookshelfSettings.delete("micro_modules_disabled")   -- legacy
-              BookshelfSettings.flush()
-              self._hero_mode = "current"
-              self._hero_page = 1
-              self:_rebuild()
-              UIManager:setDirty(self, "ui")
-          end) },
-    }
-    dialog = require("lib/bookshelf_page_dialog").show{
-        title = _("Modules"),
-        page  = function() return { blocks = blocks } end,
-    }
-end
-
 function BookshelfWidget:onSwipeNextPage(_, ges)
-    -- Hero-area swipe. In micro-module mode the hero shows no book, so page the
-    -- module grid instead (if it's paginated); a single page consumes the swipe
-    -- rather than falling through to shelf paging. In book-detail mode it cycles
-    -- the preview to the next book as before (pages flip automatically when the
-    -- next book lives on a different shelf page).
+    -- Hero-area swipe cycles the preview to the next book (pages flip
+    -- automatically when the next book lives on a different shelf page).
     if self:_isHeroSwipe(ges) then
         if not Gestures.on("top_panel_swipe") then return false end
-        if self._hero_mode == "micro" then
-            if (self._hero_pages or 1) > 1 then
-                require("lib/bookshelf_hero_modules")._gotoPage(self, 1)
-            end
-            return true
-        end
         self:_previewNeighbourBook(1)
         return true
     end
@@ -16899,12 +15529,6 @@ end
 function BookshelfWidget:onSwipePrevPage(_, ges)
     if self:_isHeroSwipe(ges) then
         if not Gestures.on("top_panel_swipe") then return false end
-        if self._hero_mode == "micro" then
-            if (self._hero_pages or 1) > 1 then
-                require("lib/bookshelf_hero_modules")._gotoPage(self, -1)
-            end
-            return true
-        end
         self:_previewNeighbourBook(-1)
         return true
     end
@@ -16997,24 +15621,8 @@ function BookshelfWidget:onBookshelfRefreshLibrary()
     return true
 end
 
--- A plugin put its module on a shelf or took it off (Kit.setOnHomeShelf, from
--- something the reader chose): the shelf on screen rebuilds with it. Under
--- another window (the plugin's own screen, usually) no refresh: the window's
--- close repaints the shelf as it is now. Any other shelf reads it when shown.
-function BookshelfWidget:onBookshelfShelfModulesChanged(tab_id)
-    if self._closed or self.chip ~= tab_id then return end
-    self:_rebuild()
-    if UIManager:getTopmostVisibleWidget() == self then
-        UIManager:setDirty(self, "ui")
-    else
-        local ok, Underlay = pcall(require, "lib/bookshelf_underlay")
-        if ok and Underlay and Underlay.invalidate then Underlay.invalidate() end
-    end
-end
-
 function BookshelfWidget:onBookshelfToggleHero()
-    -- Collapse/restore the hero in both modes (in micro mode this hides /
-    -- shows the module grid).
+    -- Collapse/restore the hero.
     self:_clearDpadFocus()
     -- Through _setExpanded, not by hand: this is one of the "deliberate
     -- show/hide-hero actions" the flag's own comment says write the setting,
@@ -17120,7 +15728,6 @@ function BookshelfWidget:_clearDpadFocus()
     self._crumb_cursor_depth = nil
     self._footer_cursor_btn  = nil
     self._sel_overlay_slot   = nil
-    self._hero_cell_cursor   = nil
     if self._chip_bar and self._chip_bar.focusCursor then
         self._chip_bar:focusCursor(nil)
     end
@@ -17530,8 +16137,7 @@ function BookshelfWidget:_topPanelRowStep(dir)
 end
 
 function BookshelfWidget:onSwipeShelvesUp(_, ges)
-    -- Collapses the hero to the thin strip in both modes; in micro mode this
-    -- hides the module grid (swipe-down / modules-chip restores it).
+    -- Collapses the hero to the thin strip (swipe-down restores it).
     if self._expanded then return false end
     -- Started on the top panel with rows owed: give one back instead.
     if self:_isHeroSwipe(ges) and Gestures.on("top_panel_rows")
@@ -17576,7 +16182,6 @@ function BookshelfWidget:onSwipeShelvesDown(_, ges)
         self:_setExpanded(false)
         if sel_fp then
             if not (self._preview_book and self._preview_book.filepath == sel_fp) then
-                self._hero_mode    = "current"
                 self._preview_book = Repo.buildBook(sel_fp) or self._preview_book
             end
             self._tap_selected_fp = nil
@@ -26021,7 +24626,7 @@ function BookshelfWidget:_addOrMoveSubShelf()
         -- Hidden shelves stay out of the list: they are switched off, and
         -- offering them reads as offering shelves the reader cannot see.
         if t.id ~= here and t.parent ~= here and t.enabled ~= false
-                and not TabModel.isCardOnly(t) and not t.pending then
+                and not t.pending then
             for _j, dest in ipairs(TabModel.moveTargets(tabs, t.id)) do
                 if dest.id == here then movable[#movable + 1] = t; break end
             end
@@ -26796,10 +25401,7 @@ function BookshelfWidget:_expandOpdsNav(rec, no_fetch)
         -- and a second tap on the same tile opens the download modal. The
         -- lone child is a DIFFERENT record from the nav tile, so the
         -- "already previewed" test compares against the child's filepath.
-        -- Micro-hero mode is excluded for the same reason as the book
-        -- re-tap branch: the preview state is stale there, and the tap
-        -- should swap the hero back to the book instead.
-        if self._hero_mode ~= "micro" and self._preview_book
+        if self._preview_book
                 and self._preview_book.filepath == lone.filepath then
             logger.dbg(string.format(
                 "[bookshelf perf] _expandOpdsNav: lone re-tap -> modal, pre_modal=%.0fms",
@@ -26880,20 +25482,6 @@ function BookshelfWidget:_openStartMenu(force)
     end
     StartMenu.open(self, self._footer_h_last or Screen:scaleBySize(40),
         self._burger_dimen, "library")
-end
-
--- Open the full-screen micro-module grid (Micro-modules placement ==
--- "fullscreen"), launched by the footer grid button. force: open even when
--- placement isn't "fullscreen" -- set only by the explicit gesture action; the
--- footer button leaves it nil so the placement guard still applies there.
-function BookshelfWidget:_openMicroModulesFullscreen(force)
-    if not force and not BookshelfSettings.microFullscreenButton() then return end
-    local ok, Mod = pcall(require, "lib/bookshelf_micro_fullscreen")
-    if not ok or not Mod then
-        logger.warn("[bookshelf] micro-module fullscreen unavailable:", tostring(Mod))
-        return
-    end
-    Mod.open(self, self._micromod_dimen, self._footer_h_last or Screen:scaleBySize(40))
 end
 
 function BookshelfWidget:onClose()

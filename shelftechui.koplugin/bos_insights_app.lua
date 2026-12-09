@@ -10,11 +10,15 @@ and Hardcover's figures together, each shown once:
   [BOOKS A YEAR]   [RATINGS]
   most read authors
 
-Books, pages, ratings and the goal are Hardcover's when you're signed in
-(they count every book you've read, not only this device's); the days, the
-hours, the streak and the forecast are this device's (bos_insights). SYNC
-sends this device's reading to Hardcover: finished books with their dates,
-progress, your stars (bos_hardcover_ui.sync).
+One screen, the same figures always: books, pages, ratings, month by month,
+books a year and authors are counted the way Hardcover counts them (finished
+books, by the day they were finished). Signed in, they're Hardcover's (every
+book you've read, not only this device's); until Hardcover answers, or
+signed out, they're this device's own (M.localStats), in the same places.
+The days, the hours, the streak and the forecast are this device's
+(bos_insights). SYNC sends this device's reading to Hardcover (finished
+books with their dates, progress, your stars: bos_hardcover_ui.sync), then
+the figures change where they stand: nothing is cleared while it reloads.
 
 [ME ▾] is a list: you, then the readers you follow on Hardcover, then Find
 people. A reader's page is theirs: their library first (reading now,
@@ -138,8 +142,52 @@ local function drawHardcover(bb, x, y, w, bottom, st)
     end
 end
 
---- You, on one page: this device's statistics and Hardcover's figures
---- (st, when signed in), each once.
+--- Hardcover's figures (bos_hardcover.stats' shape), counted from this
+--- device's books: the finished ones, by the day they were finished.
+function M.localStats()
+    local Repo = require("lib/bookshelf_book_repository")
+    local year = os.date("%Y")
+    local st = { books = 0, pages = 0, year_books = 0, year_pages = 0, rated = 0, rating_sum = 0,
+        years = {}, months = {}, authors = {}, dist = { 0, 0, 0, 0, 0 } }
+    for m = 1, 12 do st.months[m] = 0 end
+    local authors = {}
+    local okL, lib = pcall(function() return require("bos_recs").library() end)
+    for _i, b in ipairs(okL and lib and lib.books or {}) do
+        if b.state == "finished" then
+            st.books = st.books + 1
+            local _p, _s, _r, pc = Repo.readProgress(b.filepath)
+            pc = tonumber(pc) or 0
+            st.pages = st.pages + pc
+            local on = tostring(Repo.finishedOn(b.filepath) or "")
+            local y, m = on:match("^(%d%d%d%d)%-(%d%d)")
+            if y then
+                st.years[y] = (st.years[y] or 0) + 1
+                if y == year then
+                    st.year_books = st.year_books + 1
+                    st.year_pages = st.year_pages + pc
+                    st.months[tonumber(m)] = st.months[tonumber(m)] + 1
+                end
+            end
+            local r = tonumber(b.rating)
+            if r and r > 0 then
+                st.rated = st.rated + 1
+                st.rating_sum = st.rating_sum + r
+                local bucket = math.max(1, math.min(5, math.floor(r + 0.5)))
+                st.dist[bucket] = st.dist[bucket] + 1
+            end
+            local a = b.authors and b.authors[1]
+            if a then authors[a] = (authors[a] or 0) + 1 end
+        end
+    end
+    st.average = st.rated > 0 and (st.rating_sum / st.rated) or nil
+    for name, n in pairs(authors) do st.authors[#st.authors + 1] = { name = name, n = n } end
+    table.sort(st.authors, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.name < b.name end)
+    for i = #st.authors, 6, -1 do st.authors[i] = nil end
+    return st
+end
+
+--- You, on one page: this device's statistics and the library's figures
+--- (`st`: Hardcover's or this device's, the same shape), each once.
 local function drawMine(page, bb, x, y, w, bottom, d, st)
     local Ins = require("bos_insights")
     local reading = require("bos_reading")
@@ -148,19 +196,11 @@ local function drawMine(page, bb, x, y, w, bottom, d, st)
     -- four numbers
     local tw = math.floor((w - 3 * S(10)) / 4)
     local th = S(74)
-    local finished = 0
-    if not st then
-        pcall(function()
-            for _i, b in ipairs(require("bos_recs").library().books or {}) do if b.state == "finished" then finished = finished + 1 end end
-        end)
-    end
-    tile(bb, x, y, tw - Look.SHADOW_SMALL, th, _("Books read"), thousands(st and st.books or finished),
-        st and T(_("%1 pages"), thousands(st.pages)) or nil)
-    tile(bb, x + tw + S(10), y, tw - Look.SHADOW_SMALL, th, year, thousands(st and st.year_books or d.done),
-        st and T(_("%1 pages"), thousands(st.year_pages)) or nil)
+    tile(bb, x, y, tw - Look.SHADOW_SMALL, th, _("Books read"), thousands(st.books), T(_("%1 pages"), thousands(st.pages)))
+    tile(bb, x + tw + S(10), y, tw - Look.SHADOW_SMALL, th, year, thousands(st.year_books), T(_("%1 pages"), thousands(st.year_pages)))
     tile(bb, x + 2 * (tw + S(10)), y, tw - Look.SHADOW_SMALL, th, _("Average"),
-        (st and st.average) and ("\u{2605} " .. string.format("%.1f", st.average)) or "\u{2013}",
-        (st and st.rated > 0) and T(_("%1 rated"), st.rated) or nil)
+        st.average and ("\u{2605} " .. string.format("%.1f", st.average)) or "\u{2013}",
+        st.rated > 0 and T(_("%1 rated"), st.rated) or nil)
     tile(bb, x + 3 * (tw + S(10)), y, tw - Look.SHADOW_SMALL, th, _("Longest streak"),
         T(require("gettext").ngettext("%1 day", "%1 days", d.longest or 0), d.longest or 0),
         (d.best_day or 0) > 0 and T(_("best day %1"), reading.hm(d.best_day)) or nil)
@@ -168,7 +208,7 @@ local function drawMine(page, bb, x, y, w, bottom, d, st)
     -- the goal (Hardcover's when it's set there) | the forecast
     local gh = S(92)
     local gw = math.floor((w - gap) * 0.56)
-    local hg = st and st.goal and st.goal.goal > 0 and st.goal
+    local hg = st.goal and st.goal.goal > 0 and st.goal
     Ins.goal(bb, x, y, gw - Look.SHADOW, gh, hg and hg.progress or d.done, hg and hg.goal or d.goal, hg and "Hardcover" or nil)
     Ins.forecast(bb, x + gw + gap, y, w - gw - gap - Look.SHADOW, gh, d)
     y = y + gh + Look.SHADOW + gap
@@ -181,17 +221,12 @@ local function drawMine(page, bb, x, y, w, bottom, d, st)
     local half = math.floor((w - gap) / 2)
     local ch = S(112)
     if bottom - y < ch then return end
-    if st then
-        local vals = {}
-        local names = { "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D" }
-        for m = 1, 12 do vals[m] = { names[m], st.months[m] or 0 } end
-        bars(bb, x, y, half - Look.SHADOW, ch, vals, T(_("%1, month by month"), year))
-        Ins.hours(bb, x + half + gap, y, w - half - gap - Look.SHADOW, ch, d)
-    else
-        Ins.hours(bb, x, y, w - Look.SHADOW, ch, d)
-    end
+    local vals = {}
+    local names = { "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D" }
+    for m = 1, 12 do vals[m] = { names[m], st.months[m] or 0 } end
+    bars(bb, x, y, half - Look.SHADOW, ch, vals, T(_("%1, month by month"), year))
+    Ins.hours(bb, x + half + gap, y, w - half - gap - Look.SHADOW, ch, d)
     y = y + ch + Look.SHADOW + gap
-    if not st then return end
     -- books a year | your ratings
     if bottom - y < ch then return end
     local vals, y0 = {}, tonumber(year)
@@ -217,9 +252,15 @@ end
 function M.open(who)
     if M.page and not M.page.closed then UIManager:close(M.page) end
     local o = { who = who, pg = 1 }
+    if not who and HC().signedIn() then
+        pcall(function() o.st = require("bos_settings_store").get("insights_hc") end)
+    end
     local page
-    local function load()
-        o.st, o.err = nil, nil
+    local function load(keep)
+        if not keep then o.st, o.err = nil, nil end
+        if not keep and not o.who then
+            pcall(function() o.st = require("bos_settings_store").get("insights_hc") end)
+        end
         local H = HC()
         if not H.signedIn() then return end
         -- a reader: their library too (their page's first half)
@@ -230,8 +271,12 @@ function M.open(who)
             end)
         end
         H.stats(o.who and o.who.id or nil, function(st, why)
+            if st and not o.who then
+                -- (kept, so the next opening starts from these, not this device's)
+                pcall(function() require("bos_settings_store").set("insights_hc", st) end)
+            end
             if page.closed then return end
-            o.st, o.err = st, why
+            if st or not o.st then o.st, o.err = st, why end
             page:refresh("ui")
         end)
     end
@@ -278,14 +323,20 @@ function M.open(who)
                 self:hit(rc, function()
                     require("bos_hardcover_ui").sync(function()
                         if page.closed then return end
+                        -- (the figures stay where they are until the new ones come)
                         pcall(function() HC().forget("stats") end)
-                        load()
-                        page:refresh("ui")
+                        o.loc = nil
+                        load(true)
                     end)
                 end)
             end
-            y = y + S(40) + Look.SHADOW_SMALL + S(14)
             local signed = HC().signedIn()
+            if not o.who then
+                -- where the library's figures come from
+                Look.label(bb, (signed and o.st) and _("Hardcover · this device") or _("This device"),
+                    x + kw + S(12), y, w - kw - S(160), S(40), 9, { align = "center", color = Look.GRAY })
+            end
+            y = y + S(40) + Look.SHADOW_SMALL + S(14)
             local device = not o.who
             -- you: one page. A reader: two (their library; their figures).
             local pages = device and 1 or 2
@@ -295,7 +346,12 @@ function M.open(who)
             if device then
                 local okD, d = pcall(function() return require("bos_insights").gather() end)
                 if okD and d then
-                    drawMine(self, bb, x, y, w, bottom, d, signed and o.st or nil)
+                    local st = signed and o.st
+                    if not st then
+                        o.loc = o.loc or M.localStats()
+                        st = o.loc
+                    end
+                    drawMine(self, bb, x, y, w, bottom, d, st)
                 else
                     Page.wrap(bb, _("Reading statistics are off: turn them on in Tools → Reading statistics."), Page.serif(15, false, true), x, y, w, 3, S(23), Look.GRAY)
                 end

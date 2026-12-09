@@ -69,66 +69,6 @@ local function choiceName(key, choices)
     for _i, c in ipairs(choices) do if c.key == v then return c.short or c.text end end
 end
 
--- ---------------------------------------------------------------------------
--- Bookshelf's start menu (≡): every entry, to move or remove -- the same as
--- holding one in the menu, from here too
--- ---------------------------------------------------------------------------
-
-local function smModel()
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if ok and type(Model) == "table" and Model.load then return Model end
-end
-
-local function smLabel(e)
-    if e.type == "divider" then return _("— Divider —") end
-    if e.type == "module" then
-        local ok, Mods = pcall(require, "lib/bookshelf_start_menu_modules")
-        local t = ok and Mods.title and Mods.title(e.module)
-        return t or e.module or _("Module")
-    end
-    return e.label or "?"
-end
-
-local function startMenuItems()
-    local Model = smModel()
-    if not Model then return { { text = _("Home isn't loaded."), enabled = false } } end
-    local items = {}
-    local function entryPage(e)
-        local function act(fn)
-            return function(tm)
-                local list = Model.load()
-                fn(list)
-                Model.save(list)
-                if tm and tm.backToUpperMenu then tm:backToUpperMenu() end
-                if tm and tm.updateItems then tm:updateItems() end
-            end
-        end
-        return {
-            { text = _("Move up"), keep_menu_open = true, callback = act(function(list) Model.moveBy(list, e.id, -1) end) },
-            { text = _("Move down"), keep_menu_open = true, callback = act(function(list) Model.moveBy(list, e.id, 1) end) },
-            { text = _("Remove from the start menu"), separator = true, keep_menu_open = true,
-              callback = act(function(list) Model.removeById(list, e.id) end) },
-        }
-    end
-    local function add(e, depth)
-        local label = smLabel(e)
-        if depth > 0 then label = "    " .. label end
-        table.insert(items, {
-            text = label,
-            description = e.type == "folder" and _("A folder; removing it removes what's in it.") or nil,
-            sub_item_table_func = function() return entryPage(e) end,
-        })
-        if e.type == "folder" then
-            for _j, c in ipairs(e.children or {}) do add(c, depth + 1) end
-        end
-    end
-    local ok, list = pcall(Model.load)
-    for _i, e in ipairs(ok and list or {}) do add(e, 0) end
-    if #items == 0 then table.insert(items, { text = _("The start menu is empty."), enabled = false }) end
-    table.insert(items, 1, { heading = _("Tap an entry to move or remove it") })
-    return items
-end
-
 local function toggle(key, text, description, on_change, extra)
     local item = {
         text = text,
@@ -919,7 +859,7 @@ function Page.sections(plugin)
     local home = { id = "stui_home", name = _("Home"), icon = "home", items = {} }
     table.insert(home.items, { heading = _("Home screen") })
     pick(home.items, { _("Status bar"), _("Swipe down on home"), _("Reading summary"),
-        _("Edge swipes on home"), _("Start menu entries"), _("Settings in the start menu") })
+        _("Edge swipes on home"), _("Quote in the start menu") })
     local home_more = {}
     pick(home_more, { _("Swipe down from any screen") })
     table.insert(home.items, moreOptions(home_more))
@@ -949,6 +889,15 @@ function Page.sections(plugin)
     local note_heading = table.remove(look.items)
     table.insert(look.items, { heading = _("Fine-tuning") })
     pick(look.items, { _("Interface size") })
+    table.insert(look.items, {
+        text = _("Paper texture"),
+        description = _("A faint scatter of grey dots on the white of every screen, as on paper (Paper dots' Random style). Text, covers and lines are left alone."),
+        checked_func = function() return Store.get("paper_dots") == true end,
+        callback = function()
+            Store.set("paper_dots", Store.get("paper_dots") ~= true or nil)
+            require("ui/uimanager"):setDirty("all", "full")
+        end,
+    })
     table.insert(look.items, note_heading)
     table.insert(look.items, note)
 
@@ -1198,20 +1147,9 @@ function Page.items()
             page_title = _("Home status bar"),
         },
         {
-            text = _("Start menu entries"),
-            description = _("Every entry in home's start menu (≡), to move or remove. Holding an entry in the menu does the same."),
-            enabled_func = function() return smModel() ~= nil end,
-            sub_item_table_func = startMenuItems,
-        },
-        {
-            text = _("Settings in the start menu"),
-            description = _("The Settings app at the top of home's start menu (≡). It's also an action (\"ShelfTechUI: Settings\") for any menu that takes actions: the start menu's own editor, gestures, the home status bar and Quick Settings."),
-            enabled_func = function() return require("bos_startmenu").available() end,
-            checked_func = function() return require("bos_startmenu").has() end,
-            callback = function()
-                local SM = require("bos_startmenu")
-                SM.set(not SM.has())
-            end,
+            text = _("Quote in the start menu"),
+            description = _("The quote at the top of the start menu (≡): from your highlights, quotes files or both, a new one daily or each time it opens, and the books and colors it leaves out. Tap it for the whole passage; hold it for another."),
+            sub_item_table_func = function() return require("bos_daily").quoteItems() end,
         },
         {
             text = _("For you"),

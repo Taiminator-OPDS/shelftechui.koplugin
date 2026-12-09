@@ -25,7 +25,7 @@ local MenuIcons    = require("lib/bookshelf_menu_icons")
 local Settings = {}
 
 -- Re-setup the in-reader launcher buttons after a setting that affects them
--- (start-menu position, micro placement, the launcher toggle) so they update
+-- (start-menu position, the launcher toggle) so they update
 -- live instead of only on the next book open. The bookshelf plugin instance is
 -- a registered module on ReaderUI; no-op outside the reader.
 local function refreshReaderLauncher()
@@ -1890,7 +1890,7 @@ local function _valueText(raw, raw_key)
 end
 
 -- The row label for a stored colour ("default", "#RRGGBB", "40%"), for the
--- colour rows outside this menu (a micro-module's own card colours).
+-- colour rows outside this menu.
 Settings.valueText = _valueText
 
 local function _screenPctToByte(pct)
@@ -2020,8 +2020,7 @@ function Settings:_pickColor(raw_key, field, default_pct, title,
         -- Read and written through the one seam: Custom theme's key, or the
         -- edits to the theme on screen (bookshelf_theme_pack.partSave).
         -- wood.store (optional): somewhere else to keep it, with the same
-        -- five calls -- a micro-module's own card colours live on the module
-        -- (bookshelf_module_card_menu).
+        -- five calls.
         local TP       = (wood and wood.store) or require("lib/bookshelf_theme_pack")
         local raw      = TP.partRead(key)
         local before   = TP.partSnapshot(key)
@@ -2336,94 +2335,7 @@ function Settings:_settingsSubItems()
     -- KOReader's 10-row menu.
     items[#items].separator = true  -- end appearance band
 
-    -- ── surfaces band: micro-module placement + the start menu ──
-    -- Micro-module placement: four INDEPENDENT surfaces (start menu / hero /
-    -- full-screen button / on the shelf), each a checkbox, so any combination
-    -- can run at once. Turning all four off is the kill switch
-    -- (microAnyEnabled() false).
-    -- ("Hero area starts with" - which the hero checkbox governs - lives in
-    -- Behavior since 4.0.)
-    items[#items + 1] = {
-        text_func = function()
-            if not BookshelfSettings.microAnyEnabled() then
-                return _("Modules") .. ": " .. _("Off")
-            end
-            return _("Modules")
-        end,
-        help_text = _("Where modules appear, each on its own."
-            .. " In the start menu: cards in the start menu."
-            .. " In the top panel: a shelf menu entry that swaps the book for modules."
-            .. " Full-screen button: a footer button that opens a full screen of modules."
-            .. " On the shelf: modules among a shelf's books (off, the books take their space back)."
-            .. " Turn all four off to hide modules everywhere."),
-        sub_item_table_func = function()
-            -- Flip one surface. Snapshot the current (possibly still
-            -- legacy-derived) state of all three and persist them explicitly, so
-            -- after the first toggle we no longer depend on the old
-            -- micro_modules_placement key.
-            local function toggle(which, touchmenu_instance)
-                local sm   = BookshelfSettings.microInStartMenu()
-                local hero = BookshelfSettings.microInHero()
-                local fs   = BookshelfSettings.microFullscreenButton()
-                if     which == "start_menu" then sm   = not sm
-                elseif which == "hero"       then hero = not hero
-                elseif which == "fullscreen" then fs   = not fs end
-                BookshelfSettings.save("micro_in_start_menu", sm)
-                BookshelfSettings.save("micro_in_hero", hero)
-                BookshelfSettings.save("micro_fullscreen_button", fs)
-                BookshelfSettings.delete("micro_modules_placement")  -- fully migrated
-                BookshelfSettings.delete("micro_modules_disabled")   -- legacy
-                refreshReaderLauncher()
-                BookshelfSettings.flush()
-                if self._bw then
-                    if hero and BookshelfSettings.read("hero_area_mode") == "micro_modules" then
-                        self._bw._hero_mode = "micro"
-                        self._bw._expanded = false
-                    elseif (not hero) and self._bw._hero_mode == "micro" then
-                        -- Hero surface off: the chip that switches back is gone,
-                        -- so drop to the book hero.
-                        self._bw._hero_mode = "current"
-                    end
-                    if self._bw._rebuild then
-                        self._bw:_rebuild()
-                        UIManager:setDirty(self._bw, "ui")
-                    end
-                end
-                if touchmenu_instance and touchmenu_instance.updateItems then
-                    touchmenu_instance:updateItems()
-                end
-            end
-            local function row(which, label, accessor)
-                return {
-                    text           = label,
-                    checked_func   = accessor,
-                    keep_menu_open = true,
-                    callback       = function(tmi) toggle(which, tmi) end,
-                }
-            end
-            return {
-                row("start_menu", _("In the start menu"), BookshelfSettings.microInStartMenu),
-                row("hero",       _("In the top panel"),       BookshelfSettings.microInHero),
-                row("fullscreen", _("Full-screen button"), BookshelfSettings.microFullscreenButton),
-                -- Its own key, not part of the three-way snapshot above: it
-                -- was never derived from the legacy placement.
-                {
-                    text           = _("On the shelf"),
-                    checked_func   = BookshelfSettings.microOnShelf,
-                    keep_menu_open = true,
-                    callback       = function(tmi)
-                        BookshelfSettings.save("micro_on_shelf", not BookshelfSettings.microOnShelf())
-                        BookshelfSettings.flush()
-                        if self._bw and self._bw._rebuild then
-                            self._bw:_rebuild()
-                            UIManager:setDirty(self._bw, "ui")
-                        end
-                        if tmi and tmi.updateItems then tmi:updateItems() end
-                    end,
-                },
-            }
-        end,
-    }
+    -- ── the start menu ──
     items[#items + 1] = {
         text                = _("Start menu"),
         sub_item_table_func = function()
@@ -3252,70 +3164,6 @@ function Settings:_behaviourSubItems()
         }
     end
     local items = {}
-    -- Hero-area-starts-with only matters when micro-modules are in the hero
-    -- area; hidden otherwise. Two-state radio: "currently_reading" (default)
-    -- shows the book hero; "micro_modules" shows the micro-module grid. Seeds
-    -- _hero_mode on each fresh widget; the chip-bar toggle owns the live
-    -- switch, and changing it here applies live too.
-    if BookshelfSettings.microInHero() then
-        items[#items + 1] = (function()
-            local function readMode()
-                local v = BookshelfSettings.read("hero_area_mode")
-                if v == "micro_modules" then return v end
-                return "currently_reading"
-            end
-            local labels = {
-                currently_reading = _("Currently reading"),
-                micro_modules     = _("Modules"),
-            }
-            local function setMode(mode, touchmenu_instance)
-                BookshelfSettings.save("hero_area_mode", mode)
-                if self._bw then
-                    self._bw._hero_mode =
-                        (mode == "micro_modules") and "micro" or "current"
-                    if mode == "micro_modules" then
-                        -- Leave the expanded strip state if we're entering
-                        -- micro mode, mirroring the chip handler.
-                        self._bw._expanded = false
-                    end
-                    if self._bw._rebuild then
-                        self._bw:_rebuild()
-                        UIManager:setDirty(self._bw, "ui")
-                    end
-                end
-                if touchmenu_instance and touchmenu_instance.updateItems then
-                    touchmenu_instance:updateItems()
-                end
-            end
-            local function optionRow(mode, label)
-                return {
-                    text           = label,
-                    checked_func   = function() return readMode() == mode end,
-                    radio          = true,
-                    keep_menu_open = true,
-                    callback       = function(touchmenu_instance)
-                        setMode(mode, touchmenu_instance)
-                    end,
-                }
-            end
-            return {
-                text_func = function()
-                    return _("Top panel starts with") .. ": " .. labels[readMode()]
-                end,
-                help_text = _("What the top panel above the shelf"
-                    .. " shows when it opens: the book you're currently"
-                    .. " reading, or a grid of modules (clock, quote,"
-                    .. " random book, reading goals…). You can also switch"
-                    .. " between them from the shelf menu."),
-                sub_item_table_func = function()
-                    return {
-                        optionRow("currently_reading", labels.currently_reading),
-                        optionRow("micro_modules",     labels.micro_modules),
-                    }
-                end,
-            }
-        end)()
-    end
     -- What a tap on a book in the expanded shelf does. Defaults (via
     -- expandedTapAction) honour the legacy tap_to_open_double toggle so
     -- existing users keep their behaviour; that toggle still governs the
@@ -3445,12 +3293,6 @@ function Settings:_behaviourSubItems()
         .. "refresh, so it does nothing on LCD screens). Fast / Medium "
         .. "/ Slow trade snappiness for smoothness. Slow looks "
         .. "smoothest but takes longer on older panels."))
-    items[#items + 1] = animRow(_("Start menu animation"), "start_menu_animation",
-        _("Animate the start menu opening and closing. Separate from "
-        .. "the page-turn wipe, so you can keep one and turn off the "
-        .. "other - the menu reveal repaints a taller area and can "
-        .. "look choppy on some screens, particularly while reading. "
-        .. "E-ink only."))
     items[#items + 1] = {
         text = _("Closing book notification"),
         help_text = _("Show a 'Closing book…' message in the center "
@@ -3899,12 +3741,9 @@ function Settings:_whileReadingSubItems()
         end,
         separator = true,
     }
-    -- In-reader launcher buttons (opt-in, off by default): small persistent
-    -- buttons in the reader's corners that open the start menu and the
-    -- micro-module grid. Registered at reader init, so they take effect the
-    -- next time a book is opened. Two independent buttons; each falls back to
-    -- the old shared reader_launcher_button until explicitly set, so existing
-    -- installs are unchanged.
+    -- In-reader launcher button (opt-in, off by default): a small persistent
+    -- button in the reader's corner that opens the start menu. Registered at
+    -- reader init, so it takes effect the next time a book is opened.
     local RB = require("lib/bookshelf_reader_buttons")
     items[#items + 1] = {
         text = _("Show menu button"),
@@ -3917,24 +3756,13 @@ function Settings:_whileReadingSubItems()
         end,
     }
     items[#items + 1] = {
-        text = _("Show modules button"),
-        help_text = _("Adds the modules button to the reader, in the corner"
-            .. " opposite the menu button. Takes effect the next time you open a"
-            .. " book."),
-        checked_func = function() return RB.showModules() end,
-        callback = function()
-            BookshelfSettings.save("reader_modules_button", not RB.showModules())
-            refreshReaderLauncher()
-        end,
-    }
-    items[#items + 1] = {
         text = _("Launcher button position and size") .. "\xE2\x80\xA6",
         help_text = _("Position, size, side and which edge the in-reader launcher"
             .. " buttons sit on. Opens a blank screen showing just the buttons,"
             .. " so you can see them move as you adjust."),
         enabled_func = function()
-            -- Only meaningful when at least one launcher is actually painted.
-            return RB.showMenu() or RB.showModules()
+            -- Only meaningful when the launcher is actually painted.
+            return RB.showMenu()
         end,
         keep_menu_open = true,
         callback = function(touchmenu_instance)
@@ -4287,17 +4115,6 @@ function Settings:_pickFontScale(touchmenu_instance)
     })
 end
 
--- Hero micro-modules size knob (issue #180). Same nudge-dialog shape as
--- _pickFontScale, but a SEPARATE key so the micro-module grid scales
--- independently of the currently-reading card / status line. It's a multiplier
--- on each module's cell auto-fit (100 = unchanged), so lower renders the modules
--- smaller with more whitespace. Live preview = the bookshelf rebuild behind.
-function Settings:_pickHeroModuleFontScale(touchmenu_instance)
-    self:_showScaleNudge(touchmenu_instance, {
-        key = "hero_module_font_scale", title = _("Module font scale"), max = 200, fine = 5,
-    })
-end
-
 -- The shelf menu's font scale: a size page as _pickFontScale's, with 1 / 10
 -- steps (5 / 10 for the top panel's).
 function Settings:_pickChipFontScale(touchmenu_instance)
@@ -4344,42 +4161,6 @@ end
 function Settings:_pickStackLabelFontScale(touchmenu_instance)
     self:_showScaleNudge(touchmenu_instance, {
         key = "stack_label_font_scale", title = _("Stack & folder label scale"), max = 300, fine = 5,
-    })
-end
-
--- _startMenuPreview() -> preview, on_done: the start menu open behind a
--- size page as its live preview (as the shelf is behind the others), and
--- closed again after if it was opened for it. Only opened if one is not
--- already showing. self._bw is always the LIBRARY widget -- buildMenuItems
--- shares one _bw global across both hosts, so reaching this setting from
--- inside the reader has to go through the reader's own opener instead, or
--- no preview appears at all and nudging looks like it does nothing (#297).
-function Settings:_startMenuPreview()
-    local StartMenu = require("lib/bookshelf_start_menu")
-    local in_reader = self._plugin and self._plugin.ui and self._plugin.ui.document
-    local opened = false
-    if not StartMenu._live then
-        if in_reader then
-            if self._plugin._openReaderStartMenu then
-                self._plugin:_openReaderStartMenu()
-                opened = true
-            end
-        elseif self._bw then
-            self._bw:_openStartMenu()
-            opened = true
-        end
-    end
-    return function() if StartMenu._live then StartMenu._live:_reload() end end,
-        function() if opened and StartMenu._live then StartMenu._live:_close() end end
-end
-
-function Settings:_pickStartMenuFontScale(touchmenu_instance)
-    local preview, on_done = self:_startMenuPreview()
-    self:_nudgePage(touchmenu_instance, {
-        key = "start_menu_font_scale", default = 100, min = 50, max = 200,
-        fine = 5, unit = "%", no_shelf = true,
-        title = _("Start menu font scale"),
-        preview = preview, on_done = on_done,
     })
 end
 
@@ -4438,22 +4219,6 @@ function Settings:_startMenuSubItems()
             end,
         }
     end)()
-    -- Minimum panel width: the start menu otherwise sizes itself to its longest
-    -- row label, so short menu text also narrows the module cards.
-    items[#items + 1] = {
-        text_func = function()
-            local dp = BookshelfSettings.read("start_menu_min_width", 180) or 180
-            if dp == 180 then return _("Minimum start menu width: default") end
-            return T(_("Minimum start menu width: %1 dp"), dp)
-        end,
-        help_text = _("The start menu is normally only as wide as its longest"
-            .. " label, so short menu text also narrows the module cards."
-            .. " Raise this to widen the panel without lengthening the text."),
-        keep_menu_open = true,
-        callback = function(touchmenu_instance)
-            self:_pickStartMenuMinWidth(touchmenu_instance)
-        end,
-    }
     return items
 end
 
@@ -4522,7 +4287,7 @@ function Settings:_pickLauncherButtons(touchmenu_instance)
         -- up in _refresh(nil), which current KOReader drops outright ("to avoid
         -- enqueuing a useless full-screen refresh") -- so the shelf underneath was
         -- painted back into the framebuffer and never reached the panel, and came
-        -- back stale on e-ink. Same trap MicroFullscreen.open documents for show().
+        -- back stale on e-ink.
         local Geom   = require("ui/geometry")
         local Screen = require("device").screen
         UIManager:close(canvas, "ui", canvas.dimen or Geom:new{
@@ -4597,21 +4362,6 @@ function Settings:_pickLauncherButtons(touchmenu_instance)
     UIManager:setDirty(canvas, "ui")
 end
 
--- Minimum start-menu panel width. The panel is otherwise sized by its longest
--- row LABEL, so users who prefer short menu text end up with narrow module
--- cards too; this decouples the two. Same live-preview shape (and the same
--- reader-vs-library routing, #297) as _pickStartMenuFontScale.
-function Settings:_pickStartMenuMinWidth(touchmenu_instance)
-    local preview, on_done = self:_startMenuPreview()
-    self:_nudgePage(touchmenu_instance, {
-        -- The same bounds the panel itself clamps to (_panelWidthBounds).
-        key = "start_menu_min_width", default = 180, min = 120, max = 600,
-        fine = 5, big = 20, unit = " dp", no_shelf = true,
-        title = _("Minimum start menu width"),
-        preview = preview, on_done = on_done,
-    })
-end
-
 -- Nudge dialog for the book-detail popup's tab bar (Edit/Description/
 -- Reviews/Tags) label font scale. Same shape as _pickChipFontScale, but no
 -- live-rebuild call: the popup is per-book and not open while in Settings,
@@ -4682,12 +4432,8 @@ function Settings:_textSizeSubItems()
             end,
         }
     end
-    -- Prefix the two hero rows with their chip glyphs so they read as a pair and
-    -- map onto the on-screen chips: open-book (U+E7BD) = currently-reading hero,
-    -- view-grid (U+EC6F) = micro-module hero. Glyphs render via KOReader's
-    -- symbols-font fallback, same as the chips.
+    -- The top panel's row wears its chip's glyph (open-book, U+E7BD).
     local HERO_BOOK = "\xEE\x9E\xBD  "
-    local HERO_GRID = "\xEE\xB1\xAF  "
     return {
         -- ── shelf ──
         -- Sizes the label strip under covers on BOTH surfaces since the 4.0
@@ -4711,14 +4457,12 @@ function Settings:_textSizeSubItems()
             return r
         end)(),
         -- ── hero area ──
-        row(HERO_BOOK .. _("Top panel"),         "font_scale",             100, "_pickFontScale"),
         (function()
-            local r = row(HERO_GRID .. _("Modules"), "hero_module_font_scale", 100, "_pickHeroModuleFontScale")
+            local r = row(HERO_BOOK .. _("Top panel"), "font_scale", 100, "_pickFontScale")
             r.separator = true  -- end the hero band
             return r
         end)(),
         -- ── menus & dialogs ──
-        row(_("Start menu"),            "start_menu_font_scale",     100, "_pickStartMenuFontScale"),
         row(_("Modal tabs"),            "modal_tab_font_scale",      100, "_pickModalTabFontScale"),
     }
 end
@@ -4869,9 +4613,8 @@ function Settings:_tabsMenuItems()
     for _i, tab in ipairs(tabs) do
         local tab_id = tab.id
         -- Sub-shelves live inside their shelf of shelves (long-press a tile
-        -- there to edit one), not in this list of the strip's shelves; a
-        -- card's own shelf is edited from its card.
-        if not tab.parent and not TabModel.isCardOnly(tab) then
+        -- there to edit one), not in this list of the strip's shelves.
+        if not tab.parent then
         items[#items + 1] = {
             keep_menu_open = true,
             text_func = function()

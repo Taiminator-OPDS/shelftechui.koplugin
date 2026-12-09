@@ -293,7 +293,7 @@ end
 -- lives for the whole KOReader session, across the file browser and the reader,
 -- so registering once is enough; registering the same id again replaces it.
 -- Returns true, or false and the reason the spec was refused.
--- The colour picker (a module card's own colours), loaded on first use.
+-- The colour picker, loaded on first use.
 function Bookshelf:showColorPicker(...)
     local P = require("lib/bookshelf_color_palette")
     P.attach(Bookshelf)
@@ -692,9 +692,7 @@ function Bookshelf:hideMenu(touchmenu_instance)
     end
     -- A real TouchMenu always sets show_parent to a paintable container (or
     -- itself; see KOReader touchmenu.lua "self.show_parent = self.show_parent
-    -- or self"). A duck-typed shim -- e.g. bookshelf_menu_shortcut.replay's,
-    -- used when a menu-action shortcut is launched from the start menu -- has
-    -- neither show_parent nor menu_container. It is a plain table, not a
+    -- or self"). A duck-typed shim has neither show_parent nor menu_container. It is a plain table, not a
     -- widget, so it must NOT be treated as the container: re-showing it would
     -- push a table with no paintTo onto the UIManager stack and crash on the
     -- next paint (#288). Only hide/re-show a real container; when there is
@@ -737,11 +735,10 @@ function Bookshelf:addToMainMenu(menu_items)
 end
 
 -- buildMenuItems - the real menu body, host-agnostic. Split from
--- addToMainMenu so the start menu's "Bookshelf menu" action
--- (bookshelf_action_exec) can probe it directly in READER context while a
--- book is parked under the shelf (hot parking: no FileManager instance
--- exists then, so fm.bookshelf is gone). addToMainMenu keeps its
--- reader-context bail above, so the actual reading menu stays uncluttered.
+-- addToMainMenu so it can be probed in READER context while a book is parked
+-- under the shelf (hot parking: no FileManager instance exists then, so
+-- fm.bookshelf is gone). addToMainMenu keeps its reader-context bail above,
+-- so the actual reading menu stays uncluttered.
 function Bookshelf:buildMenuItems(menu_items)
     local outer = self
     local S = require("lib/bookshelf_settings")
@@ -1165,21 +1162,14 @@ function Bookshelf:onDispatcherRegisterActions()
         title    = _("Home: open bulk action menu"),
         general  = true,
     })
-    -- Open the start menu / full-screen micro-module view by gesture, so they're
-    -- reachable in the reader without the launcher buttons shown (or in the
-    -- library). A bound gesture is an explicit request, so it opens regardless
-    -- of the button-visibility settings AND the Off settings (start menu = Off,
-    -- micro placement = Off) -- see the force flag in the handlers.
+    -- Open the start menu by gesture, so it's reachable in the reader without
+    -- the launcher button shown (or in the library). A bound gesture is an
+    -- explicit request, so it opens regardless of the button-visibility and
+    -- Off settings -- see the force flag in the handler.
     Dispatcher:registerAction("bookshelf_open_start_menu", {
         category = "none",
         event    = "BookshelfOpenStartMenu",
         title    = _("Home: open start menu"),
-        general  = true,
-    })
-    Dispatcher:registerAction("bookshelf_open_micro_modules", {
-        category = "none",
-        event    = "BookshelfOpenMicroModules",
-        title    = _("Home: open modules"),
         general  = true,
     })
     -- "Take me to the main screen" (#223). Distinct from "Bookshelf: open",
@@ -1401,8 +1391,8 @@ end
 -- Registers a ReaderView module that paints the hamburger into the reader frame
 -- (survives page turns, no e-ink ghosting -- the Bookends overlay mechanism),
 -- plus a touch zone over it that opens the start menu. Reader context only.
--- Re-runnable: also called after a settings change (start-menu position, micro
--- placement, the launcher toggle) so the reader launchers update live instead of
+-- Re-runnable: also called after a settings change (start-menu position, the
+-- launcher toggle) so the reader launchers update live instead of
 -- only on book reopen. Clears the previous registration first, then sets up the
 -- current state.
 function Bookshelf:_setupReaderButtons()
@@ -1420,8 +1410,7 @@ function Bookshelf:_setupReaderButtons()
     -- current settings rather than stacking duplicates / stale-position zones.
     pcall(function()
         self.ui:unRegisterTouchZones({
-            { id = "bookshelf_launcher_tap", overrides = OV },
-            { id = "bookshelf_grid_tap",     overrides = OV } })
+            { id = "bookshelf_launcher_tap", overrides = OV } })
     end)
     if self.ui.view.view_modules then
         self.ui.view.view_modules.bookshelf_launcher = nil
@@ -1430,19 +1419,11 @@ function Bookshelf:_setupReaderButtons()
 
     local ok, ReaderButtons = pcall(require, "lib/bookshelf_reader_buttons")
     if not ok or not ReaderButtons then return end
-    -- Reader-mode config is now independent of the shelf: its own side, and a
-    -- separate on/off per button, so you can (say) show only the modules button
-    -- on the right while reading without touching the home screen. Each
-    -- accessor falls back to the old shared settings when unset, so installs
-    -- that never touch them are unaffected.
-    local show_hamburger = ReaderButtons.showMenu()
-    local show_grid      = ReaderButtons.showModules()
-    if not (show_hamburger or show_grid) then return end -- nothing to show
-    local side      = ReaderButtons.side()
-    local grid_side = (side == "left") and "right" or "left"
-    self._reader_buttons = ReaderButtons:new{
-        side = side, grid_side = grid_side,
-        show_hamburger = show_hamburger, show_grid = show_grid }
+    -- Reader-mode config is independent of the shelf: its own side and
+    -- on/off, each falling back to the old shared settings when unset.
+    if not ReaderButtons.showMenu() then return end -- nothing to show
+    local side = ReaderButtons.side()
+    self._reader_buttons = ReaderButtons:new{ side = side, show_hamburger = true }
     self.ui.view:registerViewModule("bookshelf_launcher", self._reader_buttons)
     local Screen = Device.screen
     local sw, sh = Screen:getWidth(), Screen:getHeight()
@@ -1455,17 +1436,8 @@ function Bookshelf:_setupReaderButtons()
             overrides = OV,
         }
     end
-    local zones = {}
-    if show_hamburger then
-        zones[#zones + 1] = zone("bookshelf_launcher_tap", ReaderButtons.tapRect(side),
-            function() self:_openReaderStartMenu() end)
-    end
-    if show_grid then
-        zones[#zones + 1] = zone("bookshelf_grid_tap",
-            ReaderButtons.gridTapRect(grid_side),
-            function() self:_openReaderMicroModules() end)
-    end
-    self.ui:registerTouchZones(zones)
+    self.ui:registerTouchZones({ zone("bookshelf_launcher_tap", ReaderButtons.tapRect(side),
+        function() self:_openReaderStartMenu() end) })
 end
 
 --- Register the in-reader status line, if the user asked for it.
@@ -1552,78 +1524,6 @@ end
 function Bookshelf:onScreenResize()
     self:_scheduleReaderButtonResetup()
     self:_relayoutLiveShelf()
-end
-
--- Open the full-screen micro-module overlay from the reader (v1). No bookshelf
--- widget exists here, so a minimal context shim stands in for `bw`: enough for
--- the overlay to render + navigate the grid, position its close-X / hamburger,
--- and open the start menu, plus the shelf's status line for the book being
--- read, kept current by its own minute tick (the shelf's does not run in the
--- reader). Widget-dependent module taps no-op (HeroModules._tap pcalls
--- on_tap). pcall'd so a context gap can't crash the reader.
-function Bookshelf:_openReaderMicroModules()
-    local ok, Mod = pcall(require, "lib/bookshelf_micro_fullscreen")
-    if not ok or not Mod then return end
-    local Screen     = require("device").screen
-    local FooterGeom = require("lib/bookshelf_footer_geom")
-    local ReaderButtons = require("lib/bookshelf_reader_buttons")
-    local outer = self
-    -- Reader-only side, so the overlay's glyphs sit where the launcher does.
-    local side = ReaderButtons.side()
-    local grid_side = (side == "left") and "right" or "left"
-    local shim = {
-        FOOTER_HIT_EXTENSION = FooterGeom.hitExtension(),
-        FOOTER_STROKE_W      = FooterGeom.barMetrics().bar_t,
-        _hero_cells          = {},
-        -- Tells the overlay it is covering the READER, not the shelf: it then
-        -- repaints its close-X / hamburger at the launcher's exact painted boxes
-        -- (ReaderButtons.paintSpec) and clears the band the launcher really
-        -- occupies, instead of the shelf footer's.
-        _reader_context      = true,
-        -- Use the REAL footer button frames (remembered from shelf mode) so the
-        -- overlay's close-X / hamburger land exactly where they do on the home
-        -- screen -- the close glyph centres in the full frame (h minus the hit
-        -- extension), not the small tap box. Fall back to the tap rects only
-        -- before the bookshelf has been shown this session.
-        -- overlayRect prefers the remembered shelf frame, but falls back to the
-        -- computed rect once the user has moved/resized the reader launcher
-        -- (#279) -- otherwise the overlay glyphs land where the buttons used to be.
-        _micromod_dimen      = ReaderButtons.gridOverlayRect(grid_side),
-        _burger_dimen        = ReaderButtons.overlayRect(side),
-        -- The overlay hides its hamburger when this returns "off"; in reader
-        -- context that must follow the reader's own menu-button toggle, not the
-        -- shelf's start_menu_position.
-        _startMenuPosition   = function()
-            if not ReaderButtons.showMenu() then return "off" end
-            return ReaderButtons.side()
-        end,
-        _openStartMenu = function() outer:_openReaderStartMenu() end,
-    }
-    -- The status line: the shelf's own answers for the current book (the
-    -- one being read) and the device state. Neither needs a shelf.
-    local ok_bw, BW = pcall(require, "lib/bookshelf_widget")
-    if ok_bw and type(BW) == "table" then
-        shim._currentHeroBook  = function(s) return BW._currentHeroBook(s) end
-        shim._buildDeviceState = function(s) return BW._buildDeviceState(s) end
-    end
-    pcall(function() Mod.open(shim, shim._micromod_dimen, Screen:scaleBySize(48)) end)
-    -- Minute tick while the view is up: the status line and clock cells.
-    local tick
-    tick = function()
-        local view = shim._micro_fullscreen
-        if not (view and UIManager:isWidgetShown(view)) then return end
-        pcall(function()
-            if BW and BW.invalidateDeviceState then BW.invalidateDeviceState() end
-            require("lib/bookshelf_hero_modules").tickClocks(shim)
-            if view.refreshStatus then view:refreshStatus() end
-        end)
-        local delay = 60 - os.date("*t").sec
-        UIManager:scheduleIn(delay > 0 and delay or 60, tick)
-    end
-    if shim._micro_fullscreen then
-        local delay = 60 - os.date("*t").sec
-        UIManager:scheduleIn(delay > 0 and delay or 60, tick)
-    end
 end
 
 -- Open the start menu from the reader. No bookshelf widget exists here, but
@@ -1793,8 +1693,7 @@ function Bookshelf:onHome()
     return true
 end
 
--- Gesture actions: open the start menu / full-screen micro-module view. In the
--- reader they use the self-contained reader openers (no widget needed); in the
+-- Gesture action: open the start menu. In the reader it uses the self-contained reader openers (no widget needed); in the
 -- library they open over the live widget, forcing past the Off guards since a
 -- bound gesture is an explicit request. From the raw FileManager with bookshelf
 -- closed there's no widget to open onto, so it's a no-op.
@@ -1803,15 +1702,6 @@ function Bookshelf:onBookshelfOpenStartMenu()
         self:_openReaderStartMenu()
     elseif _live_widget and _live_widget._openStartMenu then
         _live_widget:_openStartMenu(true)
-    end
-    return true
-end
-
-function Bookshelf:onBookshelfOpenMicroModules()
-    if self.ui and self.ui.document then
-        self:_openReaderMicroModules()
-    elseif _live_widget and _live_widget._openMicroModulesFullscreen then
-        _live_widget:_openMicroModulesFullscreen(true)
     end
     return true
 end
@@ -2276,14 +2166,6 @@ function Bookshelf:onShowingReader()
             if _live_widget then _live_widget._suppress_transition_paint = false end
         end)
     end
-    -- The full-screen micro-modules view holds its opening pose the same way
-    -- (MicroFullscreen.hold_paint). Only when it is loaded: requiring it here
-    -- would load it for every book opened from anywhere.
-    local MF = package.loaded["lib/bookshelf_micro_fullscreen"]
-    if type(MF) == "table" then
-        MF.hold_paint = true
-        UIManager:scheduleIn(10, function() MF.hold_paint = nil end)
-    end
 end
 
 -- New ReaderUI has finished loading after a Reader→Reader switch — the new
@@ -2292,8 +2174,6 @@ end
 -- widget is the shared singleton, so clearing it here unblocks the eventual
 -- return-to-shelf paint when this book is closed.
 function Bookshelf:onReaderReady()
-    local MF = package.loaded["lib/bookshelf_micro_fullscreen"]
-    if type(MF) == "table" then MF.hold_paint = nil end
     -- The page-count scan lays books out as the reader does; the status bar's
     -- reserve at the bottom of the page is only knowable from a real reader.
     if self.ui and self.ui.view then

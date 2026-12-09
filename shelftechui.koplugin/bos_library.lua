@@ -430,28 +430,4 @@ function M.show()
     end }:show()
 end
 
--- ---------------------------------------------------------------- the start menu entry
-
-local ACTION = "stui_library"
-
-function M.seedStartMenu()
-    if Store.get("library_seeded") then return end
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if not ok or not Model.load then return end
-    Store.set("library_seeded", true)
-    pcall(function()
-        local items = Model.load()
-        for _i, it in ipairs(items) do
-            if type(it.action) == "table" and it.action[ACTION] then return end
-        end
-        local at = 1
-        for i, it in ipairs(items) do
-            if type(it.action) == "table" and it.action.bookshelfos_settings then at = i + 1 end
-        end
-        table.insert(items, at, { id = "sm_stui_library", type = "action", label = _("Library"),
-            icon = "\xEF\x80\xAD", action = { [ACTION] = true } })
-        Model.save(items)
-    end)
-end
-
 return M

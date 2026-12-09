@@ -501,7 +501,7 @@ end
 -- onCloseDocument schedules for an ordinary book close fires first and
 -- resurrects the shelf - KOReader stays alive, "Exit" silently degrades to
 -- "close the book", and the user is left on a hostless shelf (#302; same
--- family as #290's start-menu exit, fixed there in bookshelf_action_exec).
+-- family as #290's start-menu exit).
 --
 -- main.lua's onExit/onRestart latch this so onCloseDocument stands down and
 -- the stack drains. Timed clear because we latch on the broadcast, before the

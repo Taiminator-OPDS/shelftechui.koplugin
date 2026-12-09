@@ -49,7 +49,7 @@ function M.paintShelf(bb, x, top, w, surf, fh)
     local id = th.id
     if id == "modern" then
         bb:paintRoundedRect(x, front_y, w, math.min(fh, S(6)), Blitbuffer.COLOR_GRAY_D, S(3))
-    elseif id == "book" then
+    elseif id == "tome" then
         for k = 0, math.min(fh, S(7)) - 1 do
             bb:paintRect(x, front_y + k, w, 1, k % 2 == 0 and th.shade or WHITE)
         end
@@ -208,8 +208,6 @@ function M.installChrome()
         end
         local SW = require("lib/bookshelf_spine_widget")
         setUp(M.findLocal(SW, "_shadowGray"), "SHADOW_GRAY_DAY", BLACK)
-        local SM = require("lib/bookshelf_start_menu")
-        setUp(M.findLocal(SM, "_panelShadowGray"), "PANEL_SHADOW_DAY", BLACK)
         -- square covers and cards
         M.setLocal(SW, "CARD_RADIUS", 0)
         local SR = M.findLocal(SW, "ShadowRect")

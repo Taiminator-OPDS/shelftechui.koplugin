@@ -454,11 +454,6 @@ function M.maybeSeedFreshInstall()
         -- crowd and truncate names (issue #176). New installs only -- existing
         -- users keep whatever they have (chip_flex_widths unset = equal-share).
         Settings.save("chip_flex_widths", true)
-        -- Micro-modules default to the full-screen footer button rather than the
-        -- in-hero chip: it declutters the chip bar (#176) and reads better. New
-        -- installs only -- existing users keep their placement (unset -> "hero"
-        -- via Store.microPlacement, the prior behaviour).
-        Settings.save("micro_modules_placement", "fullscreen")
         -- Series numbers only inside a series (drilled series stack or a
         -- single-series shelf): on mixed shelves the "#N" badges in every
         -- corner read as noise. New installs only -- existing users keep

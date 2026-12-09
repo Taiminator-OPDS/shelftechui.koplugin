@@ -9,7 +9,7 @@ pages are built on it.
                         on_more = function(self, rect) ... end, on_swipe = function(self, dir) end }
     p:show()
 
-With `card = { h = <height>, radius = <r> }` the page is a large card over what's under it
+With `card = { h = <height>, radius = <r>, w = <width>, bottom = <px> }` the page is a large card over what's under it
 (Home stays in view around it): a framed panel, its caption at the top left
 and × at the right; a tap outside it closes it. The draw function is the
 same: self.pad is the body's left edge, and w its width, wherever the card
@@ -56,10 +56,13 @@ function Page:init()
         -- centred, a margin all round, as tall as it asks for (at most the
         -- screen less its margins)
         local m = S(24)
-        local cw = math.min(W - 2 * m, S(640))
+        local cw = math.min(W - 2 * m, self.card.w or S(640))
         local ch = math.min(H - 2 * m, self.card.fit or self.card.h or S(700))
         self.covers_fullscreen = false
-        self.card_rect = Geom:new{ x = math.floor((W - cw) / 2), y = math.floor((H - ch) / 2), w = cw, h = ch }
+        -- (card.bottom: standing that far above the screen's foot, as the
+        -- start menu over home's bar)
+        local cy = self.card.bottom and (H - self.card.bottom - ch - Look.SHADOW) or math.floor((H - ch) / 2)
+        self.card_rect = Geom:new{ x = math.floor((W - cw) / 2), y = math.max(m, cy), w = cw, h = ch }
         self.pad = self.card_rect.x + S(20)
     end
     local all = function() return self.dimen end

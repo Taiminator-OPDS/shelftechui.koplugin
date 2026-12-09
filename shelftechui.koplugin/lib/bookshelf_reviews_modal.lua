@@ -1727,10 +1727,6 @@ function ReviewsModal:_tryPassthrough(ev)
             self.bw:_openStartMenu()
             return true
         end
-        if self.bw._micromod_dimen and ev.pos:intersectWith(self.bw._micromod_dimen) then
-            self.bw:_openMicroModulesFullscreen()
-            return true
-        end
     end
     return GestureZones.tryLiveZones(ev)
 end

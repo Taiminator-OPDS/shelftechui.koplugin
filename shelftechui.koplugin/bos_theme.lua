@@ -9,11 +9,11 @@ draw. The book's own page is never themed: it keeps your reading font.
              segmented meters, a block cursor after titles
   modern     plain and clear: black 2px outlines on rounded cards with a grey
              lift, pill tracks with a round handle, sans-serif in plain case
-  book       a gothic tome: ornate double-ruled frames with corner pieces,
+  tome       a gothic tome: ornate double-ruled frames with corner pieces,
              blackletter titles, small capitals, engraved double rules,
              a hatched groove, a ribbon handle, the page block at the edge
 
-(A stored "scifi" reads as Retro; "fantasy" and "rustic" as Book.)
+(A stored "scifi" reads as Retro; "fantasy", "rustic" and "book" as Tome.)
 
 The theme is read once, when KOReader starts (Settings → Themes asks to
 restart after a change). Wrapped's cards always draw in the classic look
@@ -49,10 +49,10 @@ local B, W = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
 
 local M = {}
 
-M.ORDER = { "retro", "modern", "book" }
+M.ORDER = { "retro", "modern", "tome" }
 
 -- (themes folded into these)
-local FOLDED = { scifi = "retro", fantasy = "book", rustic = "book", parchment = "retro" }
+local FOLDED = { scifi = "retro", fantasy = "tome", rustic = "tome", parchment = "retro", book = "tome" }
 
 local MONO = "droid/DroidSansMono.ttf"
 
@@ -79,8 +79,8 @@ M.THEMES = {
         ink = B, paper = W, press = B,
         band = "none", fill = "solid", track = "pill", knob = "round", glyph = 1,
     },
-    book = {
-        name = _("Book"),
+    tome = {
+        name = _("Tome"),
         desc = _("A gothic tome: ornate double-ruled frames with corner pieces, blackletter titles, small capitals, engraved rules, a ribbon-bookmark handle."),
         chrome = "stui-CormorantSC-Bold.ttf", upper = false,
         display = "UnifrakturMaguntia-Book.ttf",

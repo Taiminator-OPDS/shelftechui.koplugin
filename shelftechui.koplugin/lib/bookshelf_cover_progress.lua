@@ -931,9 +931,19 @@ end
 -- panelInk() -> the text colour for what is drawn on the top and footer
 -- panels, or nil when neither Panel color nor Panel text is set (each caller
 -- then keeps its own, as before). Panel text wins; else black or white,
--- whichever reads on the panel colour (bookshelf_module_card.autoInk),
--- judged on the colour itself: at low Panel shading the picture behind
--- shows through more, and Panel text is there for that.
+-- whichever reads on the panel colour, judged on the colour itself: at low
+-- Panel shading the picture behind shows through more, and Panel text is
+-- there for that. White reads when it has more contrast than black (WCAG's
+-- ratio on relative luminance: black down to about 118, not just to 128).
+local function autoInk(bg)
+    local ok, l = pcall(function() return bg:getColor8().a end)
+    l = (ok and type(l) == "number") and l or 0xFF
+    local c = l / 0xFF
+    local lin = (c <= 0.03928) and (c / 12.92) or (((c + 0.055) / 1.055) ^ 2.4)
+    local white = 1.05 / (lin + 0.05) > (lin + 0.05) / 0.05
+    return require("ffi/blitbuffer").Color8(white and 0xFF or 0x00)
+end
+
 function M.panelInk()
     local sfx = _modeSuffix()
     local picked = _partRead("panel_ink" .. sfx)
@@ -941,7 +951,7 @@ function M.panelInk()
     if type(_partRead("panel_color" .. sfx)) == "nil" then return nil end
     local ok, colors = pcall(M.resolvedColors)
     if not (ok and colors and type(colors.panel_tint) ~= "nil") then return nil end
-    return (require("lib/bookshelf_module_card").autoInk(colors.panel_tint))
+    return autoInk(colors.panel_tint)
 end
 
 -- panelColourSet() -> does the theme on screen give the panels a colour of

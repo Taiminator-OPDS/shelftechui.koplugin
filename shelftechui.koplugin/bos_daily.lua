@@ -144,6 +144,64 @@ function M.showQuote(q, ctx)
         buttons = buttons }
 end
 
+--- The start menu's quote, its settings (KOReader menu items, for Settings →
+--- Home): where quotes come from, how often a new one, books and highlight
+--- colours left out, and a scan of the library for highlights.
+function M.quoteItems()
+    local Quotes = require("lib/bookshelf_quotes")
+    local Store = require("lib/bookshelf_settings_store")
+    local function radio(text, read, value, set)
+        return { text = text, radio = true, keep_menu_open = true,
+            checked_func = function() return read() == value end, callback = function() set(value) end }
+    end
+    local items = {
+        { text = _("Quotes from"), sub_item_table = {
+            radio(_("Your highlights"), Quotes.readSource, "highlights", Quotes.setSource),
+            radio(_("Quotes files"), Quotes.readSource, "files", Quotes.setSource),
+            radio(_("Both"), Quotes.readSource, "both", Quotes.setSource),
+            { text = T(_("Quotes files go in %1"), Quotes.quotesDirs()[1] or "?"), enabled = false },
+        } },
+        { text = _("A new quote"), sub_item_table = {
+            radio(_("Once a day"), Quotes.readRefresh, "daily", function(v) Store.save(Quotes.REFRESH_KEY, v) end),
+            radio(_("Each time the start menu opens"), Quotes.readRefresh, "open", function(v) Store.save(Quotes.REFRESH_KEY, v) end),
+        } },
+        { text = _("Books left out"),
+            mandatory_func = function() return tostring(Quotes.skippedBookCount()) end,
+            sub_item_table_func = function()
+                local out = { { text = _("Their highlights are never the quote. Tap one to bring it back."), enabled = false } }
+                for _i, b in ipairs(Quotes.skippedBooks()) do
+                    out[#out + 1] = { text = b.title, callback = function() Quotes.unskipBook(b.fp) end }
+                end
+                return out
+            end },
+        { text = _("Highlight colors"), sub_item_table_func = function()
+            local out = {}
+            for _i, c in ipairs(Quotes.coloursInUse()) do
+                out[#out + 1] = { text = c:gsub("^%l", string.upper), keep_menu_open = true,
+                    checked_func = function() return not Quotes.isColorSkipped(c) end,
+                    callback = function() Quotes.setColorSkipped(c, not Quotes.isColorSkipped(c)) end }
+            end
+            if #out == 0 then out[1] = { text = _("No highlight colors yet."), enabled = false } end
+            return out
+        end },
+        { text = _("Look for highlights in every book"), keep_menu_open = true, callback = function()
+            local Trapper = require("ui/trapper")
+            Trapper:wrap(function()
+                local Repo = require("lib/bookshelf_book_repository")
+                local books, quotes = Quotes.scanLibrary(Repo.getAllFilepaths and Repo.getAllFilepaths() or {}, function(i, n)
+                    if i % 10 == 1 or i == n then
+                        return Trapper:info(T(_("Looking for highlights: book %1 of %2"), i, n)) and nil or false
+                    end
+                end)
+                Trapper:clear()
+                UIManager:show(require("ui/widget/infomessage"):new{
+                    text = T(_("Found %1 highlights in %2 books."), quotes or 0, books or 0), timeout = 4 })
+            end)
+        end },
+    }
+    return items
+end
+
 -- ---------------------------------------------------------------- B8: a word of the day
 
 

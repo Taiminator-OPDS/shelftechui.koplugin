@@ -1928,8 +1928,8 @@ function SpineBookSlot:onTap(_arg, ges)
         if ges.pos.y < top - Screen:scaleBySize(6) then return false end
     end
     local cb = _itemCallback(self.callbacks, self.book, "tap")
-    -- Rendezvous for an opening effect drawn by the caller (a micro-module's
-    -- spines: lib/bookshelf_module_open); validated by filepath, then cleared.
+    -- Rendezvous for an opening effect drawn by the caller; validated by
+    -- filepath, then cleared.
     if cb and self.book then SpineShelf.last_tapped_slot = self end
     if cb then cb(self.book) return true end
 end
@@ -4087,26 +4087,9 @@ function SpineShelf.plan(items, opts)
 
     -- One read for the whole page's facts (look, count, cached status), so
     -- the per-book lookups below are table hits rather than a query each.
-    -- Shelf modules (lib/bookshelf_shelf_modules) stand among the books at
-    -- a width of their own: set aside from the book loop and put back at
-    -- their places after it, so nothing in it has to know about them.
-    local module_flats
     if cached then
         entries = cached
     else
-    do
-        local kept = {}
-        for j = 1, #flat do
-            local f = flat[j]
-            if f.book and f.book.shelf_module then
-                module_flats = module_flats or {}
-                module_flats[#module_flats + 1] = { pos = j, f = f }
-            else
-                kept[#kept + 1] = f
-            end
-        end
-        if module_flats then flat = kept end
-    end
     do
         local fps = {}
         local has_series = series_state.run_has_series
@@ -4554,49 +4537,6 @@ function SpineShelf.plan(items, opts)
         end
     end
 
-    if module_flats then
-        -- Back at their places: each a face-out cover's width per unit, with
-        -- a face-out's air either side (FACE_GAP) so it doesn't read as part
-        -- of the books beside it.
-        local unit = math.max(1, math.floor((opts.row_h or 0) * 2 / 3))
-        local face_gap = Space.px(SpineShelf.FACE_GAP_DP)
-        for _k, mf in ipairs(module_flats) do
-            local f, m = mf.f, mf.f.book.shelf_module
-            local n = math.max(1, math.floor(tonumber(m.w) or 2))
-            local w = SpineShelf.moduleWidth(n, unit, opts.gap, opts.content_w)
-            -- A pinned piece (an Ornament module) is sized as the shelf sizes
-            -- the piece -- the same placement a dealt piece gets, the
-            -- reader's Size and Height included -- and drawn as one
-            -- (rowWidget), not scaled to a module's box.
-            local orn_pl
-            if m.module == "ornament" and m.ornament and orn then
-                pcall(function()
-                    for _i, pe in ipairs(orn.mod.listAll() or {}) do
-                        if pe.name == m.ornament then
-                            orn_pl = orn.mod.place(pe, orn.budget, orn.stand_h, {
-                                max_below = orn.max_below, hang_room = orn.hang_room,
-                                max_room = (opts.content_w or 0) - 2 * orn.pad })
-                            break
-                        end
-                    end
-                end)
-                if orn_pl then w = orn_pl.w end
-            end
-            local at = math.min(mf.pos, #entries + 1)
-            table.insert(entries, at, {
-                book = f.book, item = f.item, item_idx = f.item_idx, run_idx = f.run_idx,
-                shelf_module = m, w = w, h = opts.row_h, w_dp = w, orn_pl = orn_pl,
-                look = { r = 128, g = 128, b = 128 }, label = "",
-                gap_before = face_gap, gap_base = face_gap, in_group = false,
-            })
-            -- gap_base as well as gap_before: the row layout starts every
-            -- entry's gap from gap_base, so raising gap_before alone was
-            -- undone and the book after a module stood against it.
-            local nxt = entries[at + 1]
-            if nxt and (nxt.gap_base or 0) < face_gap then nxt.gap_base = face_gap end
-            if nxt and (nxt.gap_before or 0) < face_gap then nxt.gap_before = face_gap end
-        end
-    end
     if _n_hydrated == 0 then
         _plan_cache = { key = cache_key, entries = entries, base = base_key, ids = ids }
     end
@@ -4629,20 +4569,6 @@ function SpineShelf.plan(items, opts)
     if Deck and orn and orn_level ~= "off" then Deck.sync(orn.mod.listAll(), opts.orn_shelf) end
     local cards = (Deck and orn and orn_level ~= "off")
         and Deck.order(orn.mod.listFor(TP.ornamentsFor(opts.orn_shelf)), opts.orn_shelf) or {}
-    -- A piece pinned to this shelf (an Ornament module among its books) is
-    -- out of its deal: it stands where it was pinned, not twice.
-    pcall(function()
-        local tab = require("lib/bookshelf_tab_model").getById(opts.orn_shelf)
-        local pinned = {}
-        for _i, m in ipairs(require("lib/bookshelf_shelf_modules").list(tab) or {}) do
-            if m.module == "ornament" and m.ornament then pinned[m.ornament] = true end
-        end
-        if next(pinned) then
-            local kept = {}
-            for _i, c in ipairs(cards) do if not pinned[c.name] then kept[#kept + 1] = c end end
-            cards = kept
-        end
-    end)
     -- cap: the most width the piece may take (the deck's squeeze, for a row
     -- that must also seat a book); caps a reader's scale nudge as well.
     local function size(kind, e, deal_no, cap)
@@ -4689,15 +4615,6 @@ function SpineShelf.plan(items, opts)
     }) or nil
     local rows
     if hk then
-        -- A pinned piece keeps its row: the dealt end piece gives way to it.
-        hk.keep = function(i) return entries[i] and entries[i].orn_pl ~= nil end
-        -- A shelf module at a row's start claims the row: its dealt end
-        -- piece gives way rather than stand alone and push the module down
-        -- (a full-row module left page 1 with no books; maintainer).
-        hk.claims = function(i)
-            local e = entries[i]
-            return e ~= nil and e.shelf_module ~= nil and e.orn_pl == nil
-        end
         rows = SpineLayout.fillRows(widths, hk.avail, hk.gaps, hk.empty_ok, hk)
     else
         local g = {}
@@ -4985,30 +4902,6 @@ function SpineShelf.ornamentRow(opts)
     return OverlapGroup:new(kids), hanging, stand_h
 end
 
--- moduleWidth(n, unit, gap, content_w) -> a shelf module's width on a spine
--- row: n face-out widths (unit) and the gaps between, never wider than the
--- row (content_w). Wider, it fitted no row: it stood alone on the next and
--- the page ended at it, with no spines (a 4-wide module on tall rows). A
--- cover shelf caps its modules at the row's slots the same way.
-function SpineShelf.moduleWidth(n, unit, gap, content_w)
-    local w = n * unit + (n - 1) * (gap or 0)
-    if content_w and content_w > 0 then w = math.min(w, content_w) end
-    return w
-end
-
--- _bareModule(m) -> true for a module drawn with no card behind it.
-function SpineShelf._bareModule(m)
-    local ok, def = pcall(function()
-        return require("lib/bookshelf_start_menu_modules").get(m.module)
-    end)
-    return ok and def and def.bare == true or false
-end
-
--- _pinnedPieceTile(e, stand_h, opts) -> a pinned piece: drawn as the shelf
--- draws a piece (Orn.Ornament, standing at SpineShelf.ornamentY), in a tile
--- as wide as the piece and as tall as the row. A long-press opens its module
--- menu (it is a module), not the ornament menu; the module menu and its
--- swipes find it through _spine_module_cells.
 -- _noteKeyOrn(opts, w_): a dealt piece that can be pinned is a stop for the
 -- keys' cursor on the shelf (BookshelfWidget:_noteKeyOrn), its long-press
 -- menu reached from the keys.
@@ -5018,68 +4911,6 @@ function SpineShelf._noteKeyOrn(opts, w_)
     end
 end
 
-function SpineShelf._pinnedPieceTile(e, stand_h, opts)
-    local Orn = require("lib/bookshelf_ornaments")
-    local OverlapGroup = require("ui/widget/overlapgroup")
-    local pl = e.orn_pl
-    local w_ = Orn.Ornament:new{ placement = pl, night = _nightMode() }
-    w_.overlap_offset = { math.floor((e.w - pl.w) / 2), SpineShelf.ornamentY(pl, stand_h, opts) }
-    local m, bw = e.shelf_module, opts.bw
-    if bw and m and m.id then
-        w_.hold_fn = function()
-            if bw._spineModuleMenu then bw:_spineModuleMenu(m) end
-            return true
-        end
-        bw._spine_module_cells = bw._spine_module_cells or setmetatable({}, { __mode = "v" })
-        bw._spine_module_cells[m.id] = w_
-        -- The keys' ring while their cursor is on it.
-        w_.key_focus = function()
-            local cm = bw._cursorModule and bw:_cursorModule()
-            return cm ~= nil and cm.id == m.id
-        end
-    end
-    return OverlapGroup:new{ dimen = Geom:new{ w = e.w, h = opts.height or stand_h },
-                             allow_mirroring = false, w_ }
-end
-
--- _moduleTile(e, stand_h, opts, push) -> a shelf module standing on the
--- plank: its cell (HeroModules._makeCell), e.w wide, pushed back like a
--- face-out cover. It never lifts (selection doesn't apply), so it takes the
--- whole stand bar a hair of headroom, and records what it drew for the shadow.
-function SpineShelf._moduleTile(e, stand_h, opts, push)
-    local VerticalGroup = require("ui/widget/verticalgroup")
-    local VerticalSpan  = require("ui/widget/verticalspan")
-    push = push or 0
-    local top = Screen:scaleBySize(4)
-    local cell_h = math.max(1, stand_h - push - top)
-    e._drawn_h = cell_h
-    local cell
-    pcall(function()
-        local HeroModules = require("lib/bookshelf_hero_modules")
-        if opts.bw then HeroModules._applyPalette(opts.bw) end
-        cell = HeroModules._makeCell(opts.bw, e.shelf_module, e.w, cell_h, 100, false, false)
-    end)
-    cell = cell or Widget:new{ dimen = Geom:new{ w = e.w, h = cell_h } }
-    -- Where the module stands, once painted: its long-press menu opens
-    -- beside it rather than over it (BookshelfWidget:_spineModuleMenu).
-    if opts.bw and e.shelf_module and e.shelf_module.id then
-        opts.bw._spine_module_cells = opts.bw._spine_module_cells or setmetatable({}, { __mode = "v" })
-        opts.bw._spine_module_cells[e.shelf_module.id] = cell
-        -- The keys' ring while their cursor is on it, decided as it paints.
-        local bw, id, paint = opts.bw, e.shelf_module.id, cell.paintTo
-        cell.paintTo = function(c, bb, x, y)
-            paint(c, bb, x, y)
-            local cm = bw._cursorModule and bw:_cursorModule()
-            if cm and cm.id == id then bw:_paintKeyRing(bb, x, y, c:getSize()) end
-        end
-    end
-    return VerticalGroup:new{ align = "left",
-        VerticalSpan:new{ width = top }, cell,
-        VerticalSpan:new{ width = push + math.max(0, (opts.height or stand_h) - stand_h) } }
-end
-
--- opts.no_pin: the row is in a Shelf module, whose pieces are dealt for the
--- module, so none offers "Pin here" (it would pin to the main shelf).
 function SpineShelf.rowWidget(opts)
     local HorizontalGroup = require("ui/widget/horizontalgroup")
     local HorizontalSpan  = require("ui/widget/horizontalspan")
@@ -5110,7 +4941,7 @@ function SpineShelf.rowWidget(opts)
             local w_ = Orn.Ornament:new{ placement = pl, night = _nightMode() }
             w_.overlap_offset = { x, SpineShelf.ornamentY(pl, stand_h, opts) }
             -- Past the last book: "Pin here" stands it after all of them.
-            if not opts.no_pin then w_.pin_after_idx = math.huge end
+            w_.pin_after_idx = math.huge
             SpineShelf._noteKeyOrn(opts, w_)
             ornament = w_
         end)
@@ -5215,7 +5046,7 @@ function SpineShelf.rowWidget(opts)
                     w_.overlap_offset = { cursor, SpineShelf.ornamentY(lead_pl, stand_h, opts) }
                     -- Where "Pin here" stands it: before this row's first
                     -- item (an item index into the plan's list).
-                    if not opts.no_pin then w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, i, "before") end
+                    w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, i, "before")
                     SpineShelf._noteKeyOrn(opts, w_)
                     local part
                     if SpineShelf.behindAbove(lead_pl, w_.overlap_offset[2], opts) then
@@ -5248,7 +5079,7 @@ function SpineShelf.rowWidget(opts)
                                                       night = _nightMode() }
                         w_.overlap_offset = { cursor + math.floor((gap_w - pl.w) / 2),
                                               SpineShelf.ornamentY(pl, stand_h, opts) }
-                        if not opts.no_pin then w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, i, "before") end -- in the gap before e
+                        w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, i, "before") -- in the gap before e
                         SpineShelf._noteKeyOrn(opts, w_)
                         local part
                         if SpineShelf.behindAbove(pl, w_.overlap_offset[2], opts) then
@@ -5315,11 +5146,7 @@ function SpineShelf.rowWidget(opts)
             end
             local tile
             local _tile_t0 = e.face_out and _gettime() or nil
-            if e.shelf_module and e.orn_pl then
-                tile = SpineShelf._pinnedPieceTile(e, stand_h, opts)
-            elseif e.shelf_module then
-                tile = SpineShelf._moduleTile(e, stand_h, opts, inset)
-            elseif e.series_box then
+            if e.series_box then
                 tile = require("lib/bookshelf_series_box_widget"):new{
                     entry = e, width = e.w, height = stand_h, inset = inset,
                     callbacks = opts.callbacks, book_look = SpineShelf.shownLook,
@@ -5649,15 +5476,11 @@ function SpineShelf.rowWidget(opts)
             if e.series_box then
                 local columns = require("lib/bookshelf_series_boxes").shadowColumns(e.series_box, cursor, inset)
                 for _, col in ipairs(columns) do recess_cols[#recess_cols + 1] = col end
-            elseif e.shelf_module and SpineShelf._bareModule(e.shelf_module) then
-                -- A module with no card (an ornament, a Shelf module) is see-
-                -- through: the shelf's shading carries on behind it, where a
-                -- solid column would leave a blank box round its drawing.
             else
                 recess_cols[#recess_cols + 1] = {
                     x = cursor, w = e.w,
                     h = (e._drawn_h or e.h or 0),
-                    foot = ((e.face_out or e.shelf_module) and inset or 0),
+                    foot = (e.face_out and inset or 0),
                     fp = e.book and e.book.filepath or nil,
                 }
             end
@@ -5693,9 +5516,9 @@ function SpineShelf.rowWidget(opts)
         -- Before the row's first item, or after its last, as it stands.
         pcall(function()
             if pl.side == "left" then
-                if not opts.no_pin then w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, opts.row.first, "before") end
+                w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, opts.row.first, "before")
             else
-                if not opts.no_pin then w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, opts.row.last, "after") end
+                w_.pin_after_idx = SpineShelf.pinAfter(opts.plan.entries, opts.row.last, "after")
             end
         end)
         SpineShelf._noteKeyOrn(opts, w_)
