@@ -466,15 +466,6 @@ local function drawCover(bb, b, x, y, w, h)
     if b.owned then pcall(function() require("bos_online").paintBadge(bb, x + 1, y, w - 2, h - 1) end) end
 end
 
-local function glyphKey(bb, x, y, w, h, glyph, on)
-    return Look.button(bb, x, y, w, h, nil, { on = on, paint = function(b2, bx, by, bw, bh, ink)
-        local tw = TextWidget:new{ text = glyph, face = UI.symbolFace(UI.ptForPx(math.floor(bh * 0.42))), fgcolor = ink }
-        local sz = tw:getSize()
-        tw:paintTo(b2, bx + math.floor((bw - sz.w) / 2), by + math.floor((bh - sz.h) / 2))
-        tw:free()
-    end })
-end
-
 local function inside(p, r) return p and r and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h end
 
 --- A book's file size in bytes, as its library gives it: the file a
@@ -755,8 +746,9 @@ local Store = InputContainer:extend{
 function Store:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
-    self.pad = S(20)
-    self.bar_y, self.bar_h = S(14), S(46)
+    self.pad = require("bos_page").MARGIN
+    -- the nav row (bos_page.navBar), then the search field under it
+    self.bar_y, self.bar_h = require("bos_page").navHeight() + S(12), S(46)
     self.body_y = self.bar_y + self.bar_h + S(16)
     self.stack = { { kind = "home", page = 1, offs = {} } }
     self.hits = {}
@@ -773,15 +765,8 @@ function Store:init()
     -- the search field: KOReader's own text input (keyboard layouts, a real
     -- keyboard, the cursor), drawn inside our box
     local InputText = require("ui/widget/inputtext")
-    local key_w = self.bar_h
-    self.field_x = self.pad + key_w + S(10)
-    self.field_w = W - self.pad - self.field_x - key_w - S(10) - Look.SHADOW_SMALL
-    -- beside the field: ☰ (the store's settings, Manga…), and away from
-    -- the storefront ⌂, which takes the field's room back to it there
-    -- (Store:fitField)
-    self.field_one = self.field_w
-    self.field_two = self.field_w - key_w - S(10) - Look.SHADOW_SMALL
-    self.field_w = self.field_one
+    self.field_x = self.pad
+    self.field_w = W - 2 * self.pad - Look.SHADOW_SMALL
     self.input = InputText:new{
         text = "", hint = _("Search your books and the store"),
         -- (room on the right for the × that clears it)
@@ -1687,25 +1672,27 @@ function Store:paintTo(bb, x, y)
     end
 end
 
---- The field's width for what's on screen: two keys beside it away from the
---- storefront (☰, and ⌂ back to the storefront), one on it (☰).
-function Store:fitField()
-    local w = (self:view().kind == "home") and self.field_one or self.field_two
-    if w == self.field_w then return end
-    self.field_w = w
-    self.input.width = w - S(40) - S(8) - S(40)
-    pcall(function() self.input:initTextBox(self.input:getText(), false) end)
-end
-
+--- The nav row ([⌂] ‹  Store › Results … [☰]: the store's settings, Manga…)
+--- and the search field under it.
 function Store:paintBar(bb)
-    self:fitField()
-    local W = self.dimen.w
-    local y, h, pad = self.bar_y, self.bar_h, self.pad
-    -- (× where Back leaves the store: the storefront, and the search screen
-    -- home's field opened)
-    local home = (#self.stack <= 1 and not self:keyboardUp()) or self:onSearchScreen()
-    local r = Look.button(bb, pad, y, h, h, home and "\u{00D7}" or "\u{2039}", { size = 18 })
-    self:hit(Geom:new{ x = 0, y = 0, w = r.x + r.w + S(4), h = y + h + S(10) }, function() self:back() end)
+    local Page = require("bos_page")
+    local trail = { _("Store") }
+    for i = 2, #self.stack do
+        local v = self.stack[i]
+        trail[#trail + 1] = (v.query and v.query ~= "") and ("\u{201C}" .. v.query .. "\u{201D}") or _("Results")
+    end
+    Page.navBar(bb, {
+        crumb = table.concat(trail, " \u{203A} "),
+        back = function() self:back() end,
+        home = function() self:close() require("bos_shelf").home() end,
+        keys = { { glyph = UI.GLYPH.bars, fn = function() self:settings() end } },
+        hit = function(r, fn)
+            if fn == nil then return end
+            self:hit(r, fn)
+            if r.x > self.dimen.w / 2 then self.cog_rect = Geom:new{ x = r.x, y = r.y, w = r.w, h = r.h } end
+        end,
+    })
+    local y, h = self.bar_y, self.bar_h
     -- the field
     local fx, fw = self.field_x, self.field_w
     Look.box(bb, fx, y, fw, h, { shadow = Look.SHADOW_SMALL })
@@ -1727,18 +1714,6 @@ function Store:paintBar(bb)
         Look.label(bb, "\u{00D7}", cx, cy - S(1), d, d, 16, { align = "center", color = WHITE })
         self.clear_rect = Geom:new{ x = fx + fw - S(48), y = y - S(6), w = S(48) + S(6), h = h + S(12) }
     end
-    -- the keys on the right: ☰ (the store's settings, Manga…); away from
-    -- the storefront, ⌂ back to it (× on the left leaves the store)
-    local kx = fx + fw + Look.SHADOW_SMALL + S(10)
-    local rm = glyphKey(bb, kx, y, h, h, UI.GLYPH.bars)
-    self.cog_rect = Geom:new{ x = rm.x, y = rm.y, w = h, h = h }
-    local last = self:view().kind == "home"
-    self:hit(Geom:new{ x = rm.x - S(4), y = 0, w = last and (W - rm.x + S(4)) or (h + S(8)), h = y + h + S(10) },
-        function() self:settings() end)
-    if last then return end
-    kx = kx + h + Look.SHADOW_SMALL + S(10)
-    local rh = glyphKey(bb, kx, y, h, h, UI.GLYPH.home)
-    self:hit(Geom:new{ x = rh.x - S(4), y = 0, w = W - rh.x + S(4), h = y + h + S(10) }, function() self:toStorefront() end)
 end
 
 function Store:clear()

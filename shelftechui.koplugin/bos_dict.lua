@@ -928,7 +928,7 @@ function W.sheet(ui, it, after)
     local Look = require("bos_look")
     local p
     p = Page:new{
-        caption = _("Word"), card = { h = S(470) }, home = false,
+        caption = _("Word"), card = { h = S(470) },
         draw = function(self, bb, y, w)
             local x, now = self.pad, os.time()
             y = y + Page.wrap(bb, it.word, Look.serif(34, true), x, y, w, 2, S(48)) + S(6)
@@ -970,7 +970,7 @@ function W.review(ui, list, after)
     local i, got, forgot = 1, 0, 0
     local p
     p = Page:new{
-        caption = _("Review"), home = false,
+        caption = _("Review"),
         on_close = function() if after then after() end end,
         draw = function(self, bb, y, w)
             local x, H = self.pad, self.dimen.h

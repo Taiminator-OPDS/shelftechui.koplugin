@@ -1,6 +1,6 @@
 --[[
-A full-screen retro page: the header ‹ [CAPTION] ⋯ over pinstripes, and a body
-the page draws itself. Drawing registers what can be tapped (Page:hit), so a
+A full-screen page: the status line and the nav row every screen shares
+([⌂] ‹ Caption … [⋯], Page.navBar), and a body the page draws itself. Drawing registers what can be tapped (Page:hit), so a
 page is a draw function and nothing else. The book, series, author and online
 pages are built on it.
 
@@ -40,7 +40,6 @@ local Page = InputContainer:extend{
     caption = "",
     draw = nil,       -- function(self, bb, y0, w)
     on_more = nil,    -- function(self, rect): the ☰ key (none without)
-    home = true,      -- the ⌂ key at the top right (false: pages of the book, X-Ray)
     on_swipe = nil,   -- function(self, "west"|"east")
     on_close = nil,
     card = nil,       -- { h = height }: a card over the screen, not the whole of it
@@ -48,10 +47,86 @@ local Page = InputContainer:extend{
 
 Page.HEADER_H = S(44)
 
+-- ---------------------------------------------------------------- the nav row
+-- Every full screen starts the same way, as Settings does: the status line,
+-- then the nav row: [⌂] at the top left (home, from anywhere), the breadcrumb
+-- beside it ("‹  Settings › Typesetting": where you are; a tap goes back one
+-- step), the screen's own keys at the right.
+Page.MARGIN = S(18)
+Page.KEY = S(40)
+
+--- A key as Settings draws them: a glyph in a box, on its shadow. Returns
+--- its rect.
+function Page.glyphKey(bb, x, y, glyph, opts)
+    opts = opts or {}
+    local k = Page.KEY
+    return Look.button(bb, x, y, k, k, nil, { on = opts.on, paint = function(b2, bx, by, bw, bh, ink)
+        local UI = require("bos_ui")
+        local t = require("ui/widget/textwidget"):new{ text = glyph,
+            face = UI.symbolFace(UI.ptForPx(math.floor(bh * 0.4))), fgcolor = ink }
+        local sz = t:getSize()
+        t:paintTo(b2, bx + math.floor((bw - sz.w) / 2), by + math.floor((bh - sz.h) / 2))
+        t:free()
+    end })
+end
+
+--- The status line and the nav row, painted at the top of the screen.
+--- opts: crumb (text after ‹), back (a tap on it), keys ({ glyph, fn } at
+--- the right, in order), hit(rect, fn), home (a tap on ⌂, default: home),
+--- y (default: the top), status (false: none). Returns the y under the nav
+--- row.
+--- navBar's height, without painting it.
+function Page.navHeight()
+    local row = require("bos_ui").buildStatusRow(Screen:getWidth() - 2 * Page.MARGIN)
+    local h = row and row:getSize().h or S(10)
+    if row and row.free then row:free() end
+    return S(6) + h + S(10) + Page.KEY + Look.SHADOW_SMALL
+end
+
+function Page.navBar(bb, opts)
+    local UI = require("bos_ui")
+    local W = Screen:getWidth()
+    local m = Page.MARGIN
+    local y = opts.y or S(6)
+    if opts.status ~= false then
+        local row = UI.buildStatusRow(W - 2 * m)
+        if row then
+            row:paintTo(bb, m, y)
+            y = y + row:getSize().h
+            if row.free then row:free() end
+        else
+            y = y + S(10)
+        end
+        y = y + S(10)
+    end
+    local k = Page.KEY
+    local hit = opts.hit or function() end
+    local rh = Page.glyphKey(bb, m, y, UI.GLYPH.home)
+    hit(rh, opts.home or function() require("bos_shelf").home() end)
+    local rx = W - m
+    for i = #(opts.keys or {}), 1, -1 do
+        local key = opts.keys[i]
+        rx = rx - k - Look.SHADOW_SMALL
+        local r = Page.glyphKey(bb, rx, y, key.glyph, { on = key.on })
+        hit(r, key.fn)
+        rx = rx - S(10)
+    end
+    local cx = m + k + Look.SHADOW_SMALL + S(12)
+    if opts.crumb then
+        local t = require("ui/widget/textwidget"):new{ text = "\u{2039}  " .. opts.crumb, face = UI.face(18),
+            max_width = math.max(S(40), rx - cx - S(8)), fgcolor = Look.INK }
+        local sz = t:getSize()
+        t:paintTo(bb, cx, y + math.floor((k - sz.h) / 2))
+        t:free()
+        if opts.back then hit(Geom:new{ x = cx - S(8), y = y - S(6), w = sz.w + S(24), h = k + S(12) }, opts.back) end
+    end
+    return y + k + Look.SHADOW_SMALL
+end
+
 function Page:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
-    self.pad = S(16)
+    self.pad = Page.MARGIN
     if self.card then
         -- centred, a margin all round, as tall as it asks for (at most the
         -- screen less its margins)
@@ -160,48 +235,22 @@ function Page:paintTo(bb, x, y)
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.hits = {}
     bb:paintRect(0, 0, W, H, WHITE)
-    -- ‹  ═══ [CAPTION] ═══  ☰ ⌂   (back at the left, home at the right; the
-    -- page's own menu beside home)
-    local hh = Page.HEADER_H
-    local kw = S(40)
-    Look.label(bb, "\u{2039}", S(6), 0, kw, hh, 22, { align = "center" })
-    self:hit(Geom:new{ x = 0, y = 0, w = kw + S(14), h = hh }, function(p) p:onClose() end)
-    local rx = W - S(6) - kw
-    local left_of = rx
-    if self.home then
-        local gs = S(20)
-        Glyphs.home(bb, rx + math.floor((kw - gs) / 2), math.floor((hh - gs) / 2), gs, BLACK)
-        self:hit(Geom:new{ x = rx - S(2), y = 0, w = W - rx + S(2), h = hh }, function() require("bos_shelf").home() end)
-        if self.on_more then left_of = rx - kw - S(4) end
-    end
+    -- the nav row: [⌂] ‹  Caption ............ [⋯]
+    local keys = {}
     if self.on_more then
-        local mx = left_of
-        if self.home then
-            -- ☰: three bars
-            local bw, bt = S(18), math.max(2, S(2))
-            local bx, by = mx + math.floor((kw - bw) / 2), math.floor(hh / 2) - S(6)
-            for k = 0, 2 do bb:paintRect(bx, by + k * S(6), bw, bt, BLACK) end
-        else
-            Look.label(bb, "\u{22EF}", mx, 0, kw, hh, 18, { align = "center" })
+        keys[1] = { glyph = "\u{22EF}" }
+        keys[1].fn = function(p)
+            p.on_more(p, self._more_rect)
         end
-        self:hit(Geom:new{ x = mx - S(6), y = 0, w = kw + S(8), h = hh }, function(p) p.on_more(p, Geom:new{ x = mx, y = 0, w = kw, h = hh }) end)
-        rx = mx
     end
-    local sx0, sx1 = S(6) + kw + S(8), rx - S(8)
-    Look.stripes(bb, sx0, math.floor((hh - S(20)) / 2), sx1 - sx0, S(20))
-    local term = Look.theme.cursor
-    local face = Look.theme.display and Look.display(16)
-    local cap = (term and "> " or "") .. (face and tostring(self.caption or "") or Look.case(tostring(self.caption or "")))
-    local cur = term and S(12) or 0
-    local cw = Look.textWidth(cap, 11, nil, face) + S(18) + cur
-    local cx = sx0 + math.floor((sx1 - sx0 - cw) / 2)
-    local cy = math.floor((hh - S(24)) / 2)
-    Look.box(bb, cx, cy, cw, S(24))
-    Look.label(bb, cap, cx, cy, cw - cur, S(24), 11, { align = "center", face = face, keep_case = true })
-    if term then bb:paintRect(cx + cw - S(9) - cur + S(2), cy + S(5), S(8), S(14), BLACK) end
-    bb:paintRect(0, hh - Look.LINE, W, Look.LINE, BLACK)
+    local hh = Page.navBar(bb, { crumb = tostring(self.caption or ""), keys = keys,
+        back = function(p) p:onClose() end,
+        hit = function(r, fn)
+            if keys[1] and fn == keys[1].fn then self._more_rect = r end
+            self:hit(r, fn)
+        end })
     if self.draw then
-        local ok, err = pcall(self.draw, self, bb, hh + S(12), W - 2 * self.pad)
+        local ok, err = pcall(self.draw, self, bb, hh + S(14), W - 2 * self.pad)
         if not ok then logger.warn("ShelfTechUI: page draw:", err) end
     end
 end

@@ -33,7 +33,6 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local UI = require("bos_ui")
-local Retro = require("bos_retro")
 local Look = require("bos_look")
 local S = UI.S
 local Screen = Device.screen
@@ -241,7 +240,7 @@ function Window:init()
             PrevPage = { { Device.input.group.PgBack } },
         }
     end
-    self.strip_h = S(38)
+    self.strip_h = require("bos_page").navHeight()
     self.book_h = S(52)
     self.tabs_h = S(40)
     self.filters_h = S(32)
@@ -1034,13 +1033,12 @@ end
 function Window:draw(a, bb, x, y)
     local sw = Screen:getWidth()
     local m, w = self.m, self.w
-    -- title strip
-    local strip = Retro.TitleStrip:new{ width = sw, height = self.strip_h,
-        -- the tabs below already say which page this is: only search results get a caption
-        caption = self.mode == "results" and (CAPTION[self.mode] or "") or "", size = 14,
-        close_callback = function() self:onClose() end }
-    strip:paintTo(bb, x, y)
-    self.close_rect = strip.close_rect
+    -- the nav row every screen shares: [⌂] ‹  Contents (back to the book)
+    self.nav_hits = {}
+    require("bos_page").navBar(bb, { y = y + S(6), crumb = CAPTION[self.mode] or "",
+        back = function() self:onClose() end,
+        home = function() self:onClose() require("bos_shelf").home() end,
+        hit = function(r, fn) table.insert(self.nav_hits, { r = r, fn = fn }) end })
     local cy = y + self.strip_h + S(6)
     -- the book, and how far in
     local props = self.ui.doc_props or {}
@@ -1206,7 +1204,9 @@ function Window:setFilter(key)
 end
 
 function Window:onTapAt(a, pos)
-    if self.close_rect and inside(pos, self.close_rect) then self:onClose() return true end
+    for _i, h in ipairs(self.nav_hits or {}) do
+        if inside(pos, h.r) then h.fn() return true end
+    end
     if self.mode == "results" and self.newsearch_rect and inside(pos, self.newsearch_rect) then
         a.pressed_query = true
         a:repaint("fast")

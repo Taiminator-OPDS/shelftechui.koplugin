@@ -1302,34 +1302,49 @@ function HubScreen:searchField(w)
     return Tappable:new{ width = sz.w, height = sz.h, callback = function() self:startSearch() end, field }
 end
 
---- Above the page.
----   front page:  Settings (big)                         [×]
+--- Above the page: the nav row every full screen shares (bos_page.navBar),
+--- [⌂] at the top left and the breadcrumb beside it, then the page's own.
+---   front page:  [⌂] ‹  Settings
 ---                [ search                              ]
----   a page:      [‹ Settings]                       [⌕] [×]
----                Typesetting (big)
----   search:      [ search …                ×] [Cancel]
+---   a page:      [⌂] ‹  Settings › Look             [⌕]
+---                Look (big)
+---   search:      [⌂] ‹  Settings › Search
+---                [ search …                ×] [Cancel]
 function HubScreen:pageHeader(w)
     local vg = VerticalGroup:new{ align = "left" }
     local lvl = self.stack[#self.stack]
-    -- top right: home (the app closes, and a book under it too)
-    local close = self:key(UI.GLYPH.home, function()
+    local home = self:key(UI.GLYPH.home, function()
         self:closeAll()
         require("bos_shelf").home()
     end, { glyph = true })
-    local function spread(left, right)
-        local lw = left:getSize().w
-        local rw = right:getSize().w
-        return HorizontalGroup:new{ align = "center", left, HorizontalSpan:new{ width = math.max(0, w - lw - rw) }, right }
+    -- the trail: every level's title, the front page's "Settings"
+    local trail = {}
+    for i, l in ipairs(self.stack) do
+        trail[#trail + 1] = (i == 1) and _("Settings") or (l.kind == "search" and _("Search") or l.title or "")
     end
+    local right = (lvl.kind ~= "root" and lvl.kind ~= "search")
+        and self:key(UI.GLYPH.search, function() self:startSearch() end, { glyph = true }) or nil
+    local crumb_w = w - home:getSize().w - S(12) - (right and right:getSize().w + S(10) or 0)
+    local crumb_text = TextWidget:new{ text = "\u{2039}  " .. table.concat(trail, " \u{203A} "),
+        face = face(18), max_width = crumb_w - S(8) }
+    local crumb = Tappable:new{ width = crumb_text:getSize().w + S(16), height = S(40) + Look.SHADOW_SMALL,
+        callback = function()
+            if #self.stack <= 1 then self:closeAll() else self:back() end
+        end,
+        LeftContainer:new{ dimen = Geom:new{ w = crumb_text:getSize().w + S(16), h = S(40) + Look.SHADOW_SMALL }, crumb_text } }
+    local row = HorizontalGroup:new{ align = "center", home, HorizontalSpan:new{ width = S(12) }, crumb }
+    if right then
+        local used = home:getSize().w + S(12) + crumb:getSize().w
+        table.insert(row, HorizontalSpan:new{ width = math.max(0, w - used - right:getSize().w) })
+        table.insert(row, right)
+    end
+    table.insert(vg, row)
     if lvl.kind == "root" then
-        -- top left: back (out of the app, to where it was opened)
-        local back = self:key("\u{2039}", function() self:closeAll() end, { plain = true, face = bface(26), bold = bflag(26) })
-        local title = TextWidget:new{ text = _("Settings"), face = tface(30), bold = tflag(30), max_width = w - S(140) }
-        table.insert(vg, spread(HorizontalGroup:new{ align = "center", back, HorizontalSpan:new{ width = S(6) }, title }, close))
         table.insert(vg, VerticalSpan:new{ width = S(12) })
         table.insert(vg, self:searchField(w))
         table.insert(vg, VerticalSpan:new{ width = S(4) })
     elseif lvl.kind == "search" then
+        table.insert(vg, VerticalSpan:new{ width = S(12) })
         local cancel = self:key(_("Cancel"), function()
             self:hideKeyboard(true)
             self:clearField()
@@ -1339,15 +1354,7 @@ function HubScreen:pageHeader(w)
         table.insert(vg, HorizontalGroup:new{ align = "center", self:searchField(fw), HorizontalSpan:new{ width = S(6) }, cancel })
         table.insert(vg, VerticalSpan:new{ width = S(4) })
     else
-        local prev = self.stack[#self.stack - 1]
-        local back_text = TextWidget:new{ text = "\u{2039}  " .. (prev and prev.title or _("Settings")),
-            face = face(18), max_width = math.floor(w * 0.55) }
-        local back = Tappable:new{ width = back_text:getSize().w + S(16), height = S(40), callback = function() self:back() end,
-            LeftContainer:new{ dimen = Geom:new{ w = back_text:getSize().w + S(16), h = S(40) }, back_text } }
-        local find = self:key(UI.GLYPH.search, function() self:startSearch() end, { glyph = true })
-        local right = HorizontalGroup:new{ align = "center", find, HorizontalSpan:new{ width = S(10) }, close }
-        table.insert(vg, spread(back, right))
-        table.insert(vg, VerticalSpan:new{ width = S(6) })
+        table.insert(vg, VerticalSpan:new{ width = S(10) })
         table.insert(vg, TextWidget:new{ text = lvl.title or "", face = tface(26), bold = tflag(26), max_width = w })
     end
     table.insert(vg, VerticalSpan:new{ width = S(6) })

@@ -65,7 +65,7 @@ if not Font._stui_themed then
         local real = (font and self.fontmap[font]) or font
         if not isOurs(real) then return orig(self, font, size, faceindex) end
         -- (a small face drawn larger, to sit as KOReader's does)
-        if real == th.chrome and th.size and not L.CLASSIC then size = math.floor(size * th.size + 0.5) end
+        if real == th.chrome and th.size and size and not L.CLASSIC then size = math.floor(size * th.size + 0.5) end
         local FontList = require("fontlist")
         local old = FontList.fontdir
         FontList.fontdir = FONT_DIR

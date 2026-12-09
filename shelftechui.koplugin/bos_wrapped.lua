@@ -614,12 +614,25 @@ function Story:paintCard(bb, id, for_picture)
     local W, H = Screen:getWidth(), Screen:getHeight()
     local dark = id == "persona"
     local paper, ink = dark and BLACK or Look.PAPER, dark and WHITE or Look.INK
-    bb:paintRect(0, 0, W, H, paper)
+    -- (the nav row stays on paper on the dark card: the card goes black under it)
+    bb:paintRect(0, 0, W, H, for_picture and paper or Look.PAPER)
     local pad = S(24)
     local x, w = pad, W - 2 * pad
-    local y = S(18)
-    if not for_picture then
-        -- progress bars, one per card
+    local y
+    if for_picture then
+        y = S(34)
+        Look.label(bb, T(_("Wrapped · %1"), self.r.year), x, y, w, S(36), 11, { color = ink, keep_case = false })
+        y = y + S(46)
+    else
+        -- the nav row every screen shares ([⌂] ‹  Wrapped · 2026), then
+        -- the progress bars, one per card
+        y = require("bos_page").navBar(bb, {
+            crumb = T(_("Wrapped · %1"), self.r.year),
+            back = function() self:onClose() end,
+            home = function() self:onClose() require("bos_shelf").home() end,
+            hit = function(r, fn) self:hit(r, fn) end,
+        }) + S(12)
+        if dark then bb:paintRect(0, y - S(6), W, H - y + S(6), paper) end
         local n = #self.cards
         local gap = S(5)
         local sw = math.floor((w - (n - 1) * gap) / n)
@@ -628,28 +641,8 @@ function Story:paintCard(bb, id, for_picture)
             bb:paintRect(sx, y, sw, S(6), ink)
             if k > self.i then bb:paintRect(sx + 1, y + 1, sw - 2, S(6) - 2, paper) end
         end
+        y = y + S(6) + S(16)
     end
-    y = y + S(16)
-    -- top left: ‹ back (out of Wrapped); top right: ⌂ home
-    Look.label(bb, (for_picture and "" or "\u{2039}  ") .. T(_("Wrapped · %1"), self.r.year), x, y, w, S(36), 11, { color = ink, keep_case = false })
-    if not for_picture then
-        self:hit(Geom:new{ x = 0, y = 0, w = math.floor(W / 2), h = y + S(46) }, function() self:onClose() end)
-        local kw = S(44)
-        local gs = S(20)
-        local G = require("bos_glyphs")
-        if dark then
-            G.home(bb, x + w - kw + math.floor((kw - gs) / 2), y + math.floor((S(36) - gs) / 2), gs, WHITE)
-        else
-            Look.button(bb, x + w - kw, y, kw, S(36), nil, { paint = function(b2, bx, by, bw, bh, ik)
-                G.home(b2, bx + math.floor((bw - gs) / 2), by + math.floor((bh - gs) / 2), gs, ik)
-            end })
-        end
-        self:hit(Geom:new{ x = x + w - kw - S(10), y = 0, w = kw + S(30), h = y + S(46) }, function()
-            self:onClose()
-            require("bos_shelf").home()
-        end)
-    end
-    y = y + S(46)
     local foot = for_picture and S(10) or S(34)
     local ok, err = pcall(CARDS[id], self, bb, x, y, w, H - y - foot, for_picture)
     if not ok then logger.warn("ShelfTechUI: Wrapped card", id, err) end
