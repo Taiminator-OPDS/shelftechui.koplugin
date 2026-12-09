@@ -319,7 +319,7 @@ end
 --- After Home's own books: the faded ones (its last page, and as many pages
 --- more as they need).
 function M.extend(Repo, source, filter, offset, limit, opts, page, total)
-    if Repo.spine_light or type(page) ~= "table" or type(total) ~= "number" then return nil end
+    if type(page) ~= "table" or type(total) ~= "number" then return nil end
     local mode = ghostsFor(source, filter, opts)
     if not mode or mode == "off" then return nil end
     local ghosts = M.records(mode)

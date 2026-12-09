@@ -39,31 +39,6 @@ function M.on() return true end
 --- How far a footer keycap stands out round its glyph.
 function M.KEY_PAD() return S(5) end
 
---- A shelf under the books, in the theme's way (Retro: a pinstriped surface
---- on a black front).
-function M.paintShelf(bb, x, top, w, surf, fh)
-    local th = Look.theme
-    local front_y = top + surf
-    local line = math.max(1, S(1))
-    bb:paintRect(x, top, w, surf, WHITE)
-    local id = th.id
-    if id == "modern" then
-        bb:paintRoundedRect(x, front_y, w, math.min(fh, S(6)), Blitbuffer.COLOR_GRAY_D, S(3))
-    elseif id == "tome" then
-        for k = 0, math.min(fh, S(7)) - 1 do
-            bb:paintRect(x, front_y + k, w, 1, k % 2 == 0 and th.shade or WHITE)
-        end
-        bb:paintRect(x, front_y, w, 1, th.ink)
-    else
-        for yy = top + S(2), front_y - S(3), S(3) do
-            bb:paintRect(x, yy, w, line, BLACK)
-        end
-        -- the front edge and the face: black
-        bb:paintRect(x, front_y - Look.LINE, w, Look.LINE, BLACK)
-        bb:paintRect(x, front_y, w, fh, BLACK)
-    end
-end
-
 --- Bookshelf's own text (home, chips, hero,
 --- its dialogs) is set in the theme's face.
 function M.themeFonts()
@@ -87,50 +62,6 @@ function M.install()
     if M._installed then return end
     M._installed = true
     M.installChrome()
-
-    -- shelves: no wood; the line shelf
-    patch("plank", function()
-        local SpineShelf = require("lib/bookshelf_spine_shelf")
-        -- ShelfPlank is local to the module: found through its functions
-        local ShelfPlank = M.findLocal(SpineShelf, "ShelfPlank")
-        if not ShelfPlank then error("ShelfPlank not found") end
-        local orig_paint = ShelfPlank.paintTo
-        ShelfPlank.paintTo = function(self, bb, x, y)
-            if not M.on() then return orig_paint(self, bb, x, y) end
-            self.dimen.x, self.dimen.y = x, y
-            local w, h = self.dimen.w, self.dimen.h
-            local fh = SpineShelf.plankFace(h)
-            local surf = SpineShelf.plankSurface(h)
-            local front_y = y + h - fh
-            local top = front_y - surf
-            M.paintShelf(bb, x, top, w, surf, fh)
-        end
-    end)
-
-    -- depth: a hard shadow right of each book
-    patch("shadows", function()
-        local SpineShelf = require("lib/bookshelf_spine_shelf")
-        local orig = SpineShelf.paintShadowAssets
-        SpineShelf.paintShadowAssets = function(bb, x, y, cols, opts)
-            if not M.on() then return orig(bb, x, y, cols, opts) end
-            local sh = Look.SHADOW
-            local stand_h = opts and opts.stand_h or 0
-            for i = 1, #cols do
-                local c = cols[i]
-                local book_top = stand_h - math.min(c.h, stand_h)
-                local floor = stand_h - (c.foot or 0)
-                local nxt = cols[i + 1]
-                -- not into the next book when they touch
-                local room = nxt and (nxt.x - (c.x + c.w)) or sh
-                local sw = math.max(0, math.min(sh, room))
-                if sw > 0 and floor - book_top > sh and Look.theme.shadow ~= "none" then
-                    bb:paintRect(x + c.x + c.w, y + book_top + sh, sw, floor - book_top - sh,
-                        Look.theme.shadow == "hard" and Look.theme.shade or Look.MID)
-                end
-            end
-            return true
-        end
-    end)
 
     -- progress bars: the retro track
     patch("bars", function()

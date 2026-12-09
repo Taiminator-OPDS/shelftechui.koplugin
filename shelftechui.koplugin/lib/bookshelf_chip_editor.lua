@@ -75,15 +75,6 @@ local function _highAnchor(get_dialog)
     end
 end
 
--- _shownMode(value, no_spines) -> a stored style as the shelf shows it. A
--- catalogue (OPDS, or a source that fetches its own pages) has no spines,
--- and shows a spines pin set before its source changed as covers, the
--- default; the pin is kept for a source that can show it again.
-function Editor._shownMode(value, no_spines)
-    local v = ViewMode.chipOverride(value)
-    if no_spines and v == ViewMode.SPINES then return nil end
-    return v
-end
 
 -- The chip's view-mode pin, as words. lib/bookshelf_view_mode.lua deliberately
 -- holds no strings and no gettext -- it is a pure resolver, testable headless --
@@ -95,16 +86,14 @@ function Editor._chipModeLabel(value)
     if v == ViewMode.LIST   then return _("List")   end
     if v == ViewMode.COVERS then return _("Covers") end
     if v == ViewMode.AUTO   then return _("Auto")   end
-    if v == ViewMode.SPINES then return _("Spines") end
     return nil
 end
 
--- _modeIcon(value, no_spines) -> the View mode card's icon: the look the
--- shelf has (maintainer). No mode of its own is Covers, the default.
-function Editor._modeIcon(value, no_spines)
-    local v = Editor._shownMode(value, no_spines)
+-- _modeIcon(value) -> the View mode card's icon: the look the shelf has
+-- (maintainer). No mode of its own is Covers, the default.
+function Editor._modeIcon(value)
+    local v = ViewMode.chipOverride(value)
     if v == ViewMode.LIST then return "\u{EC71}" end     -- view-list
-    if v == ViewMode.SPINES then return "\u{EE26}" end   -- view-parallel
     if v == ViewMode.AUTO then return "\u{EC6D}" end     -- view-dashboard
     return "\u{EC72}"                                    -- view-module
 end
@@ -1473,21 +1462,11 @@ function Editor:editTab(tab_id, opts)
                 -- The mode, as the card's icon shows it: no mode of its own is
                 -- Covers, the default. A tile style named here ("View mode:
                 -- Ribbon") read as a mode of its own; the page shows both.
-                local shown = Editor._shownMode(draft[ViewMode.CHIP_KEY], is_opds_src or is_paged_src)
-                local mode = Editor._chipModeLabel(shown)
-                -- Spines with books face out read as covers on the shelf
-                -- behind, so the card says both (a fresh Home said "Spines"
-                -- over a row of covers).
-                if shown == ViewMode.SPINES then
-                    local SS = require("lib/bookshelf_spine_shelf")
-                    if not SS.faceOutEmpty(SS.faceOutSpec(draft.spine_face_out)) then
-                        mode = _("Spines, face out")
-                    end
-                end
+                local mode = Editor._chipModeLabel(draft[ViewMode.CHIP_KEY])
                 return T(_("View mode: %1"), mode or _("Covers"))
             end,
             icon_func = function()
-                return Editor._modeIcon(draft[ViewMode.CHIP_KEY], is_opds_src or is_paged_src)
+                return Editor._modeIcon(draft[ViewMode.CHIP_KEY])
             end,
             callback = function()
                 -- now: the shelf behind rebuilt at once, not on the
@@ -1537,7 +1516,6 @@ function Editor:editTab(tab_id, opts)
                     commit()
                     if opts.bw then
                         opts.bw._series_group_cache = nil
-                        opts.bw._spine_fetch_cache = nil
                     end
                     settlePreview()
                     rebuild()
@@ -2133,54 +2111,6 @@ function Editor:_openCatalogSettings(draft, on_close)
 end
 
 
--- _pickFaceCollection(draft, on_change, back) -- which collection the "In a
--- collection" face-out reason reads (issue 470). Favourites is left out: it
--- is a reason of its own. Picking one switches the reason on; `back` reopens
--- the face-out dialog.
-function Editor:_pickFaceCollection(draft, on_change, back)
-    local SS = require("lib/bookshelf_spine_shelf")
-    local d
-    local cur = SS.faceOutSpec(draft.spine_face_out).collection
-    local names = {}
-    local ok, rc = pcall(require, "readcollection")
-    if ok and rc and rc.coll then
-        local default_name = rc.default_collection_name
-        for name in pairs(rc.coll) do
-            if name ~= default_name then names[#names + 1] = name end
-        end
-    end
-    table.sort(names, function(a, b) return a:lower() < b:lower() end)
-    -- A page of the collections, the one in use black; a tap picks it and
-    -- goes back to Face out, where the reason now reads it.
-    local function page()
-        if #names == 0 then
-            return { blocks = { { type = "hint", text = _("No collections yet. Make one from a book's menu.") } } }
-        end
-        local items = {}
-        for _i, name in ipairs(names) do
-            items[#items + 1] = { text = name, icon = "\u{E7BF}", on = cur == name, callback = function()
-                local spec = SS.faceOutSpec(draft.spine_face_out)
-                spec.collection = name
-                spec.all = nil
-                draft.spine_face_out = spec
-                if on_change then on_change() end
-                Editor._closeMenu(d)
-                if back then back() end
-            end }
-        end
-        return { blocks = {
-            { type = "hint", text = _("Books in this collection stand face out.") },
-            { type = "chips", items = items },
-        } }
-    end
-    d = Editor._menu{
-        title   = _("In a collection"),
-        page    = page,
-        on_back = back,
-        anchor  = _highAnchor(function() return d end),
-    }
-end
-
 -- _pickGroupDisplay(draft, on_change) - how THIS chip draws its folder and
 -- stack tiles.
 --
@@ -2213,7 +2143,7 @@ end
 function Editor:_pickGroupDisplay(draft, on_change, chrome)
     local StackDisplay = require("lib/bookshelf_stack_display")
     local CHEV = " \xE2\x80\xBA"
-    local no_spines = (chrome and chrome.is_opds) and true or false
+    local catalogue = (chrome and chrome.is_opds) and true or false
     local bw = chrome and chrome.bw
 
     -- open(title, build, on_back) -> a page whose controls apply at once:
@@ -2309,59 +2239,6 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         return Editor._capFirst(one(""))
     end
 
-    local function authorOn()
-        local v = draft.spine_show_author
-        if v == nil then return true end
-        return v and true or false
-    end
-    local function spinesBlocks(pick, add)
-        local Binding = require("lib/bookshelf_book_binding")
-        -- Face out first: which books show their covers is the spine shelf's
-        -- biggest choice (maintainer).
-        add({ type = "row", label = _("Face out"), value = Editor._faceOutText(draft),
-            icon = "\u{E7B9}",   -- book
-            callback = function() Editor:_openFaceOut(draft, on_change) end })
-        add(stepper(pick, _("Rows"), "spine_rows", 1, 6,
-            bw and function()
-                local ok, n = pcall(bw._nShelves, bw)
-                return ok and n or 2
-            end))
-        -- Thickness: a multiplier on the page-count width, in steps of 10%;
-        -- 100 is the default and stores nothing.
-        local function thick(delta)
-            return pick(function()
-                local n = (draft.spine_thickness_pct or 100) + delta * 10
-                n = math.max(60, math.min(200, n))
-                draft.spine_thickness_pct = (n ~= 100) and n or nil
-            end)
-        end
-        -- 100% is the default, not "Auto": Auto is the steppers' word for
-        -- below the minimum, where the shelf works it out.
-        add({ type = "stepper", label = _("Thickness"),
-            value = tostring(draft.spine_thickness_pct or 100) .. "%",
-            on_dec = thick(-1), on_inc = thick(1) })
-        add({ type = "segmented", label = _("Book binding"),
-            items = { { key = "hardcover", label = Binding.label("hardcover") },
-                      { key = "paperback", label = Binding.label("paperback") } },
-            active = (draft.book_binding == "paperback") and "paperback" or "hardcover",
-            on_pick = function(v) pick(function()
-                draft.book_binding = (v == "paperback") and "paperback" or nil
-            end)() end })
-        -- Stored as false only, nil meaning the default (on). Not
-        -- `on and false or nil`: in Lua that is always nil (#439).
-        add(onOff(pick, _("Author on spine"), authorOn(), function(v)
-            if v then draft.spine_show_author = nil else draft.spine_show_author = false end
-        end))
-    end
-    local function spinesSummary()
-        local parts = { T(_("face out: %1"), Editor._faceOutText(draft)),
-            T(_("rows: %1"), numText(draft.spine_rows)) }
-        if draft.spine_thickness_pct then parts[#parts + 1] = T(_("%1% thick"), draft.spine_thickness_pct) end
-        if draft.book_binding == "paperback" then parts[#parts + 1] = _("paperbacks") end
-        if not authorOn() then parts[#parts + 1] = _("no author on spines") end
-        return Editor._capFirst(table.concat(parts, ", "))
-    end
-
     -- Folder tiles: how group tiles are drawn, every style in view so the
     -- shelf behind shows each as it is tapped. Not for a catalogue (its
     -- subcatalogs have no artwork: every style is the same text tile). Cover
@@ -2375,7 +2252,7 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         return "", cur
     end
     local function coversBlocks(pick, add)
-        if not no_spines then
+        if not catalogue then
             local _l, cur = tilesLabel()
             local items = {}
             for _i, opt in ipairs(StackDisplay.CHIP_OPTIONS) do
@@ -2396,7 +2273,7 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
     end
     local function coversSummary()
         local parts = {}
-        if not no_spines then
+        if not catalogue then
             -- Following the library reads "Default", as captions does: the
             -- chip says "Default setting" to stand apart from the styles.
             local label, cur = tilesLabel()
@@ -2427,7 +2304,7 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         -- did. A shelf of shelves is never drilled into, so Auto's levels
         -- would be one level: not offered there (maintainer, 2026-10-11),
         -- and one stored before shows as the style it gives.
-        local mode = Editor._shownMode(draft[ViewMode.CHIP_KEY], no_spines)
+        local mode = ViewMode.chipOverride(draft[ViewMode.CHIP_KEY])
         local is_shelves = TabModel.isShelves(draft)
         if is_shelves and mode == ViewMode.AUTO then
             mode = ViewMode.auto(draft, false)
@@ -2439,18 +2316,11 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         if not is_shelves then show_items[#show_items + 1] = { key = "auto", label = _("Auto") } end
         show_items[#show_items + 1] = { key = "covers", label = _("Covers") }
         show_items[#show_items + 1] = { key = "list", label = _("List") }
-        -- Not for a catalogue: remote records have nothing for spines to
-        -- stand on, and the widget degrades a stored pin to covers there.
-        if not (chrome and chrome.is_opds) then
-            show_items[#show_items + 1] = { key = "spines", label = _("Spines") }
-        end
-        local active = (mode == ViewMode.AUTO and "auto") or (mode == ViewMode.LIST and "list")
-            or (mode == ViewMode.SPINES and "spines") or "covers"
+        local active = (mode == ViewMode.AUTO and "auto") or (mode == ViewMode.LIST and "list") or "covers"
         local show_as = { type = "segmented", label = _("Show as"), items = show_items,
             active = active, on_pick = function(key) pick(function()
                 draft[ViewMode.CHIP_KEY] = (key == "auto" and ViewMode.AUTO)
-                    or (key == "list" and ViewMode.LIST)
-                    or (key == "spines" and ViewMode.SPINES) or nil
+                    or (key == "list" and ViewMode.LIST) or nil
             end)() end }
 
         -- Which sections to offer: the styles this shelf can show, its pin or
@@ -2458,7 +2328,6 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         -- ABSENCE, so mode is nil for a Covers shelf (a Covers shelf was once
         -- offered List columns that way).
         local pin = ViewMode.chipPin(mode)
-        local no_spines = (chrome and chrome.is_opds) and true or false
         local shows = {}
         if pin == ViewMode.AUTO then
             shows[ViewMode.auto(draft, false)] = true
@@ -2468,15 +2337,13 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         end
         local show_covers = shows[ViewMode.COVERS] == true
         local show_list   = shows[ViewMode.LIST] == true
-        local show_spines = shows[ViewMode.SPINES] == true and not no_spines
         local show_levels = (pin == ViewMode.AUTO)
 
         add(show_as)
 
         -- (ShelfTechUI) A shelf's books in a series as one: a stack in Covers
-        -- and List (a tap opens it), a box set in Spines. Not for a catalogue
-        -- or a shelf of shelves.
-        if not no_spines and not is_shelves then
+        -- and List (a tap opens it). Not for a catalogue or a shelf of shelves.
+        if not catalogue and not is_shelves then
             add(onOff(pick, _("Group books in series"), draft.series_boxes, function(v)
                 draft.series_boxes = v or nil
             end))
@@ -2492,9 +2359,7 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
                     { key = ViewMode.COVERS, label = _("Covers") },
                     { key = ViewMode.LIST, label = _("List") },
                 }
-                if not no_spines then items[#items + 1] = { key = ViewMode.SPINES, label = _("Spines") } end
                 local shown = ViewMode.levelMode(draft[key], level)
-                if no_spines and shown == ViewMode.SPINES then shown = ViewMode.COVERS end
                 add({ type = "segmented",
                     label = (level == 1) and _("Top level") or _("Inside folders and stacks"),
                     items = items, active = shown,
@@ -2505,11 +2370,10 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
         end
 
         -- One style: its settings right here (maintainer). Under Auto, a
-        -- card per level, "Top level: Spines", each with its own page: two
+        -- card per level, "Top level: List", each with its own page: two
         -- cards even when both levels show the same style, as a level can
         -- have settings of its own (List's columns and rows).
         local STYLES = {
-            [ViewMode.SPINES] = { _("Spines"), spinesSummary, spinesBlocks },
             [ViewMode.LIST]   = { _("List"), listSummary, listBlocks },
             [ViewMode.COVERS] = { _("Covers"), coversSummary, coversBlocks },
         }
@@ -2517,180 +2381,20 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
             add({ type = "heading", text = _("Settings") })
             for level = 1, 2 do
                 local style = ViewMode.auto(draft, level == 2)
-                if no_spines and style == ViewMode.SPINES then style = ViewMode.COVERS end
                 local st = STYLES[style] or STYLES[ViewMode.COVERS]
                 local title = T(_("%1: %2"),
                     (level == 1) and _("Top level") or _("Inside folders and stacks"), st[1])
                 add({ type = "option", text = title .. CHEV, desc = st[2](level),
-                    icon = Editor._modeIcon(style, no_spines),
+                    icon = Editor._modeIcon(style),
                     callback = section(title, st[3], level) })
             end
         else
-            local st = (show_spines and STYLES[ViewMode.SPINES])
-                or (show_list and STYLES[ViewMode.LIST]) or STYLES[ViewMode.COVERS]
+            local st = (show_list and STYLES[ViewMode.LIST]) or STYLES[ViewMode.COVERS]
             -- No heading: Show as already names the style (maintainer).
             st[3](pick, add)
         end
         return { blocks = blocks }
     end, function() if chrome and chrome.show then chrome.show() end end)
-end
-
--- The Face out reasons as the page and the Shelf style row name them.
-local function _faceLabels()
-    return {
-        none      = _("None"),
-        favorites = _("Favorites"),
-        first     = _("First in series"),
-        first_unread = _("First unread in series"),
-        -- "Reading", as the book's long-press menu says it.
-        reading   = _("Reading"),
-        finished  = _("Finished"),
-        on_hold   = _("On hold"),
-        unread    = _("Unread"),
-        standalone = _("Unread standalone"),
-        collection = _("In a collection"),
-        recent    = _("Recently added"),
-        all       = _("All books"),
-    }
-end
-
--- _faceOutText(draft, full) -> the set, for the Shelf style row: "Favorites +
--- Reading", or how many past two (all of them with full).
-function Editor._faceOutText(draft, full)
-    local SS = require("lib/bookshelf_spine_shelf")
-    local L = _faceLabels()
-    local spec = SS.faceOutSpec(draft.spine_face_out)
-    if spec.all then return L.all end
-    if SS.faceOutEmpty(spec) then return L.none end
-    local parts = {}
-    for _i, k in ipairs(SS.FACE_REASONS) do
-        if k == "recent" then
-            if spec.recent then parts[#parts + 1] = T(_("Newest %1"), spec.recent) end
-        elseif k == "collection" then
-            if spec.collection then parts[#parts + 1] = spec.collection end
-        elseif spec[k] then
-            parts[#parts + 1] = L[k]
-        end
-    end
-    -- Past two, the first and a count: "3 reasons" said nothing about which.
-    if #parts > 2 and not full then return T(_("%1 + %2 more"), parts[1], #parts - 1) end
-    return table.concat(parts, " + ")
-end
-
--- _openFaceOut: which books stand face out (front cover, bookstore style).
--- Reasons are toggles, as a book can be a favourite AND newly added; All and
--- None are the whole-shelf answers. Each tap is saved (on_change) and the
--- page laid out again in place.
-function Editor:_openFaceOut(draft, on_change)
-    local SS = require("lib/bookshelf_spine_shelf")
-    local L = _faceLabels()
-    local d
-    local function spec() return SS.faceOutSpec(draft.spine_face_out) end
-    -- Written back in the SIMPLEST shape that carries the set, so a shelf
-    -- using one reason still stores the string it always did and an
-    -- untouched setting never grows a table: nil = favourites (the default),
-    -- false = none.
-    local function save(sp)
-        if sp.all then draft.spine_face_out = "all"; return end
-        local n, only = 0, nil
-        for _i, k in ipairs(SS.FACE_REASONS) do
-            if sp[k] then n = n + 1; only = k end
-        end
-        if n == 0 then draft.spine_face_out = false
-        elseif n == 1 and only ~= "recent" and only ~= "collection" then
-            draft.spine_face_out = (only == "favorites") and nil or only
-        else
-            draft.spine_face_out = sp
-        end
-    end
-    local function changed()
-        if on_change then on_change() end
-        if d and d.refresh then d:refresh() end
-    end
-    local function isOn(sp, k)
-        if k == "recent" then return sp.recent ~= nil end
-        if k == "collection" then return sp.collection ~= nil end
-        return sp[k] == true
-    end
-    local function pickCollection()
-        self:_pickFaceCollection(draft, function()
-            if on_change then on_change() end
-        end, function() end)
-    end
-    local function toggle(k, icon)
-        local sp = spec()
-        return { text = L[k], icon = icon, on = (not sp.all) and isOn(sp, k), callback = function()
-            local n = spec()
-            -- Switching the collection reason ON needs a name first.
-            if k == "collection" and not n.collection then return pickCollection() end
-            n.all = nil     -- a reason un-picks "All"
-            if k == "recent" then
-                n.recent = (n.recent == nil) and SS.FACE_RECENT_DEFAULT or nil
-            elseif k == "collection" then
-                n.collection = nil
-            else
-                n[k] = (not n[k]) or nil
-            end
-            save(n)
-            changed()
-        end }
-    end
-
-    local function page()
-        local sp = spec()
-        -- What the page is for, not what is ticked below it (maintainer).
-        local summary = _("Choose which books show their cover facing out on this shelf. The rest show their spines.")
-        local none = (not sp.all) and SS.faceOutEmpty(sp)
-        local blocks = {
-            -- Reading state first, the reasons most people answer with, in
-            -- the order the book's long-press menu sets them.
-            { type = "heading", text = _("Reading status") },
-            { type = "chips", items = { toggle("unread"), toggle("reading"),
-                toggle("on_hold"), toggle("finished") } },
-            -- The series reasons together: the same question asked of a
-            -- series started and one not.
-            { type = "heading", text = _("Series") },
-            { type = "chips", items = { toggle("first"), toggle("first_unread"), toggle("standalone") } },
-            { type = "heading", text = _("Other") },
-            { type = "chips", items = { toggle("favorites", Editor._favGlyph()),
-                toggle("recent"), toggle("collection") } },
-        }
-        if sp.recent and not sp.all then
-            -- How many count as recently added: a 20-book shelf and a
-            -- 2000-book one want different answers.
-            local items = {}
-            for _i, n in ipairs({ 1, 3, 5, 10, 20 }) do items[#items + 1] = { key = n, label = tostring(n) } end
-            blocks[#blocks + 1] = { type = "segmented", label = _("How many of the newest"), items = items,
-                active = sp.recent, on_pick = function(n)
-                    local x = spec(); x.recent = n; x.all = nil; save(x); changed()
-                end }
-        end
-        if sp.collection and not sp.all then
-            local name = sp.collection
-            -- Deleted or renamed since: say so, rather than a tick on a
-            -- shelf that faces nothing out.
-            local ok_rc, rc = pcall(require, "readcollection")
-            if ok_rc and rc and rc.coll and rc.coll[name] == nil then
-                name = T(_("%1 (not found)"), name)
-            end
-            blocks[#blocks + 1] = { type = "row", label = _("Collection"), value = name,
-                callback = pickCollection }
-        end
-        blocks[#blocks + 1] = { type = "heading", text = _("Whole shelf") }
-        blocks[#blocks + 1] = { type = "chips", items = {
-            { text = L.all, on = sp.all == true, callback = function()
-                draft.spine_face_out = "all"; changed() end },
-            { text = L.none, on = none, callback = function()
-                draft.spine_face_out = false; changed() end },
-        } }
-        return { strip = { { type = "summary", text = summary } }, blocks = blocks }
-    end
-    d = Editor._menu{
-        title  = _("Face out"),
-        page   = page,
-        anchor = _highAnchor(function() return d end),
-    }
-    return d
 end
 
 -- _coverTextRow(draft, on_change, close, reshow, bw) -> Shelf style's

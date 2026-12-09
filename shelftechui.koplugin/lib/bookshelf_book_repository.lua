@@ -1699,9 +1699,9 @@ function Repo.printedPageCount(fp)
     if type(fp) ~= "string" then return nil end
     local _p, _s, _r, pages, _n, src = Repo.readProgress(fp)
     if src == "stable" and pages then return pages end
-    local ok, SS = pcall(require, "lib/bookshelf_spine_shelf")
-    if ok and SS and SS.cachedProgress then
-        local pp, _s2, _k, psrc = SS.cachedProgress(fp)
+    local ok, Facts = pcall(require, "lib/bookshelf_book_facts_db")
+    if ok and Facts then
+        local pp, _s2, _k, psrc = Facts.cachedProgress(fp)
         if pp and PRINTED_TAGS[psrc] then return tonumber(pp) end
     end
     return pageCountFromFilename(fp)
@@ -1760,7 +1760,7 @@ end
 -- widths, which read the store directly, and nowhere else -- device report:
 -- "our page count scan worked for book spine width but doesn't populate the
 -- page_count token". Only the counts fit to show, though: a layout render is
--- a spine-width scale, not the book's length (SpineShelf.shownPages).
+-- a layout scale, not the book's length (Facts.shownPages).
 --
 -- Required lazily: the shelf module requires this one back, and a load-time
 -- pair would be a cycle. By the time anything asks for a page count both are
@@ -1768,12 +1768,9 @@ end
 -- entries that came FROM one, which a scanned count did not.
 local function _scannedPageCount(filepath)
     if not filepath then return nil end
-    local ok, SpineShelf = pcall(require, "lib/bookshelf_spine_shelf")
-    if not ok or type(SpineShelf) ~= "table"
-            or type(SpineShelf.shownPages) ~= "function" then
-        return nil
-    end
-    local ok2, pages = pcall(SpineShelf.shownPages, filepath)
+    local ok, Facts = pcall(require, "lib/bookshelf_book_facts_db")
+    if not ok or type(Facts) ~= "table" then return nil end
+    local ok2, pages = pcall(Facts.shownPages, filepath)
     return ok2 and tonumber(pages) or nil
 end
 
@@ -2903,9 +2900,8 @@ end
 Repo._PROG_SEP = "\31"   -- a field: this file is at Lua's 200-local limit
 function Repo._progressFacts(fp)
     local okF, Facts = pcall(require, "lib/bookshelf_book_facts_db")
-    local okS, SS = pcall(require, "lib/bookshelf_spine_shelf")
-    if not (okF and Facts and Facts.get and okS and SS and SS.sidecarMtime) then return nil end
-    local smt = SS.sidecarMtime(fp)
+    if not (okF and Facts and Facts.get) then return nil end
+    local smt = Facts.sidecarMtime(fp)
     local e = Facts.get(fp)
     if e and e.rp and e.rpm == smt then return Facts, smt, e.rp end
     return Facts, smt, nil
@@ -2942,7 +2938,7 @@ function Repo.readProgress(filepath)
     end
     -- page_src: which rung answered the page count -- "stable", "render",
     -- "store" or "filename". The sixth return; the spine's thickness needs
-    -- to know (issue 387, SpineShelf.thicknessPages).
+    -- to know (issue 387).
     local pct, status, rating, page_count, page_num, page_src
     -- What the sidecar said, kept in the book facts store with the sidecar's
     -- mtime (Repo._progressFromFacts): one stat while it is unchanged,
@@ -2996,17 +2992,15 @@ function Repo.readProgress(filepath)
         Repo._keepProgress(Facts, filepath, smt, pct, status, rating, page_count, page_src, page_num)
     end
     -- Bookshelf's own persisted page-count store: the bulk scanner's
-    -- answers for never-opened books (publisher page lists and Hardcover
-    -- links; never its headless renders, which only set spine widths --
-    -- see SpineShelf.shownPages), kept OUT of sidecars because creating one
+    -- answers for never-opened books (Facts.shownPages), kept OUT of sidecars because creating one
     -- marks a book as opened in stock KOReader. Served here so EVERY
     -- consumer of readProgress -- %pages, %bar{rel}, list lines, sort
-    -- keys -- sees them, not just spine widths. Above the filename guess:
+    -- keys -- sees them. Above the filename guess:
     -- a scanned count is real, the filename one is folklore.
     if not page_count then
-        local ok_ss, SS = pcall(require, "lib/bookshelf_spine_shelf")
-        if ok_ss and SS and SS.shownPages then
-            local pp = SS.shownPages(filepath)
+        local ok_f, Facts = pcall(require, "lib/bookshelf_book_facts_db")
+        if ok_f and Facts then
+            local pp = Facts.shownPages(filepath)
             if pp then
                 page_count = tonumber(pp)
                 if page_count then page_src = "store" end
@@ -4658,18 +4652,11 @@ function Repo.getAll(path, limit, offset, sort_priority, filter, opts)
         local hit_light_cache = Filter.isActive(filter) and _getLightMetaCache(home_lc, depth_lc) or nil
         local shapes_for_slice, total = _filterAllShapes(entry.shapes, filter, hit_light_cache)
         local out   = {}
-        local light = (opts and opts.light_only) or Repo.spine_light
+        local light = (opts and opts.light_only)
         local stop  = _hydrationStop(offset, limit, total, total, "getAll", light)
-        -- Light path, two callers: the letter-jump (opts.light_only, never
-        -- rendered) and the SPINE shelf (Repo.spine_light -- it renders
-        -- colour + text, never a cover; looks sample lazily by filepath).
+        -- Light path: the letter-jump (opts.light_only, never rendered).
         -- Book shapes only carry .fp, so a batched light-meta lookup
-        -- supplies the display/sort fields (title / author / series);
-        -- folder shapes already carry their label, plus a LIGHT first_book
-        -- so a wrapper folder can still stand as its book on the spine
-        -- shelf. Before this branch honoured spine_light, an all/folder
-        -- chip shown as spines paid a full _safeBuildBookMeta per record
-        -- AND the 512 hydrate clamp broke its pagination.
+        -- supplies the display/sort fields (title / author / series).
         if light then
             local light_cache = hit_light_cache or _getLightMetaCache(home_lc, depth_lc)
             for i = offset + 1, stop do
@@ -5058,7 +5045,7 @@ function Repo.getAll(path, limit, offset, sort_priority, filter, opts)
     local miss_light_cache = Filter.isActive(filter) and _getLightMetaCache(miss_lc_home, miss_lc_depth) or nil
     local shapes_for_slice, total = _filterAllShapes(shapes, filter, miss_light_cache)
     local out  = {}
-    local miss_light = (opts and opts.light_only) or Repo.spine_light
+    local miss_light = (opts and opts.light_only)
     local stop = _hydrationStop(offset, limit, total, total, "getAll", miss_light)
     -- Light path, same as the HIT branch above (letter-jump AND the spine
     -- shelf). It has to be here too: a light caller passes limit = 10000
@@ -5488,10 +5475,7 @@ function Repo.getTags(limit, offset, sort_priority_override, filter, opts)
     end
     for i = offset + 1, stop do
         local g = groups[i]
-        -- Spine shelf (Repo.spine_light): collections flatten into member
-        -- spines, so the front cover is never rendered -- skip the full
-        -- build like the _hydrateGroupShape spine branch does.
-        if not light_only and not Repo.spine_light
+        if not light_only
                 and g.books[1] and g.books[1].filepath then
             local fp = g.books[1].filepath
             local meta_opts
@@ -5569,25 +5553,6 @@ local function hydrateSeriesShape(shape, filter, light_only)
     local books = {}
     if light_only then
         for i = 1, #order do books[i] = { filepath = order[i] } end
-    elseif Repo.spine_light then
-        -- Spine shelf: series flatten into member spines, so the front cover
-        -- below is never rendered -- yet every series-chip fetch paid a full
-        -- buildBookMeta per series up to the 512 clamp (the clamp WARN on
-        -- every series open). Same cure as _hydrateGroupShape: COPIES of the
-        -- cached light meta (copies, because the spine plan bakes status onto
-        -- the records it renders and the shape cache has no strip protection).
-        local by_fp = {}
-        if meta then for _i, m in ipairs(meta) do by_fp[m.filepath] = m end end
-        for i = 1, #order do
-            local src = by_fp[order[i]]
-            if src then
-                local b = {}
-                for k, v in pairs(src) do b[k] = v end
-                books[i] = b
-            else
-                books[i] = { filepath = order[i] }
-            end
-        end
     else
         for i, fp in ipairs(order) do
             if i <= 1 then
@@ -5777,7 +5742,7 @@ local function _seriesReadout(group_shapes, standalone_shapes, filter,
     offset      = offset or 0
     _attachFlattenedCounts(out, sorted, offset)
     local stop  = _hydrationStop(offset, limit, total, 8, "getSeriesGroups",
-                                 light_only or Repo.spine_light)
+                                 light_only)
     for i = offset + 1, stop do
         local s = sorted[i]
         if s.standalone then
@@ -5792,13 +5757,6 @@ local function _seriesReadout(group_shapes, standalone_shapes, filter,
                 -- serves it (full build as the fallback for a book the batch
                 -- doesn't know).
                 local b
-                if Repo.spine_light then
-                    local light = Repo.lightMetaFor(s.filepath)
-                    if light then
-                        b = {}
-                        for k, v in pairs(light) do b[k] = v end
-                    end
-                end
                 b = b or Repo.buildBookMeta(s.filepath)
                 if b then out[#out + 1] = b end
             end
@@ -6223,28 +6181,6 @@ local function _hydrateGroupShape(shape, within_priority, filter, light_only)
     local books = {}
     if light_only then
         for i = 1, #order do books[i] = { filepath = order[i] } end
-    elseif Repo.spine_light then
-        -- Spine shelf: groups FLATTEN into member spines, so the front-book
-        -- cover the branch below decodes is never rendered -- yet every page
-        -- turn on an authors/genres chip paid a full buildBookMeta (BIM read
-        -- + cover decode) per group, up to the 512 clamp (device report:
-        -- paging the author shelf felt slow; the same disease getBySource's
-        -- spine_light branch cured for library chips). Serve COPIES of the
-        -- cached light meta instead: title/author/series fields are all the
-        -- spine plan reads, and it BAKES status onto the records it renders,
-        -- so handing out the cached shape's own books_meta references would
-        -- smear one render's baked status into the next fetch (the stale-
-        -- glyph lesson, e7559e6).
-        for i = 1, #order do
-            local src = meta and meta[i]
-            if src and src.filepath == order[i] then
-                local b = {}
-                for k, v in pairs(src) do b[k] = v end
-                books[i] = b
-            else
-                books[i] = { filepath = order[i] }
-            end
-        end
     else
         for i, fp in ipairs(order) do
             if i <= 1 then
@@ -6753,7 +6689,7 @@ function Repo.getAuthors(limit, offset, sort_priority_override, filter, opts)
     offset      = offset or 0
     _attachFlattenedCounts(out, sorted, offset)
     local stop  = _hydrationStop(offset, limit, total, 8, "getAuthors",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     for i = offset + 1, stop do
         out[#out + 1] = _hydrateGroupShape(sorted[i], within, filter, opts and opts.light_only)
     end
@@ -6766,9 +6702,7 @@ end
 --
 -- Light records carry no sidecar facts, so a sort on status, percent, rating
 -- or page count compares nil with nil and keeps the arrival order. Reads them
--- here, only when the sort actually asks. Shared by getBySource and
--- getFolderSections; the second lacked it and its spine shelves ignored
--- "Reading 1st" (#534).
+-- here, only when the sort actually asks.
 --
 -- Fast path: check .sdr existence with a single lfs.attributes() call BEFORE
 -- the much-heavier DocSettings:open(). Unread books have no sidecar, and
@@ -6824,179 +6758,6 @@ local function _prefetchSortProgress(recs, sort_priority, tag)
         tag or "", (_gettime() - _t0) * 1000, full_read, fast_skipped, #recs))
 end
 
--- ─── Home folders, as shelf sections ────────────────────────────────────────
---
--- The Home-folders source arranged the way the SPINE shelf reads a library:
--- the books in tree order, each TAGGED with the folder it lives in, so the
--- plan can badge each run of consecutive books that share a tag with the
--- folder's name. lib/bookshelf_folder_sections.lua holds the grouping rules
--- (tree order, the wrapper-folder fold) and is tested headless.
---
--- Books rather than sections are deliberately the items. The spine cursor
--- counts ITEMS and a page shows whole ones, so making a folder an item ties
--- pagination to section size: a folder with more books than fit a page could
--- never be shown past its first page, and the cursor would step over the
--- remainder (the "a group larger than a page can be advanced past" rule in
--- SpineShelf.plan, which series and authors survive only because a group that
--- big is rare). One item per book has no such ceiling, and a section running
--- across a page break simply repeats its badge on the next shelf.
---
--- This is NOT what getAll returns. getAll produces the tree view -- a folder
--- card you tap to descend -- which is right for the cover and list shelves,
--- where folder styles and drill-in live. Edge-on there is nothing to tap
--- into: the books already stand on the shelf, so a folder is a section label
--- rather than a destination.
---
--- Costs nothing the Home chip was not already paying: the walk is the cached
--- one every fetcher shares, and records come from the batched blob-free light
--- map, so a whole shelf costs no cover decode at all.
--- opts.root: the folder whose contents to section, when it is not the whole
--- library -- a folder drilled into, or a shelf sourced to one. Its books
--- spill out as labelled runs exactly as Home's do, never as a folder standing
--- on the shelf edge-on like a book (maintainer: "we can't show folders as
--- books"). Under the library root it reuses the library's own walk and
--- light-meta cache, so opening a folder costs no second pass over the disk;
--- a folder outside it is walked on its own.
-function Repo.getFolderSections(limit, offset, sort_priority_override, filter, opts)
-    local _t0 = _gettime()
-    local lib_root = _resolveLibraryRoot()
-    local root = (opts and opts.root) or lib_root
-    if not root then
-        logger.warn("[bookshelf] getFolderSections: home_dir not configured; refusing to walk")
-        return {}, 0
-    end
-    while #root > 1 and root:sub(-1) == "/" do root = root:sub(1, -2) end
-    local depth = BookshelfSettings.read("latest_walk_depth") or 3
-    local walk_root = root
-    if lib_root and root ~= lib_root then
-        local lr = lib_root
-        while #lr > 1 and lr:sub(-1) == "/" do lr = lr:sub(1, -2) end
-        if root:sub(1, #lr + 1) == lr .. "/" then walk_root = lr end
-    end
-    local walk = cachedWalk(walk_root, depth)
-    if walk_root ~= root then
-        local prefix, inside = root .. "/", {}
-        for i = 1, #walk do
-            local c = walk[i]
-            local fp = c and (c.fp or c)
-            if type(fp) == "string" and fp:sub(1, #prefix) == prefix then
-                inside[#inside + 1] = c
-            end
-        end
-        walk = inside
-    end
-    local FolderSections = require("lib/bookshelf_folder_sections")
-    local sections = FolderSections.group(walk, root)
-    -- KOReader's "folders and files mixed", which getAll honours for the
-    -- tree view by putting every folder before every file. The spine shelf
-    -- reads the same library through this producer instead, and it never
-    -- asked: sections come out in TREE order, which puts the root's own
-    -- loose books first because the walk starts there. With the setting off
-    -- and the chip sorted by date added, that showed the newest root book
-    -- ahead of everything and the first folder pages later -- the opposite
-    -- of what cover and list mode showed from the same settings (reported
-    -- on a Home shelf).
-    --
-    -- The sections ARE the folders here and the label-less one is the root's
-    -- loose files, so the partition is a single move: everything else keeps
-    -- its tree order, and a folder still stands with its own books.
-    local mixed = G_reader_settings
-                  and G_reader_settings:isTrue("collate_mixed") or false
-    if not mixed then
-        local folders, loose = {}, {}
-        for i = 1, #sections do
-            local s = sections[i]
-            if s.label then folders[#folders + 1] = s
-            else             loose[#loose + 1] = s end
-        end
-        if #loose > 0 and #folders > 0 then
-            sections = folders
-            for i = 1, #loose do sections[#sections + 1] = loose[i] end
-        end
-    end
-    -- The walk already statted every file, so carry mtime and size across:
-    -- a chip sorted by "Added" or by file size has something to compare on
-    -- without a second pass over the filesystem.
-    local stat = {}
-    for i = 1, #walk do
-        local c = walk[i]
-        if c and c.fp then stat[c.fp] = c end
-    end
-
-    -- The chip's own sort orders the books WITHIN a section. It deliberately
-    -- does not reorder the sections themselves: those stand in tree order so
-    -- a folder and everything under it stay together on the shelf, which is
-    -- the point of showing the structure at all.
-    local sp = sort_priority_override
-    if not sp or #sp == 0 then sp = Repo.getSortPriority("all") end
-    local light_cache = _getLightMetaCache(walk_root, depth)
-    -- History times for "Opened" / "Added or opened", the same enrichment
-    -- the predicate path gives its light records. Built only when asked.
-    local read_time
-    if sp then
-        for _i, lv in ipairs(sp) do
-            if lv.key == "last_opened" or lv.key == "added_or_opened" then
-                read_time = {}
-                for _j, entry in ipairs(getReadHistory().hist) do
-                    local t = entry.time or 0
-                    if t > (read_time[entry.file] or 0) then read_time[entry.file] = t end
-                end
-                break
-            end
-        end
-    end
-    local ordered = {}
-    for si = 1, #sections do
-        local s = sections[si]
-        local recs = {}
-        for i = 1, #s.fps do
-            local fp  = s.fps[i]
-            local rec = _lightMetaForFp(light_cache, fp) or { fp = fp, filepath = fp }
-            -- Immutable file facts, filled in where the light row has none.
-            -- Safe to write onto a shared record -- unlike render state,
-            -- which is why the window below hands out copies.
-            local c = stat[fp]
-            if c then
-                if not rec.date_added then rec.date_added = c.mtime or 0 end
-                if not rec.size then rec.size = c.size or 0 end
-            end
-            if read_time then rec._last_read = read_time[fp] or 0 end
-            recs[#recs + 1] = rec
-        end
-        if _filterIsActive(filter) then recs = _applyFilter(recs, filter) end
-        if #recs > 1 and sp and #sp > 0 then
-            _prefetchSortProgress(recs, sp, "getFolderSections")
-            local SortEngine = require("lib/bookshelf_sort_engine")
-            SortEngine.sort(recs, sp)
-        end
-        for i = 1, #recs do
-            ordered[#ordered + 1] = { rec = recs[i], section = s }
-        end
-    end
-
-    local total = #ordered
-    offset = offset or 0
-    local stop = _hydrationStop(offset, limit, total, 8, "getFolderSections",
-                                (opts and opts.light_only) or Repo.spine_light)
-    local out = {}
-    for i = offset + 1, stop do
-        local e = ordered[i]
-        -- A COPY per fetch. The spine plan BAKES status onto the records it
-        -- renders, and the light map is shared and memoised, so handing out
-        -- its own records smears one render's baked status into the next
-        -- fetch (the stale reading-glyph lesson, e7559e6).
-        local b = {}
-        for k, v in pairs(e.rec) do b[k] = v end
-        b.shelf_section      = e.section.label
-        b.shelf_section_path = e.section.path
-        out[#out + 1] = b
-    end
-    logger.dbg(string.format(
-        "[bookshelf perf] getFolderSections: %.0fms books=%d/%d sections=%d",
-        (_gettime() - _t0) * 1000, #out, total, #sections))
-    return out, total
-end
-
 function Repo.getGenres(limit, offset, sort_priority_override, filter, opts)
     local _t0 = _gettime()
     local home  = HomeDir.get() or "/"
@@ -7033,7 +6794,7 @@ function Repo.getGenres(limit, offset, sort_priority_override, filter, opts)
     offset      = offset or 0
     _attachFlattenedCounts(out, sorted, offset)
     local stop  = _hydrationStop(offset, limit, total, 8, "getGenres",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     for i = offset + 1, stop do
         out[#out + 1] = _hydrateGroupShape(sorted[i], within, filter, opts and opts.light_only)
     end
@@ -7489,7 +7250,7 @@ function Repo.getFormats(limit, offset, sort_priority_override, filter, opts)
     local out   = {}
     offset      = offset or 0
     local stop  = _hydrationStop(offset, limit, total, 8, "getFormats",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     for i = offset + 1, stop do
         out[#out + 1] = _hydrateGroupShape(sorted[i], within, filter, opts and opts.light_only)
     end
@@ -7534,7 +7295,7 @@ function Repo.getLanguages(limit, offset, sort_priority_override, filter, opts)
     offset      = offset or 0
     _attachFlattenedCounts(out, sorted, offset)
     local stop  = _hydrationStop(offset, limit, total, 8, "getLanguages",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     for i = offset + 1, stop do
         out[#out + 1] = _hydrateGroupShape(sorted[i], within, filter, opts and opts.light_only)
     end
@@ -7664,7 +7425,7 @@ function Repo.getRatings(limit, offset, sort_priority_override, filter, opts)
     local out   = {}
     offset      = offset or 0
     local stop  = _hydrationStop(offset, limit, total, 8, "getRatings",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     for i = offset + 1, stop do
         out[#out + 1] = _hydrateGroupShape(sorted[i], within, filter, opts and opts.light_only)
     end
@@ -8537,25 +8298,6 @@ function Repo.getBySource(source, filter, sort_priority, offset, limit, opts)
     -- getAll so chip-configured sort applies to both partitions.
     local has_status_filter = Filter.isActive(filter)
     local has_custom_sort   = sort_priority and #sort_priority > 0
-    -- Spine shelf, Home-folders source: sections instead of folder cards.
-    -- Edge-on there is nothing to tap into -- the books already stand on the
-    -- shelf -- so a folder becomes a badged run of its own books rather than
-    -- a single drillable spine. Cover and list keep getAll's tree view, where
-    -- folder styles and drill-in live. See Repo.getFolderSections.
-    --
-    -- A FOLDER source too (a folder drilled into from the cover view, or a
-    -- shelf pinned to one): it went to getAll, so its subfolders stood on the
-    -- spine shelf as book-like spines, which is what issue 420 reported.
-    -- Sectioned from that folder down instead.
-    if (kind == "all" or kind == "folder") and Repo.spine_light then
-        local sopts = opts
-        if kind == "folder" and source.id then
-            sopts = {}
-            for k, v in pairs(opts or {}) do sopts[k] = v end
-            sopts.root = source.id
-        end
-        return Repo.getFolderSections(limit, offset, sort_priority, filter, sopts)
-    end
     if not has_status_filter then
         if kind == "all"       then return Repo.getAll(nil, limit, offset, sort_priority, nil, opts)       end
         if kind == "folder"    then return Repo.getAll(source.id, limit, offset, sort_priority, nil, opts) end
@@ -8598,14 +8340,9 @@ function Repo.getBySource(source, filter, sort_priority, offset, limit, opts)
         local total = #cached_paths
         local from  = (offset or 0) + 1
         local to    = _hydrationStop(offset or 0, limit, total, total, "getBySource",
-                                     (opts and opts.light_only) or Repo.spine_light)
+                                     (opts and opts.light_only))
         local page  = {}
-        -- Repo.spine_light: the spine shelf renders colour + text, never a
-        -- cover, so its pages hydrate from the batched light metadata (one
-        -- SELECT) instead of a full _safeBuildBookMeta per record -- which
-        -- measured ~20ms/record on device flash, i.e. the whole of a slow
-        -- page turn on a 'library' chip.
-        if (opts and opts.light_only) or Repo.spine_light then
+        if (opts and opts.light_only) then
             -- Letter-jump path: the caller only reads sort-key fields
             -- (title / author / series) to locate a page boundary and never
             -- renders these records, so skip the heavy _safeBuildBookMeta
@@ -9029,10 +8766,10 @@ function Repo.getBySource(source, filter, sort_priority, offset, limit, opts)
     local total = #paths
     local from  = (offset or 0) + 1
     local to    = _hydrationStop(offset or 0, limit, total, total, "getBySource",
-                                 (opts and opts.light_only) or Repo.spine_light)
+                                 (opts and opts.light_only))
     local page  = {}
     -- See the HIT slice above: spine pages serve light records.
-    if (opts and opts.light_only) or Repo.spine_light then
+    if (opts and opts.light_only) then
         -- Letter-jump path: the sorted light candidates already carry the
         -- sort-key fields the caller needs, so hand back that slice directly
         -- rather than re-hydrating full records (covers etc.) it won't use.

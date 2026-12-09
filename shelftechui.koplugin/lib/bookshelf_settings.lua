@@ -1980,10 +1980,7 @@ function Settings:_pickColor(raw_key, field, default_pct, title,
         -- while the picker is open (one write as it closes, not ~130 ms a
         -- tap on a PW5) and the shelf rebuilt once, 0.35 s after the last
         -- tap, not per tap (perf review 2026-10-31). Not when something
-        -- else is holding the writes already (the Theme library).
-        local ok_o, Orn = pcall(require, "lib/bookshelf_ornaments")
-        local own_defer = ok_o and Orn and Orn.beginDeferred and not Orn._defer
-        if own_defer then Orn.beginDeferred() end
+        -- else is holding the writes already.
         local now_refresh, pending = refresh, false
         local function fire()
             pending = false
@@ -1997,7 +1994,6 @@ function Settings:_pickColor(raw_key, field, default_pct, title,
         local function onClosed()
             UIManager:unschedule(fire)
             if pending then fire() end
-            if own_defer then Orn.endDeferred() end
         end
         -- title: the picker's title.
         -- wood.on_done: once, when the dialog closes; the caller's menu is
@@ -2943,39 +2939,6 @@ function Settings:_performanceSubItems()
     local Screen = require("device").screen
     local items = {
         {
-            -- The shelf's depth is a band per column per slot, and it now
-            -- paints on a plain background as well as over a picture, so a
-            -- device with a slow blitter meets it on shelves that used to be
-            -- exempt. Off means flat spines, which is what every plain shelf
-            -- looked like before.
-            text = _("Disable spine mode shadows"),
-            help_text = _("Spine shelves paint a recess behind the books and "
-                .. "a shadow either side of each spine, which is what makes "
-                .. "the shelf look deep. Turn this off if drawing it is slow "
-                .. "on your device; the books then sit flat on the shelf."),
-            checked_func = function()
-                return BookshelfSettings.read("spine_no_shadows", false) == true
-            end,
-            keep_menu_open = true,
-            callback = function(touchmenu_instance)
-                local off = BookshelfSettings.read("spine_no_shadows", false) == true
-                BookshelfSettings.save("spine_no_shadows", not off)
-                -- The depth is built into the shelf PLAN (the recess is a
-                -- row-level widget, not part of a book's cached render), so
-                -- the plan is what has to go. invalidateRender is no help
-                -- here: with no filepath it returns immediately.
-                pcall(function()
-                    local SpineShelf = require("lib/bookshelf_spine_shelf")
-                    if SpineShelf.dropPlanCache then SpineShelf.dropPlanCache() end
-                end)
-                -- And the shelf on screen has to be rebuilt from it, or the
-                -- flip shows nothing until something else rebuilds it.
-                if self._bw and self._bw._rebuild then self._bw:_rebuild() end
-                UIManager:setDirty("all", "ui")
-                if touchmenu_instance then touchmenu_instance:updateItems() end
-            end,
-        },
-        {
             text = _("Instant book close (beta)"),
             help_text = _("Show home immediately when leaving a "
                 .. "book. The book finishes closing at the next quiet "
@@ -3066,9 +3029,6 @@ function Settings:_performanceSubItems()
             callback = function()
                 local ScaledCoverCache = require("lib/bookshelf_scaled_cover_cache")
                 ScaledCoverCache:clear()
-                -- Spine colours are sampled from the covers and saved, so a
-                -- fresh cover needs a fresh colour too (issue 537).
-                pcall(function() require("lib/bookshelf_spine_shelf").forgetLooks() end)
                 if self._bw and self._bw._rebuild then
                     self._bw:_rebuild()
                     UIManager:setDirty("all", "ui")
@@ -3387,7 +3347,7 @@ function Settings:_librarySubItems()
         },
         {
             text      = _("Extract page counts\xE2\x80\xA6"),
-            help_text = _("Find page counts for your books, so spines, page"
+            help_text = _("Find page counts for your books, so page"
                 .. " count badges and tokens reflect their length. Publisher page numbers and Hardcover editions"
                 .. " are used where a book has them; the rest are rendered in"
                 .. " the background at your reading settings, which can take a"
@@ -3501,31 +3461,6 @@ function Settings:_librarySubItems()
                     row(_("First Last"),   "first_last"),
                     row(_("Last, First"),  "last_first"),
                 }
-            end,
-        },
-        -- How a spine's title runs, and what the footer counts. Both are
-        -- library-wide display rules, so they sit with the other ones here
-        -- rather than in the shelf style dialog, which pins per shelf.
-        self:_choiceRow{
-            label   = _("Spine text direction"),
-            help    = _("Which way a title runs down a spine. British and "
-                .. "American books are printed to read downwards; Continental "
-                .. "European printing runs the other way. Spines only."),
-            key     = "spine_text_direction",
-            default = "top_down",
-            options = {
-                { value = "top_down",  label = function() return _("Top to bottom") end },
-                { value = "bottom_up", label = function() return _("Bottom to top") end },
-            },
-            on_change = function()
-                -- The direction is baked into each cached spine render, and
-                -- the key knows it, so a rebuild is all that is needed: the
-                -- old bitmaps stay cached under their own key and the new
-                -- ones are drawn beside them.
-                if self._bw and self._bw._rebuild then
-                    self._bw:_rebuild()
-                    UIManager:setDirty(self._bw, "ui")
-                end
             end,
         },
         {

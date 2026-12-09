@@ -56,8 +56,9 @@ local function plugins()
         local mod = ui and ui[p.key]
         local path = mod and type(mod.path) == "string" and mod.path or ""
         local dir = path:match("([^/]+)%.koplugin/?$")
-        -- (not ShelfTechUI, nor the parts of it KOReader sees as plugins)
-        if not path:find("shelftechui.koplugin", 1, true) and p.key ~= "shelftechui" then
+        -- (plugins only, from their folders: not a book's own modules, nor
+        -- ShelfTechUI and the parts of it KOReader sees as plugins)
+        if dir and dir ~= "shelftechui" and not path:find("shelftechui.koplugin", 1, true) then
             p.yours = not BUNDLED[dir or p.key]
             out[#out + 1] = p
         end
@@ -146,7 +147,7 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             local cols = W > H and 6 or 4
             local gap = S(10)
             local tw = math.floor((w - (cols - 1) * gap) / cols)
-            local th = S(122)
+            local th = S(112)
             local rows = math.max(1, math.floor((foot - S(16) - (y + S(40) + S(14))) / (th + gap)))
             local per = rows * cols
             local pages = math.max(1, math.ceil(#list / per))

@@ -262,11 +262,6 @@ function M.flushForeground()
     -- Custom cover images are boosted in ImageSource's own cache.
     local ok_i, I = pcall(require, "lib/bookshelf_image_source")
     if ok_i and I and I.invalidateCache then pcall(I.invalidateCache) end
-    local ok_o, O = pcall(require, "lib/bookshelf_ornaments")
-    if ok_o and O and O.dropRenders then pcall(O.dropRenders) end
-    -- Spine layouts carry each spine's fill (their renders are keyed on it).
-    local ok_s, SpineShelf = pcall(require, "lib/bookshelf_spine_shelf")
-    if ok_s and SpineShelf and SpineShelf.dropPlanCache then pcall(SpineShelf.dropPlanCache) end
 end
 
 return M

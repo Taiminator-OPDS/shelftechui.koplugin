@@ -7,7 +7,6 @@
 --   filter        table — { status? = "unread"|"reading"|"on_hold"|"finished" }
 --   sort_priority list of { key, reverse } — driven through bookshelf_sort_engine
 --   enabled       bool — when false, hidden from the chip strip
---   book_binding  "paperback"|nil — physical books; nil keeps Hardcover
 --
 -- Built-in defaults match the v1.1 chip set so existing users see no change
 -- after migration. The legacy `bookshelf_chips_disabled` setting (set of chip
@@ -42,28 +41,15 @@ local LEGACY_KEY  = "chips_disabled"
 -- below -- the enabled flags here only affect first-launch installs.
 function TabModel.BUILTINS()
     return {
-        -- HOME ships as a spine shelf, newest added or opened first (so a
-        -- book picked up again comes back to the front, maintainer), with
-        -- ornaments on.
-        -- These are the maintainer's own settings, adopted as defaults for the
-        -- sake of the first launch: a grid of covers sorted by FILENAME is
-        -- what the shelf could do on day one, not what it is for. Newest-first
-        -- puts a book the reader recognises at the front, spines show what the
-        -- feature actually looks like, and Always guarantees a piece stands on
-        -- the shelf rather than leaving it to a roll a one-row shelf can lose
-        -- for ever (see bookshelf_ornaments' frequency stops).
-        --
-        -- Every one of these is a normal pin the reader can change; none of
-        -- them is a new kind of setting.
+        -- HOME ships newest added or opened first (so a book picked up
+        -- again comes back to the front, maintainer).
         -- Flattened: a Calibre library keeps each book in its author's folder,
         -- and Home with folders opened on a shelf of author folder names
         -- (maintainer, from readers asking on Reddit).
         { id = "all",       label = tr("Home"),       source = { kind = "library"   },
           filter = {}, sort_priority = { { key = "added_or_opened", reverse = true } },
-          view_mode = "spines", ornament_frequency = 2,
-          spine_face_out = { favorites = true, reading = true, recent = 5 },
           enabled = true  },
-        -- RECENT ships as a LIST. Same reasoning as Home's spines: a shelf of
+        -- RECENT ships as a LIST: a shelf of
         -- books you are part-way through is about titles and progress, not
         -- cover art you have already looked at, and the list is the view that
         -- shows both. Row density is deliberately NOT pinned -- nil means the
@@ -86,7 +72,7 @@ function TabModel.BUILTINS()
         { id = "authors",   label = tr("Authors"),    source = { kind = "authors"   },
           filter = {}, sort_priority = { { key = "author_surname", reverse = false } }, enabled = false },
         -- GENRES ships ON and Favourites OFF. Both are the maintainer's own
-        -- arrangement, adopted for the same reason as Home's spines and
+        -- arrangement, adopted for the same reason as Home's sort and
         -- Series' collage: a first launch should show what the shelf is for.
         -- Genres is the one that demonstrates stacks, and a favourites shelf
         -- is empty until the reader has starred something, so it opens on
@@ -139,7 +125,7 @@ function TabModel.DEFAULTS()
           sort_priority = { { key = "percent_read", reverse = true }, { key = "last_opened", reverse = true },
                             { key = "filename", reverse = false } },
           view_mode = "auto", view_level2 = "covers", group_display = "stack", series_boxes = true,
-          cover_text = "title", spine_face_out = { favorites = true, reading = true }, enabled = true },
+          cover_text = "title", enabled = true },
         { id = "genres", label = "\u{F02D} " .. tr("Finished"), source = finished,
           filter = { statuses = { finished = true } },
           sort_priority = { { key = "title", reverse = false } },
@@ -281,7 +267,7 @@ end
 -- A shelf whose source is { kind = "shelves" } holds other shelves. Each one
 -- is an ordinary tab record in the same flat list, with `parent` naming the
 -- shelf it sits in -- so every per-shelf setting (style, filters, sort, rows,
--- theme, ornaments) works on it unchanged, keyed by its id like any other.
+-- theme) works on it unchanged, keyed by its id like any other.
 -- A sub-shelf can itself hold shelves, to any depth. Order among siblings is
 -- their order in the list.
 TabModel.SHELVES_KIND = "shelves"

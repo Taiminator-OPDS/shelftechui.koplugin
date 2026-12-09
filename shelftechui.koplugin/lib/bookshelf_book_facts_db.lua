@@ -377,35 +377,6 @@ function M.clearPageCounts()
 end
 
 -- clearLooks() -> number of books cleared
--- Forget every sampled spine colour, so each spine samples its cover again on
--- its next paint. Counts and status stay, like clearPageCounts keeps the
--- looks. Issue 537: a reader's spines were saved grey while their covers were
--- in colour, and a look is otherwise only dropped one book at a time.
-function M.clearLooks()
-    M.flush()
-    local n = with(function(db)
-        local st = db:prepare("SELECT COUNT(*) FROM book_facts WHERE r IS NOT NULL")
-        st:reset()
-        local row = st:step()
-        local count = row and tonumber(row[1]) or 0
-        db:exec("UPDATE book_facts SET r=NULL, g=NULL, b=NULL, aspect=NULL WHERE r IS NOT NULL;")
-        return count
-    end, 0)
-    for _fp, e in pairs(_memo) do
-        if type(e) == "table" then e.r, e.g, e.b, e.a = nil, nil, nil, nil end
-    end
-    return n
-end
-
-function M.countRows()
-    return with(function(db)
-        local st = db:prepare("SELECT COUNT(*) FROM book_facts")
-        st:reset()
-        local row = st:step()
-        return row and tonumber(row[1]) or 0
-    end, 0)
-end
-
 -- countPageCounts() -> how many books carry a scanned count, for the caller
 -- that wants to say "clear 431 page counts?" before doing it.
 function M.countPageCounts()
@@ -418,23 +389,59 @@ function M.countPageCounts()
     end, 0)
 end
 
--- migrateFrom(legacy) -> number of books taken across
--- `legacy` is the old spine_looks table: filepath -> {r,g,b,a,p,s,sk,m}. The
--- caller writes and flushes THIS store before clearing the old key, so an
--- interrupted migration costs nothing and simply runs again.
-function M.migrateFrom(legacy)
-    if type(legacy) ~= "table" then return 0 end
-    local n = 0
-    for fp, e in pairs(legacy) do
-        if type(fp) == "string" and type(e) == "table" then
-            M.put(fp, { p = tonumber(e.p), psrc = e.psrc,
-                        r = tonumber(e.r), g = tonumber(e.g), b = tonumber(e.b),
-                        a = tonumber(e.a), s = e.s,
-                        sk = e.sk == true or nil, m = tonumber(e.m) })
-            n = n + 1
+-- ── page counts ─────────────────────────────────────────────────────────────
+-- The page-count scan's answers for never-opened books, kept here and NOT in
+-- a sidecar (creating one marks a book as opened). Each entry's tag says where
+-- the count came from:
+--   "print"    a publisher page list or Hardcover edition (printed pages)
+--   "calibre"  a Calibre custom column (issue 405), such as #pages
+--   "filename" a p(N) marker in the file name
+--   "user"     the scan's render at the reader's own layout
+--   "layout", "scan"  older scans' renders, not shown (3-4x short)
+--   "stable", "render"  what a sidecar said
+local SHOWN_TAGS = { print = true, user = true, calibre = true, filename = true,
+                     stable = true, render = true }
+M.SCAN_TAGS = { print = true, user = true, calibre = true, filename = true,
+                layout = true, scan = true }
+
+-- sidecarMtime(fp) -> the book's sidecar's mtime, or 0 for none.
+function M.sidecarMtime(fp)
+    local ok, m = pcall(function()
+        local sf = require("docsettings"):findSidecarFile(fp)
+        if not sf then return 0 end
+        return require("libs/libkoreader-lfs").attributes(sf, "modification") or 0
+    end)
+    return ok and (m or 0) or 0
+end
+
+local _validated = {}
+-- cachedProgress(fp) -> pages, status, status_known, tag, opened
+function M.cachedProgress(fp)
+    local e = fp and M.get(fp)
+    if not e then return nil, nil, false end
+    if e.sk and not _validated[fp] then
+        _validated[fp] = true
+        if M.sidecarMtime(fp) ~= (e.m or 0) then
+            -- the sidecar moved under us: its read state goes, a scanned
+            -- count stays
+            M.put(fp, { s = false, sk = false, m = false })
+            if e.psrc == "render" or e.psrc == "stable" then return nil, nil, false end
+            return e.p, nil, false, e.psrc, false
         end
     end
-    return n
+    return e.p, e.s, e.sk == true, e.psrc, (tonumber(e.m) or 0) > 0
+end
+
+-- persistPages(fp, pages, tag): a page-count scan's answer.
+function M.persistPages(fp, pages, src)
+    if fp and pages then M.put(fp, { p = pages, psrc = src }) end
+end
+
+-- shownPages(fp) -> the stored count when it is one to show, else nil.
+function M.shownPages(fp)
+    local pp, _s, _k, psrc = M.cachedProgress(fp)
+    if pp and SHOWN_TAGS[psrc] then return pp end
+    return nil
 end
 
 return M

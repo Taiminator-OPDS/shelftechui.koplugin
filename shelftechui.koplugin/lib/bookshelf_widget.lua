@@ -253,11 +253,6 @@ function BookshelfWidget:init()
         if not ((src and (id == nil or src.kind == id)) or self:_shelvesHoldSource(id)) then return end
         UIManager:nextTick(function()
             if self._closed then return end
-            -- Spines view keeps its whole-list fetch for 30 s, keyed on the
-            -- chip and drill tip, neither of which a source's new records
-            -- change (issue 511). Expire it rather than drop it: a refetch
-            -- that brings back the same list keeps its ornament deal.
-            if self._spine_fetch_cache then self._spine_fetch_cache.at = 0 end
             self:_rebuild(); UIManager:setDirty(self, "ui")
         end)
     end)
@@ -270,18 +265,9 @@ function BookshelfWidget:init()
     self.height = Screen:getHeight()
     self.dimen  = Geom:new{ w = self.width, h = self.height }
     -- Per-book invalidation from the repo (status edits, history removal,
-    -- cover changes) must reach the spine shelf's own caches -- the
-    -- persisted status behind the glyphs, the hydration answers, the
-    -- rendered pixels, and the cached page fetch. Without this a book
-    -- marked unopened kept its reading glyph on the spine.
+    -- cover changes).
     local bw = self
     Repo.on_book_invalidated = function(fp)
-        pcall(function()
-            require("lib/bookshelf_spine_shelf").invalidateBook(fp)
-        end)
-        -- Expired, not dropped: the list is the same, so the refetch keeps
-        -- where each page starts in the ornament deck (_spineCachedFetch).
-        bw:_expireSpineFetch()
         -- The extraction kickoff memo holds "this book's BIM row is
         -- complete" verdicts; a metadata edit / cover change can make
         -- that stale for this book.
@@ -966,7 +952,6 @@ function BookshelfWidget:_afterChipEdit(info)
     -- how its pages break. Not for Shelf order (info without fetch_changed):
     -- the shelf's books and pages are as they were; only the bar moved.
     if not info or info.fetch_changed or info.source_changed then
-        self._spine_fetch_cache = nil
         self._series_group_cache = nil
     end
     self:_rebuild()
@@ -995,29 +980,14 @@ function BookshelfWidget:_syncShelfTheme()
     return changed
 end
 
--- _ornScanWindow(): hold the ornament scan's window (Ornaments.allowRecent)
--- open for this synchronous rebuild or page turn, closing it on the next
--- tick. The plan, the theme's pool and the deck each reach listAll(), and
--- outside the window every call lists each pack's folder again (PW5: ~230 ms
--- of a shelf switch). Only once the ornaments module is loaded.
-function BookshelfWidget:_ornScanWindow()
-    local Orn = package.loaded["lib/bookshelf_ornaments"]
-    if not (Orn and Orn.allowRecent) then return end
-    if Orn.allowRecent(true) then return end    -- already held by an outer call
-    UIManager:nextTick(function() Orn.allowRecent(false) end)
-end
-
 function BookshelfWidget:_rebuild()
-    self:_ornScanWindow()
     self:_syncShelfTheme()
     -- The night state this tree is baked for, and so no night rebuild is
     -- pending any more (see _followScreenNight).
     self._built_night = Screen.night_mode and true or false
     self._night_rebuild_pending = nil
     self._ground_memo = nil
-    pcall(function() require("lib/bookshelf_spine_shelf").dropPlanCache() end)
-    -- FIRST, before anything is built. Both the spine renderer and the list
-    -- row are opaque-by-default and read a MODULE-LEVEL flag at build time, so
+    -- FIRST, before anything is built. The list row is opaque-by-default and read a MODULE-LEVEL flag at build time, so
     -- a flag set later in this function is set too late to matter: the rows
     -- were already made. That is exactly what shipped for one build -- list
     -- cards came up white and only went transparent once pagination rebuilt
@@ -1027,9 +997,6 @@ function BookshelfWidget:_rebuild()
     -- later call for the actual paint costs a table lookup.
     do
         local on = self:groundIsPainted()
-        pcall(function()
-            require("lib/bookshelf_spine_shelf").setHasWallpaper(on)
-        end)
         pcall(function()
             local LR = require("lib/bookshelf_list_row")
             -- A row paints its own paper and ink, and both have to follow the
@@ -1050,23 +1017,9 @@ function BookshelfWidget:_rebuild()
             end
             -- And whether there is a ground under us at all. A row that keeps
             -- painting its own card over the scrim leaves the picture showing
-            -- only between rows; told here, with the spine renderer, because
-            -- both read the flag at build time.
+            -- only between rows; told here, because it reads the flag at
+            -- build time.
             if LR.setOverGround then LR.setOverGround(on) end
-        end)
-        -- How many ornaments THIS shelf wants. A chip may pin its own; the
-        -- resolver falls back to the library setting, and the frequency is
-        -- read when the shelf plan is built, so it has to be pushed before
-        -- anything is.
-        pcall(function()
-            local Orn = require("lib/bookshelf_ornaments")
-            -- The chip's OWN number, with no library fallback: there is no
-            -- library-wide frequency, by design (see the key's declaration in
-            -- bookshelf_ornaments). Absent, the module's own default stands.
-            if Orn.setChipFrequency then
-                local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-                Orn.setChipFrequency(tab and tab[Orn.FREQ_SETTING])
-            end
         end)
         -- What "behind" IS, for the three painters that put real pixels back.
         -- nil when the shelf is plain paper, which is what keeps their
@@ -1084,7 +1037,7 @@ function BookshelfWidget:_rebuild()
     self._list_geom_memo = nil
     -- Before anything is sized: a collapsed list or spine shelf's hero is the
     -- cover grid's, and that depends on the grid's label note for this set.
-    if not self._expanded and (self:_isListMode() or self:_isSpineMode()) then
+    if not self._expanded and self:_isListMode() then
         self:_ensureGridLabels()
     end
     -- FIRST LIST RENDER: take up the slack once, before anything is built.
@@ -1144,7 +1097,6 @@ function BookshelfWidget:_rebuild()
             -- list it already had -- in the old order -- and the shelf only
             -- caught up once the TTL lapsed. Cover and list mode refetch per
             -- page, which is why only spine mode looked stuck.
-            self._spine_fetch_cache = nil
             self._series_group_cache = nil
         end
         self._last_collate_mixed = current_mixed
@@ -1517,7 +1469,7 @@ function BookshelfWidget:_rebuild()
         -- _nShelves already spent it choosing HOW MANY collapsed-height rows
         -- fill the expanded band, so the even split lands each row close to
         -- its collapsed size.
-        if not self:_isSpineMode() and shelf_h > capped_shelf_h then
+        if shelf_h > capped_shelf_h then
             shelf_h = capped_shelf_h
         end
         -- List rows are a fixed height decided by the column set, not by the
@@ -1553,8 +1505,6 @@ function BookshelfWidget:_rebuild()
         if self:_isListMode() then
             shelf_h = self:_listRowHeight()
             hero_h  = self:_listCollapsedHeroHeight(hide_chip_bar)
-        elseif self:_isSpineMode() then
-            shelf_h, hero_h = self:_collapsedSpineSplit(hide_chip_bar, n_shelves)
         else
             shelf_h, hero_h =
                 self:_collapsedGridSplit(hide_chip_bar, n_shelves, slot_h_natural)
@@ -1947,9 +1897,6 @@ function BookshelfWidget:_rebuild()
                                                      VIEW_SIZE) then
         all_items   = self._draft_items_cache.all_items
         _total_hint = self._draft_items_cache.total_hint
-    elseif self:_isSpineMode() then
-        all_items, _total_hint = self:_spineCachedFetch(MAX_FETCH)
-        self._draft_items_cache = { all_items = all_items, total_hint = _total_hint }
     else
         all_items, _total_hint = self:_fetchChipItems(MAX_FETCH)
         all_items = all_items or {}
@@ -1962,7 +1909,7 @@ function BookshelfWidget:_rebuild()
     -- folders, or of books arriving in one), size the rows again. Once: the
     -- second pass reads the note it just wrote, so it cannot disagree with
     -- itself, and the guard keeps a changing fetch from looping.
-    if not self:_isListMode() and not self:_isSpineMode() then
+    if not self:_isListMode() then
         local draws = self:_noteGridLabels(all_items, _total_hint ~= nil)
         if draws ~= grid_labels_assumed and not self._grid_labels_retry then
             self._grid_labels_retry = true
@@ -2346,11 +2293,8 @@ function BookshelfWidget:_rebuild()
     -- so everything downstream (the vgroup splice, the slack absorber, the
     -- cover-dim readback, _swapShelvesInPlace's in-place swap) is mode-agnostic.
     local rows
-    self._spine_badges = nil
     if self:_isListMode() then
         rows = self:_buildListRows(items, content_w, shelf_h, book_gap, n_shelves)
-    elseif self:_isSpineMode() then
-        rows = self:_buildSpineRows(items, content_w, shelf_h, book_gap, n_shelves)
     else
         rows = self:_buildShelfRows(items, content_w, shelf_h, book_gap, n_shelves)
     end
@@ -2378,29 +2322,8 @@ function BookshelfWidget:_rebuild()
         local ListGeom = require("lib/bookshelf_list_geom")
         local ListRow  = require("lib/bookshelf_list_row")
         slot_w, slot_h = ListGeom.thumbSize(shelf_h, ListRow.RING)
-    elseif self:_isSpineMode() then
-        -- Spine mode paints covers only for face-out favourites, at spine
-        -- height; extraction still supplies titles/aspect for everyone, so
-        -- size any cover it pulls at that face-out footprint rather than
-        -- the n_cols grid slot (n_cols doesn't describe this layout).
-        slot_h = shelf_h
-        slot_w = math.floor(shelf_h / 1.5)
     end
     self:_kickOffMissingMetaExtraction(items, slot_w, slot_h, hero_cover_w, hero_cover_h)
-    if self:_isSpineMode() then
-        -- The slot renders run inside the NEXT paint pass; drain their
-        -- counters right after it so the cost is attributable.
-        UIManager:nextTick(function()
-            local ok_ss, SS = pcall(require, "lib/bookshelf_spine_shelf")
-            if ok_ss and SS and SS.drainRenderStats then
-                local n, ms = SS.drainRenderStats()
-                if n > 0 then
-                    logger.dbg(string.format(
-                        "[bookshelf perf] spine paint: renders=%d %.0fms", n, ms))
-                end
-            end
-        end)
-    end
 
     -- ── Assemble ──────────────────────────────────────────────────────────────
     -- Page background = pure white (e-ink unprinted paper). The defensive
@@ -2514,13 +2437,6 @@ function BookshelfWidget:_rebuild()
         -- had trimmed the last gap under it (maintainer: "at least 1px
         -- separation"). A little air on top of the drop.
         local last_min = 0
-        if self:_isSpineMode() then
-            local ok_ss, SpineShelf = pcall(require, "lib/bookshelf_spine_shelf")
-            if ok_ss and SpineShelf.badgeDrop then
-                local ok_d, drop = pcall(SpineShelf.badgeDrop, shelf_h)
-                last_min = (ok_d and drop or 0) + Space.padding.small
-            end
-        end
         local s = GridMargins.split{
             pad = row_gap, top_base = top_base, n_rows = n_shelves,
             top_bleed = top_panel_bleed, foot_offset = foot_offset,
@@ -2590,7 +2506,6 @@ function BookshelfWidget:_rebuild()
 
     local shelf_first_idx = #inner_vgroup + 1
     local list_rows = self:_isListMode()
-    self:_hangUnder(rows, shelf_h + grid_between, hang_top_gap)
     local ListRow   = list_rows and require("lib/bookshelf_list_row") or nil
     for r = 1, n_shelves do
         inner_vgroup[#inner_vgroup + 1] = rows[r]
@@ -2720,12 +2635,6 @@ function BookshelfWidget:_rebuild()
         -- is followed by exactly one gap widget (a VerticalSpan, or the
         -- hairline divider in list mode), so subsequent rows live at +2.
         shelf_top_idx        = shelf_first_idx,
-        -- Row top to row top, for pieces that hang from the shelf above
-        -- (_hangUnder), which a swap in place has to place again.
-        row_pitch            = shelf_h + grid_between,
-        -- ...and the gap above row 1 its pieces hang from (the top panel's
-        -- bottom), which the page-turn refresh has to reach.
-        hang_top_gap         = hang_top_gap,
         shelf_bottom_idx     = shelf_first_idx + 2 * (n_shelves - 1),
         footer_overlap_idx   = footer_idx,
         -- Screen-y where the shelf rows begin (pre_rows_h includes the
@@ -2771,22 +2680,6 @@ function BookshelfWidget:_rebuild()
             overlap_group[#overlap_group + 1] = a
         end
     end
-    -- Section badges paint LAST of all, over the rows and over the footer.
-    -- A badge hangs below its plank by design (a shop's shelf-edge label
-    -- hangs in front of the books), and at a large UI size it hangs further
-    -- than the inter-row gap -- painted in row order the next row's books
-    -- and the footer cut it off. Reads the list at paint time so an in-place
-    -- shelf swap cannot leave it painting badges from rows that are gone.
-    do
-        local bw = self
-        overlap_group[#overlap_group + 1] =
-            require("lib/bookshelf_spine_shelf").badgeOverlay(
-                function() return bw._spine_badges end, self.width, self.height,
-                -- A sub-shelf's run badge opens that shelf; a long-press
-                -- edits it.
-                function(id) bw:_enterSubShelf(id) end,
-                function(id) bw:_editSubShelf(id) end)
-    end
     self[1] = overlap_group
     local _perf_t4 = _gettime()
     logger.dbg(string.format("[bookshelf perf] _rebuild: assemble=%.0fms",
@@ -2822,8 +2715,7 @@ function BookshelfWidget:_rebuild()
         if Repo.drainBuildStats then
             _rb_builds, _rb_builds_ms, _rb_covers = Repo.drainBuildStats()
         end
-        local mode = self:_isSpineMode() and "spines"
-                     or (self:_isListMode() and "list" or "covers")
+        local mode = self:_isListMode() and "list" or "covers"
         logger.dbg(string.format(
             "[bookshelf perf] shelf open: total=%.0fms (hero=%.0f fetch=%.0f"
             .. " shelves=%.0f assemble=%.0f builds=%d/%.0fms covers=%d)"
@@ -3428,14 +3320,7 @@ function BookshelfWidget:_pollExtraction()
         -- title, which for an OPDS download ("Author - Title") put the
         -- author on the spine with authors off (GitHub issue 477), and the
         -- grey default look. Drop them for the books now ready, as a
-        -- metadata edit does (_refreshSpineSlotInPlace).
-        if self:_isSpineMode() then
-            local SpineShelf = require("lib/bookshelf_spine_shelf")
-            if SpineShelf.invalidateBook then
-                for fp in pairs(ready_paths) do SpineShelf.invalidateBook(fp) end
-            end
-            self:_expireSpineFetch()
-        end
+        -- metadata edit does.
         -- Their light records were built with no BIM row: take the rows now.
         if Repo.lightMetaReady then pcall(Repo.lightMetaReady, ready_paths) end
         -- _swapShelvesInPlace re-fetches Book records (which re-query
@@ -3490,15 +3375,9 @@ end
 -- than quietly selecting a prefix.
 local SELECT_ALL_LIMIT = 5000
 
--- A spine shelf's whole-list fetch (_spineCachedFetch, and each sub-shelf a
--- spine shelf of shelves spills). Not a ceiling anyone should meet: spine
--- shelves borrowed SELECT_ALL_LIMIT until 5.4.2, so Home on spines stopped at
--- 5000 books (Reddit, 2026-10-11). Measured on the rig with 15,000 books: the
--- fetch costs the same either way (the library walk comes before any cut),
--- page turns are unchanged, and only the FIRST jump deep into the shelf grows
--- with the count (the lazy page map lays out every page before it: 1.5s at
--- 5000, 4.5s at 15,000 on the desktop).
-local SPINE_ALL_LIMIT = 1000000
+-- A whole list's fetch (a shelf of shelves' counts). Not a ceiling anyone
+-- should meet.
+local ALL_LIMIT = 1000000
 
 -- _fetchChipItems(n)
 -- Returns up to n items for the current chip (or the expanded-series flat
@@ -3507,8 +3386,7 @@ local SPINE_ALL_LIMIT = 1000000
 -- for books already cached. SpineWidget reads from the cache directly when
 -- book.cover_bb arrives nil.
 -- want_all: fetch the WHOLE view rather than the visible page, up to n (the
--- caller's ceiling: SELECT_ALL_LIMIT for Select all, SPINE_ALL_LIMIT for a
--- spine shelf). Several sources
+-- caller's ceiling: SELECT_ALL_LIMIT for Select all). Several sources
 -- (Home / folder drills / OPDS / search) are window-fetched - they return one
 -- page plus a total, and the caller paginates on that - so their "all_items" is
 -- a single page. "Select all in this shelf" needs the real set, and reading the
@@ -3520,15 +3398,6 @@ function BookshelfWidget:_fetchChipItems(n, want_all)
     -- few face-out favourites decode on demand at paint), so the whole
     -- fetch runs with cover attachment suppressed. Flag-scoped around the
     -- inner call because the fetch dispatch below has many return points.
-    if self:_isSpineMode() and not Repo.suppress_covers then
-        Repo.suppress_covers = true
-        Repo.spine_light = true
-        local ok, items, hint = pcall(self._fetchChipItems, self, n, want_all)
-        Repo.suppress_covers = nil
-        Repo.spine_light = nil
-        if not ok then error(items) end
-        return items, hint
-    end
     local fetch_opts = { lazy_cover = true }
     -- Drill-down: when the path tip is a series, show that series' books
     -- as flat spine widgets. Rebuild from filepaths so each render gets
@@ -3664,17 +3533,10 @@ function BookshelfWidget:_fetchChipItems(n, want_all)
                 -- Covers already in ScaledCoverCache skip the BIM zstd
                 -- decode; SpineWidget repaints from the cache by filepath.
                 local meta_opts
-                if Repo.spine_light then
-                    -- Whole physical shelves need metadata, never one cover
-                    -- decode per member. Hydrate only the visible box fronts.
-                    nb = require("lib/bookshelf_series_boxes").copy(
-                        Repo.lightMetaFor(b.filepath) or Repo.buildBookMeta(b.filepath, { want_cover = false }) or b)
-                elseif ScaledCoverCache:has(b.filepath) then
+                if ScaledCoverCache:has(b.filepath) then
                     meta_opts = { want_cover = false }
                 end
-                if not Repo.spine_light then
-                    nb = Repo.buildBookMeta(b.filepath, meta_opts) or b
-                end
+                nb = Repo.buildBookMeta(b.filepath, meta_opts) or b
             end
             fresh[#fresh + 1] = nb
         end
@@ -3692,10 +3554,6 @@ function BookshelfWidget:_fetchChipItems(n, want_all)
     if not tip and TabModel.isShelves(tab) then
         -- On a spine shelf every sub-shelf's books stand out on the shelf,
         -- a labelled run per sub-shelf; elsewhere, a tile per sub-shelf.
-        if Repo.spine_light then
-            local spilled = self:_subShelfSpill(tab)
-            return spilled, #spilled
-        end
         return self:_subShelfItems(tab, offset, LIMIT)
     end
     if tip and tip.kind == "folder" then
@@ -3726,13 +3584,6 @@ function BookshelfWidget:_fetchChipItems(n, want_all)
         -- the shelf edge-on like books (issue 420; maintainer: "we can't show
         -- folders as books"). The chip's whole sort orders the books within
         -- each run, as it does on Home.
-        if Repo.spine_light then
-            local sopts = {}
-            for k, v in pairs(fetch_opts or {}) do sopts[k] = v end
-            sopts.root = tip.payload.path
-            return Repo.getFolderSections(LIMIT, offset, sp,
-                                          tab and tab.filter or nil, sopts)
-        end
         return Repo.getAll(tip.payload.path, LIMIT, offset, within,
                            tab and tab.filter or nil, fetch_opts)
     end
@@ -3754,7 +3605,7 @@ function BookshelfWidget:_fetchChipItems(n, want_all)
             { kind = "opds", id = pay.server_key, feed_url = pay.feed_url },
             nil, nil, offset, LIMIT, fetch_opts)
     end
-    if tab and self:_groupsSeries(tab) and not tip and not Repo.spine_light then
+    if tab and self:_groupsSeries(tab) and not tip then
         return self:_seriesGroupedPage(tab, offset, LIMIT)
     end
     if tab then
@@ -3811,7 +3662,6 @@ function BookshelfWidget:_setSeriesGrouped(name, on)
     end
     TabModel.save(tabs)
     self._series_group_cache = nil
-    self._spine_fetch_cache = nil
     if Repo.invalidateBookCache then Repo.invalidateBookCache("group-one-series") end
     self:_rebuild()
     UIManager:setDirty(self, "ui")
@@ -3827,7 +3677,7 @@ function BookshelfWidget:_seriesGroupedPage(tab, offset, limit)
     else
         local was = Repo.suppress_covers
         Repo.suppress_covers = true
-        local ok, all = pcall(Repo.getBySource, tab.source, tab.filter, tab.sort_priority, 0, SPINE_ALL_LIMIT, { light_only = true })
+        local ok, all = pcall(Repo.getBySource, tab.source, tab.filter, tab.sort_priority, 0, ALL_LIMIT, { light_only = true })
         Repo.suppress_covers = was
         if not ok then error(all) end
         -- (a book the metadata cache hasn't read yet, with no author or
@@ -5547,10 +5397,10 @@ function BookshelfWidget:_noteGridLabels(items, windowed)
     return v
 end
 
--- _ensureGridLabels() -- the note above, for a list or spine shelf.
+-- _ensureGridLabels() -- the note above, for a list shelf.
 --
--- Both size their hero as the COVER GRID would (_listCollapsedHeroHeight and
--- _collapsedSpineSplit ask _collapsedGridSplit under _asCoverGrid), so the
+-- It sizes its hero as the COVER GRID would (_listCollapsedHeroHeight asks
+-- _collapsedGridSplit under _asCoverGrid), so the
 -- hero does not jump between styles. The grid's hero depends on whether this
 -- item set prints a label under its tiles (_shelfLabelMode), and only the cover
 -- grid's own fetch ever noted that. So a shelf not yet shown as Covers this
@@ -5647,28 +5497,14 @@ function BookshelfWidget:_viewMode()
                 [ViewMode.LEVEL_KEYS[2]] = BookshelfSettings.read("search_view_level2") or ViewMode.LIST,
             }, below)
         end
-        if m == ViewMode.LIST or m == ViewMode.SPINES then return m end
+        if m == ViewMode.LIST then return m end
         return ViewMode.COVERS
     end
     local chip_mode = self:_chipViewMode()
-    -- Auto: the style chosen for this drill level (ViewMode.auto). Resolved
-    -- before the catalogue check below, so a level set to Spines degrades to
-    -- covers there as a Spines pin does.
+    -- Auto: the style chosen for this drill level (ViewMode.auto).
     if chip_mode == ViewMode.AUTO then
         local tab = require("lib/bookshelf_tab_model").getById(self.chip)
         chip_mode = ViewMode.auto(tab, self:_isDrilledIn())
-    end
-    -- Spines never apply to an OPDS catalogue: remote records have no local
-    -- file, no page count and no stable identity, so the style has nothing
-    -- to stand on (user ruling). A stored pin -- e.g. a chip re-pointed at a
-    -- catalogue after choosing Spines -- degrades to the covers default.
-    if chip_mode == ViewMode.SPINES then
-        local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-        -- A fetch-mode registered source (a server catalogue) is the same case.
-        if tab and tab.source and (tab.source.kind == "opds"
-                or require("lib/bookshelf_sources").isPaged(tab.source.kind)) then
-            chip_mode = nil
-        end
     end
     if chip_mode then return chip_mode end
     -- Unset is COVERS: the shelf a user who never opened the Show as picker
@@ -5704,7 +5540,7 @@ function BookshelfWidget:_showSearchViewModePicker()
     -- once, behind the page.
     local function current()
         local m = BookshelfSettings.read("search_view_mode")
-        if m == ViewMode.LIST or m == ViewMode.AUTO or m == ViewMode.SPINES then return m end
+        if m == ViewMode.LIST or m == ViewMode.AUTO then return m end
         return ViewMode.COVERS
     end
     local LEVEL_SETTING = { "search_view_level1", "search_view_level2" }
@@ -5722,7 +5558,6 @@ function BookshelfWidget:_showSearchViewModePicker()
     local LEVEL_ITEMS = {
         { key = ViewMode.COVERS, label = _("Covers") },
         { key = ViewMode.LIST,   label = _("List") },
-        { key = ViewMode.SPINES, label = _("Spines") },
     }
     local function page()
         local m = current()
@@ -5732,7 +5567,6 @@ function BookshelfWidget:_showSearchViewModePicker()
                   { key = ViewMode.AUTO,   label = _("Auto") },
                   { key = ViewMode.COVERS, label = _("Covers") },
                   { key = ViewMode.LIST,   label = _("List") },
-                  { key = ViewMode.SPINES, label = _("Spines") },
               },
               active = m,
               on_pick = function(value)
@@ -5780,10 +5614,6 @@ function BookshelfWidget:_isListMode()
     return ViewMode.isList(self:_viewMode())
 end
 
-function BookshelfWidget:_isSpineMode()
-    return ViewMode.isSpines(self:_viewMode())
-end
-
 -- _fullPanel() -> does the top panel run on behind the shelf and the footer?
 -- Always in list mode (its rows have no ground of their own); on Covers
 -- shelves when the theme on screen has Wallpaper > "Panel behind Covers
@@ -5829,22 +5659,8 @@ function BookshelfWidget:_flipViewMode()
     self:_markOpdsNav()
     local anchor_fp = self._page_items and _itemFilepath(self._page_items[1])
     local TabModel = require("lib/bookshelf_tab_model")
-    -- Three-way cycle since the spine style exists: covers -> list ->
-    -- spines -> covers (user request; it used to toggle covers/list). An
-    -- OPDS chip skips spines -- the style is disabled for catalogues
-    -- everywhere else (the Shelf style dialog hides the radio), so the
-    -- gesture must not be the one back door that pins it.
-    local target
-    if self:_isSpineMode() then
-        target = ViewMode.COVERS
-    elseif self:_isListMode() then
-        local tab = TabModel.getById(self.chip)
-        local is_opds = tab and tab.source and (tab.source.kind == "opds"
-            or require("lib/bookshelf_sources").isPaged(tab.source.kind))
-        target = is_opds and ViewMode.COVERS or ViewMode.SPINES
-    else
-        target = ViewMode.LIST
-    end
+    -- Covers <-> list.
+    local target = self:_isListMode() and ViewMode.COVERS or ViewMode.LIST
     local tabs, hit = TabModel.load(), nil
     for _i, t in ipairs(tabs or {}) do
         if t.id == self.chip then hit = t break end
@@ -6010,8 +5826,7 @@ function BookshelfWidget:_listRows(max_rows)
 end
 
 -- ── the expanded list's row count ───────────────────────────────────────────
--- The spine shelf's rule (see _spineFillFor), applied here: the collapsed
--- count is the setting, expanding fills the freed band with more rows at the
+-- The collapsed count is the setting, expanding fills the freed band with more rows at the
 -- same height, and zooming the expanded shelf picks its count directly while
 -- the collapsed one follows only where it has to.
 
@@ -6021,7 +5836,7 @@ function BookshelfWidget:_listRowsExpanded()
     local n = tonumber(self:_chipListValue("list_rows_expanded"))
     if not n then return nil end
     n = math.max(2, math.floor(n))
-    -- Stale, for the reason _spineExpandedRows gives.
+    -- Stale: the collapsed count has since grown to it.
     if n <= self:_listCollapsedRowsNow() then return nil end
     return n
 end
@@ -6072,8 +5887,7 @@ function BookshelfWidget:_listCollapsedFor(m)
                                        self:_listMinRowHeight(),
                                        self:_listRowGap())
     for n = 1, max_n do
-        -- Never as many as the expanded list is showing; see
-        -- _spineCollapsedFor. A list's expanded band is not always twice its
+        -- Never as many as the expanded list is showing. A list's expanded band is not always twice its
         -- collapsed one, so this is the branch that bites here: a one-row
         -- collapsed list can fill the expanded band with one row, and the
         -- collapsed shelf has to give way for two to be reachable.
@@ -6516,114 +6330,6 @@ function BookshelfWidget:_buildShelfRows(items, content_w, shelf_h, PAD, n_rows)
     return rows
 end
 
--- _buildSpineRows — the "spines" style row builder. Same contract as the
--- other two: exactly n_rows uniform-height widgets. Books pack greedily
--- left-to-right at their page-count widths, so the per-page count is only
--- known here; it is stashed on the widget (_spine_shown) for the footer's
--- "first-last of total" range and the pager's step size.
--- _spineFaceRecent(all_items) -> { [filepath] = true } | nil
---
--- The "Recently added N" face-out reason, answered ONCE for the chip. It
--- means the newest N on the shelf, and plan() only ever sees a screen in the
--- render pass -- so left to plan() it showed N face-outs on every screen.
--- Memoised on the fetch cache, which a chip switch, a chip edit and the
--- 30-second TTL all replace, so it cannot outlive the list it describes.
-function BookshelfWidget:_spineFaceRecent(all_items)
-    if type(all_items) ~= "table" then return nil end
-    local SpineShelf = require("lib/bookshelf_spine_shelf")
-    local spec = SpineShelf.faceOutSpec(self:_spineFaceOut())
-    local n = spec and spec.recent
-    if not n then return nil end
-    local c = self._spine_fetch_cache
-    if c and c.face_recent_n == n and c.face_recent_for == all_items then
-        return c.face_recent
-    end
-    local set = SpineShelf.recentSetForItems(all_items, n)
-    if c then
-        c.face_recent, c.face_recent_n, c.face_recent_for = set, n, all_items
-    end
-    return set
-end
-
--- _noteSpineRows(plan) — what this page's rows start with, for a later
--- change of page size to anchor on (see _setCursorToShow's spine branch).
---
--- A spine page is named by its first book, so ANY row start is a legal page
--- start. The render has already laid every row out, which means it knows each
--- row's first book for nothing -- the maintainer's idea, after the page map
--- (which plans every book on the shelf) made the first collapse on the PW5
--- noticeably slow and would have been worse on a large library.
---
--- Recorded per row: the anchor in the cursor's own terms (an item index, and
--- how many of that item's spines are already behind -- a flattened group can
--- span rows, so an item index alone cannot name a row that starts inside it),
--- and which row each book on the page is on. The same derivation plan() uses
--- for next_item / next_skip, applied to every row start instead of only the
--- one after the page. Tagged with the page and shelf it describes, since a
--- change of page size is the only thing that may trust it.
-function BookshelfWidget:_noteSpineRows(plan)
-    local page_skip = self:_spineSkip()
-    local entries   = (plan and plan.entries) or {}
-    local anchors, row_of = {}, {}
-    for r, row in ipairs((plan and plan.rows) or {}) do
-        local e = row.first and entries[row.first]
-        if e then
-            local k, j = 0, row.first - 1
-            while j >= 1 and entries[j].item_idx == e.item_idx do
-                k = k + 1
-                j = j - 1
-            end
-            -- Walked off the start: the page itself resumed inside this item.
-            if j == 0 then k = k + page_skip end
-            anchors[r] = { c = self._cursor + e.item_idx - 1, s = k }
-            for i = row.first, row.last or row.first do
-                local b = entries[i] and entries[i].book
-                if b and b.filepath then row_of[b.filepath] = r end
-            end
-        end
-    end
-    self._spine_rows = { anchors = anchors, row_of = row_of,
-                         c = self._cursor, s = page_skip, chip = self.chip }
-end
-
--- _spinePlanBase(content_w, shelf_h, all_items) -> the SpineShelf.plan
--- options that BOTH of plan()'s callers must agree on.
---
--- plan() runs two ways: the render plans one page (_buildSpineRows), and
--- pagination plans the whole chip and cuts it into pages (_spinePageFirsts).
--- Anything that changes how many books fit a row has to be identical in the
--- two, or the page boundaries pagination produces are not the ones the render
--- follows -- which the comments at both call sites record going wrong. These
--- seven are that set, and each caller used to build all seven itself; now each
--- adds only what is its own. `all_items` is the list face-outs are chosen from:
--- the chip's WHOLE list for both, never the page being drawn.
-function BookshelfWidget:_spinePlanBase(content_w, shelf_h, all_items)
-    local SpineShelf = require("lib/bookshelf_spine_shelf")
-    local opts = {
-        -- The row keeps exposed plank at both ends; the fill budget shrinks
-        -- by the two margins so books never reach the shelf's edges.
-        content_w       = content_w - 2 * SpineShelf.endMargin(shelf_h),
-        row_h           = shelf_h,
-        gap             = Space.px(SpineShelf.BOOK_GAP_DP),
-        group_gap       = Space.px(SpineShelf.GROUP_GAP_DP),
-        face_out        = self:_spineFaceOut(),
-        face_recent_set = self:_spineFaceRecent(all_items),
-        thickness_pct   = self:_chipListValue("spine_thickness_pct"),
-        -- Whose ornament deck the pieces are dealt from: every shelf has its
-        -- own (lib/bookshelf_ornament_deck). Here, so the render and the
-        -- page map deal from the same one.
-        orn_shelf       = self.chip,
-        -- Which drill-in this is (nil at the top level): its pieces stand in
-        -- their own places, not the shelf's top-level ones again.
-        orn_drill       = self:_ornDrill(),
-        -- The strip above a row, which a hanging piece's room includes
-        -- (plan's hang_room); the same gap _buildSpineRows' lift_headroom is
-        -- measured from.
-        hang_gap        = self:_rowGap((self:_layoutPrimitives())),
-    }
-    return require("lib/bookshelf_book_binding").applyOptions(opts, self.chip, self._drilldown_path)
-end
-
 -- _rowsRegionTop(shelf_top, d) -> where a page turn's repaint starts: the
 -- PAD band above row 1 (cover badges overhang into it), or higher, up to
 -- the top panel's bottom, where row 1's hanging pieces reach.
@@ -6631,945 +6337,32 @@ function BookshelfWidget._rowsRegionTop(shelf_top, d)
     return math.max(0, shelf_top - math.max(d and d.PAD or 0, d and d.hang_top_gap or 0))
 end
 
--- _ornReachTop(rows) -> the highest screen y a piece on these rows draws at
--- (its drawing, not its box: contentBox), or nil when none has been painted.
--- A tall piece on row 1 may stand up over the shelf menu and the top panel
--- (allowed on purpose -- it looks good), so a page turn's refresh has to
--- reach that high for the page it leaves AND the page it brings, or the old
--- piece stays on the panel (maintainer, PW5). Reads dimen.y, which a piece
--- records as it paints: call it on rows that have been painted.
-function BookshelfWidget._ornReachTop(rows)
-    local Orn = package.loaded["lib/bookshelf_ornaments"]
-    if not (Orn and Orn.contentBox) then return nil end
-    local top
-    local function walk(n, depth)
-        if type(n) ~= "table" or depth > 10 then return end
-        local p = n.placement
-        if p and p.entry and n.dimen and n.dimen.y then
-            local _l, t = Orn.contentBox(p.entry)
-            -- Less a margin: contentBox leaves out a piece's soft glow, which
-            -- still paints (a candle's halo left a 3px line behind).
-            local y = n.dimen.y + math.floor((t or 0) * (n.dimen.h or 0))
-                      - Screen:scaleBySize(8)
-            if not top or y < top then top = y end
-            return
-        end
-        for _i, c in ipairs(n) do walk(c, depth + 1) end
-    end
-    for _i, r in ipairs(rows or {}) do walk(r, 0) end
-    return top
-end
-
--- _ornGestureTop() -> the screen y above which no piece takes a gesture: the
--- bottom of the top panel (the rows' top less the gap row 1's hanging pieces
--- hang in). A piece standing up over the panel and the shelf menu is drawn
--- there, but their taps belong to them (maintainer).
-function BookshelfWidget:_ornGestureTop()
-    local d = self._shelf_dims
-    if not (d and d.wipe_rows_top) then return nil end
-    return d.wipe_rows_top - (d.hang_top_gap or 0)
-end
-
--- _hangUnder(rows, pitch, top_gap): a piece that hangs from the shelf above is painted
--- by the ROW ABOVE, before its plank, so that plank and its shadow are in
--- front of it (maintainer). Its offset was worked out against its own row, so
--- it moves down by one row pitch (row top to row top). Spine rows carry the
--- list (SpineShelf.rowWidget's _hanging); other views' rows have none.
-function BookshelfWidget:_hangUnder(rows, pitch, top_gap)
-    -- A page's first row has no shelf above: its top-anchored pieces hang
-    -- from the bottom of the top panel, top_gap above the row (maintainer).
-    -- Raised past it (a height nudge up), the part above is cut off, so a
-    -- piece never paints over the panel.
-    if top_gap and rows[1] then
-        for _i, n in ipairs(rows[1]._orn_list or {}) do
-            if n.t ~= 0 then
-                local off = n.w.overlap_offset or { 0, 0 }
-                local y = off[2] - math.floor(n.t * (top_gap - (n.gap or 0)) + 0.5)
-                local pl = n.w.placement
-                if y < -top_gap and pl and pl.h then
-                    local cut = -top_gap - y
-                    n.w.placement = setmetatable({ crop = { x = 0, y = cut, w = pl.w, h = math.max(1, pl.h - cut) } },
-                                                 { __index = pl })
-                    y = -top_gap
-                end
-                n.w.overlap_offset = { off[1], y }
-            end
-        end
-    end
-    -- A piece anchored to the top was placed against the layout's nominal
-    -- row gap (SpineShelf.ornamentY); the real one, with the screen's slack
-    -- spread into it (GridMargins), is only known now. Each row noted those
-    -- (t = 1): move each by the difference, so it meets the shelf above
-    -- exactly. A piece anchored to the bottom is measured from its own plank
-    -- and needs nothing.
-    for r = 2, #rows do
-        for _i, n in ipairs(rows[r] and rows[r]._orn_list or {}) do
-            local slack = (pitch - (n.rh or 0)) - (n.gap or 0)
-            local dy = math.floor(n.t * slack + 0.5)
-            if dy ~= 0 then
-                local off = n.w.overlap_offset or { 0, 0 }
-                n.w.overlap_offset = { off[1], off[2] - dy }
-                local c = n.part and n.part.placement and n.part.placement.crop
-                if c then
-                    local rise = -n.w.overlap_offset[2]
-                    c.y, c.h = rise, math.max(1, (n.part.placement.h or 0) - rise)
-                end
-            end
-        end
-    end
-    -- A piece lowered to dangle past the next row's top would be covered by
-    -- that row's books, which paint later (device report). The row below
-    -- paints the part past its top AFTER its books, and this row keeps only
-    -- the rest, so no part is painted twice.
-    local Orn
-    for r = 1, #rows - 1 do
-        for _i, n in ipairs(rows[r] and rows[r]._orn_list or {}) do
-            local pl = n.w.placement
-            local y = (n.w.overlap_offset or { 0, 0 })[2] or 0
-            if n.dangle and pl and pl.h and y + pl.h > pitch and y < pitch and rows[r + 1] then
-                Orn = Orn or require("lib/bookshelf_ornaments")
-                local keep = pitch - y
-                n.w.placement = setmetatable({ crop = { x = 0, y = 0, w = pl.w, h = keep } }, { __index = pl })
-                local below = Orn.Ornament:new{
-                    placement = setmetatable({ crop = { x = 0, y = keep, w = pl.w, h = pl.h - keep } },
-                                             { __index = pl }),
-                    night = n.w.night,
-                }
-                below.overlap_offset = { (n.w.overlap_offset or { 0 })[1], 0 }
-                table.insert(rows[r + 1], below)
-            end
-        end
-    end
-    for r = 1, #rows do if rows[r] then rows[r]._orn_list = nil end end
-    for r = 2, #rows do
-        local hang = rows[r] and rows[r]._hanging
-        local above = rows[r - 1]
-        if hang and #hang > 0 and above then
-            for i = #hang, 1, -1 do
-                local w_ = hang[i]
-                local off = w_.overlap_offset or { 0, 0 }
-                w_.overlap_offset = { off[1], off[2] + pitch }
-                table.insert(above, 1, w_)
-            end
-            rows[r]._hanging = {}
-        end
-    end
-end
-
-function BookshelfWidget:_buildSpineRows(items, content_w, shelf_h, PAD, n_rows)
-    local SpineShelf = require("lib/bookshelf_spine_shelf")
-    -- This page's modules with a minute hook, as _makeCell draws them.
-    self._shelf_minute_cells = { chip = self.chip }
-    -- The page's dealt pieces, stops for the keys (_noteKeyOrn).
-    self._key_orns_build = {}
-    local shared = self:_shelfCallbacks()
-    -- The options both of plan()'s passes must agree on (see _spinePlanBase),
-    -- face-outs chosen from the chip's WHOLE list, not the page drawn here.
-    local opts = self:_spinePlanBase(content_w, shelf_h,
-        (self._draft_items_cache and self._draft_items_cache.all_items) or items)
-    -- The row widget below spaces books by the same gap the plan packed with.
-    local gap = opts.gap
-    opts.n_rows     = n_rows
-    -- Resume inside an item. A group bigger than a page is ONE item, so the
-    -- cursor alone cannot say "start at its 53rd book".
-    opts.skip       = self:_spineSkip()
-    -- Which page this is, for the side its first row-end ornament takes
-    -- (SpineShelf.rowEndBase): synced from the cursor before the rows are
-    -- planned, so a page turn plans with the page it is turning to.
-    opts.page_index = self.page
-    -- Where this page starts in the ornament deck (see _ornStartState).
-    opts.orn_state   = self:_ornStartState({ content_w = content_w, shelf_h = shelf_h })
-    -- "First unread in series" across the whole shelf, not per screen (issue
-    -- 458): series already claimed by a book before this page start taken.
-    -- Only when that reason is on; the pagination pass plans from the top and
-    -- needs none.
-    do
-        local spec = SpineShelf.faceOutSpec(opts.face_out)
-        local dc  = self._draft_items_cache
-        local all = dc and dc.total_hint == nil and dc.all_items or nil
-        -- Only when the page really is the list from the cursor on (a
-        -- windowed source's list starts somewhere else).
-        if spec.first_unread and not spec.all and all and all ~= items
-                and all[self._cursor] == items[1] then
-            opts.series_next_claimed = SpineShelf.seriesClaimedBefore(all, self._cursor, items)
-        end
-    end
-    local plan = SpineShelf.plan(items, opts)
-    self._spine_shown = plan.shown
-    -- Where the next page begins: an item index (into the slice handed to
-    -- plan) and how many of that item's spines are already behind us.
-    self._spine_next_item = plan.next_item
-    self._spine_next_skip = plan.next_skip or 0
-    -- The next page starts where this one ended: recorded, so paging on
-    -- never needs the page map.
-    do
-        local c = self._spine_fetch_cache
-        if c and self._spine_fetch_live ~= false and plan.orn_end and plan.next_item then
-            c.page_orn = c.page_orn or {}
-            c.page_orn[self:_ornKey(self._cursor + (plan.next_item - 1), plan.next_skip or 0)] = plan.orn_end
-        end
-    end
-    self:_noteSpineRows(plan)
-    -- Book-unit count for the footer range: plan entries ARE books.
-    self._spine_books_shown = plan.rows[#plan.rows]
-                              and plan.rows[#plan.rows].last or 0
-    -- The hero's swipe-cycle steps through what the page VISIBLY shows,
-    -- which in spine mode is flattened members, not the item window --
-    -- collect their records (books only; folders have no filepath and
-    -- cannot be previewed).
-    local page_books = {}
-    for i = 1, self._spine_books_shown do
-        local en = plan.entries[i]
-        local fp = en and en.book and en.book.filepath
-        if fp then page_books[#page_books + 1] = en.book end
-    end
-    self._spine_page_books = page_books
-    -- Page history is per chip: stepping back retraces the pages the reader
-    -- actually saw. A chip switch invalidates it.
-    if self._spine_hist_chip ~= self.chip then
-        self._spine_hist = {}
-        self._spine_hist_chip = self.chip
-    end
-    -- The empty strip above each row, which a selected book may rise into
-    -- rather than shrinking to fit its own slot (user ruling: "we can go
-    -- into/overlap the padding for this selection effect"). Row 1 has the
-    -- pad under the chip bar above it; the rest have the inter-row gap.
-    -- One hairline is kept back so a lifted book never touches what is
-    -- above it. The selection repaint dirties this strip (see
-    -- _repaintSpineSelection), and nothing else paints in it.
-    -- NOT the PAD argument: _buildSpineRows is handed the BOOK gap under that
-    -- name (see the call site), and the strip above a row is the layout's
-    -- row gap, which is several times wider.
-    local layout_pad = select(1, self:_layoutPrimitives())
-    local lift_head = math.max(0, self:_rowGap(layout_pad) - Screen:scaleBySize(2))
-    self._spine_lift_headroom = lift_head
-    local rows = {}
-    for r = 1, n_rows do
-        rows[r] = SpineShelf.rowWidget{
-            plan              = plan,
-            row               = plan.rows[r],
-            -- The shelf, for a module standing among the books.
-            bw                = self,
-            -- Badges paint in the shelf's overlay, after everything else:
-            -- they hang below their plank and would otherwise be painted
-            -- over by the next row's books and by the footer.
-            defer_badges      = true,
-            lift_headroom     = lift_head,
-            row_index         = r,
-            -- An empty plank's piece, dealt by the plan after the books.
-            bare_piece        = plan.bare and plan.bare[r],
-            width             = content_w,
-            height            = shelf_h,
-            gap               = gap,
-            callbacks         = shared,
-            show_author       = self:_spineShowAuthor(),
-            selected_filepath = shared.selected_filepath,
-            selection         = self._selection,
-        }
-    end
-    -- Collected fresh on every build, INCLUDING an in-place shelf swap, so
-    -- the overlay never holds badges belonging to rows that are gone.
-    local badges = {}
-    for r = 1, #rows do
-        local b = rows[r]._shelf_badges
-        if b then badges[#badges + 1] = b end
-    end
-    self._spine_badges = badges
-    -- In the order they stand along the page; one gap's pieces as dealt.
-    local orns = self._key_orns_build or {}
-    self._key_orns_build = nil
-    for i, o in ipairs(orns) do o.i = i end
-    table.sort(orns, function(x, y)
-        if x.after ~= y.after then return x.after < y.after end
-        return x.i < y.i
-    end)
-    self._key_orns = orns
-    -- Preloader hint: covers are only painted face-out, at spine height.
-    rows[1].cover_w = math.floor(shelf_h / 1.5)
-    rows[1].cover_h = shelf_h
-    return rows
-end
-
--- _pageForwardPossible() / _pageBackPossible() — mode-aware pagination
--- gates. The page-number comparison every swipe/d-pad site used is a
--- fixed-view concept; spine pages hold a variable count, so their forward
--- test is "is the last book shown the last book there is", and their back
--- test is the cursor itself.
--- Both spine predicates ask the SAME question _spineStep answers, in the same
--- terms, so "the chevron is live" and "the step moves" cannot disagree.
---
--- They used to be cursor-only, which is wrong the moment a page can resume
--- inside an item: paging through a 157-book genre leaves the cursor on item 1
--- for three pages while the offset grows. Back therefore read as impossible,
--- the chevron went dead, and a swipe fell through to the wrap-to-last branch
--- -- which is what "paging back jumps randomly" was. Forward had the mirror
--- fault reserved for the LAST item, where cursor == total made it read as
--- finished with books still to come.
+-- _pageForwardPossible() / _pageBackPossible() — pagination gates.
 function BookshelfWidget:_pageForwardPossible()
     if self._opds_open_ended then return true end
-    if self:_isSpineMode() then
-        local total = self._total_items or 0
-        local cur   = self._cursor or 1
-        local ni, ns = self._spine_next_item, self._spine_next_skip or 0
-        if ni then
-            local nxt = cur + (ni - 1)
-            if total > 0 and nxt > total then return false end
-            -- Same no-progress guard the step uses.
-            if nxt == cur and ns <= self:_spineSkip() then return false end
-            return true
-        end
-        local shown = self._spine_shown or 0
-        if shown < 1 then shown = 1 end
-        return (cur + shown - 1) < total
-    end
     return self.page < (self._total_pages or 1)
 end
 
 function BookshelfWidget:_pageBackPossible()
-    if self:_isSpineMode() then
-        -- Partway into an item counts: the cursor has not moved, but there
-        -- are pages behind us all the same.
-        return (self._cursor or 1) > 1 or self:_spineSkip() > 0
-    end
     return (self.page or 1) > 1
-end
-
--- _spineFaceOut() — which books stand cover-forward on this chip: one of
--- "none" / "favorites" / "first" / "reading" / "all". The chip's pin
--- first, then the library default of favourites -- the face-out
--- favourite is half the fun of the mode. Old boolean pins normalise
--- (true/nil were "favourites face out: yes", false was "no").
--- DERIVED, never a second list. This was written out by hand and drifted:
--- it never gained "unread" or "recent", and later "first_unread". When only
--- one reason is ticked faceOutSave stores it as a bare STRING, so those
--- arrived here, failed the check, were discarded as unrecognised, and the
--- shelf fell through to the favourites default -- a ticked reason that
--- quietly did nothing ("I have series view open with first unread in series,
--- and hardly any books are face out"). SpineShelf.FACE_REASONS is the list;
--- "none" and "all" are the two answers that are not reasons.
--- Returns the setting AS STORED -- a table, a string, or a boolean -- and
--- lets SpineShelf.faceOutSpec do the interpreting. It used to normalise to one
--- of the five strings here and answer nil for anything else, which silently
--- discarded a combined set and fell through to the favourites default.
---
--- "Is it set?" cannot be a truthiness test: `false` IS a setting (none), and
--- treating it as unset sends the shelf to the global default instead.
-function BookshelfWidget:_spineFaceOut()
-    -- Inside a box set every book stands face-out: opening the box is asking
-    -- to see the covers it held spine-out. Whatever the shelf's own choice.
-    local path = self._drilldown_path or {}
-    local tip = path[#path]
-    if tip and tip.kind == "series" and tip.payload and tip.payload._series_box then
-        return "all"
-    end
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    return require("lib/bookshelf_spine_shelf").faceOutFor(tab)
-end
-
--- _spineShowAuthor() — author name on the spine, below the title the way a
--- printed spine sets it. Same tri-state as face-out: chip pin first
--- (false = no, nil = follow), then the library default of YES.
-function BookshelfWidget:_spineShowAuthor()
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    local own = tab and tab.spine_show_author
-    if own == false then return false end
-    if own == true then return true end
-    return BookshelfSettings.nilOrTrue("spine_show_author")
-end
-
--- Opt-in presentation only: an opened series still shows its individual books.
-function BookshelfWidget:_seriesBoxesEnabled()
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    local path = self._drilldown_path or {}
-    local tip = path[#path]
-    -- Any stored value is on: true, or the "slipcase" / "covers" a test
-    -- build stored while it had two styles.
-    return tab and self:_groupsSeries(tab) and self:_isSpineMode()
-        and not (tab.source and tab.source.kind == "single_series")
-        and not (tip and (tip.kind == "series" or tip.kind == "search" or tip.kind == "opds_nav"))
-        and not self:_opdsEffectiveTab()
-end
-
-function BookshelfWidget:_prepareSpineItems(items, total)
-    if not self:_seriesBoxesEnabled() or (total and total > #items) then return items end
-    local tab = require("lib/bookshelf_tab_model").getById(self.chip)
-    return require("lib/bookshelf_series_boxes").prepare(items, Repo.lightMetaFor, self:_seriesWant(tab))
-end
-
--- _spineCachedFetch(n) — spine mode's page-turn fetch. The grid refetches
--- the library on every turn (its freshness contract), which on device flash
--- is most of the turn's latency. A spine page paints no covers and slices
--- pages locally, so ONE whole-list fetch (want_all) serves every turn for
--- 30 seconds -- invalidated by chip/drill changes and by any settings write
--- (the store's generation covers sort and filter edits). Open-ended OPDS
--- windows pass straight through: their windowed fetch IS the feed trigger.
-function BookshelfWidget:_spineCachedFetch(n)
-    local tip = self._drilldown_path and self._drilldown_path[#self._drilldown_path]
-    -- WHICH group, not just which kind. A genre, tag, series or author payload
-    -- carries its name in series_name, which this used to leave out: every
-    -- genre drill keyed "genre:", so tapping a second genre within the TTL
-    -- showed the first one's books under the new breadcrumb (maintainer:
-    -- relationships, then time travel, from the hero's pills). The label and
-    -- depth go in too, so no drill kind can collide this way again.
-    local pay = tip and tip.payload
-    local tip_sig = tip and (tostring(tip.kind) .. ":"
-        .. tostring(pay and (pay.path or pay.name or pay.series_name or pay.query) or "")
-        .. ":" .. tostring(tip.label or "")
-        .. ":" .. tostring(#self._drilldown_path)) or ""
-    -- No settings generation in the key: the shelf's OWN cursor saves bump
-    -- it every turn, which refetched every turn (device log: 10s builds).
-    -- Chip edits invalidate explicitly; the TTL bounds everything else.
-    local key = tostring(self.chip) .. "|" .. tip_sig
-    local c = self._spine_fetch_cache
-    if c and c.key == key and (os.time() - c.at) <= 30 then
-        self._spine_fetch_live = true
-        return c.items, nil
-    end
-    -- The whole list, whatever n the page asked for: a spine page slices it.
-    local items, hint = self:_fetchChipItems(SPINE_ALL_LIMIT, true)
-    items = items or {}
-    if type(items) == "table" and items.opds_open_ended then
-        -- A feed window does not replace the cache, so what is left in it is
-        -- another chip's: the ornament deal states must not be read from it
-        -- or recorded into it (see _ornStartState).
-        self._spine_fetch_live = false
-        return items, hint
-    end
-    -- Compact before pagination, never independently in each page window.
-    if hint and hint > #items then
-        self._spine_fetch_live = false
-        return items, hint
-    end
-    items = self:_prepareSpineItems(items, hint)
-    -- The ornament deal states (see _ornStartState) depend only on the list:
-    -- a refetch that brings back the same list keeps them, or every page
-    -- turn after the TTL would rebuild the whole page map to find its start.
-    local sig = self:_spineItemsSig(items)
-    local keep = (c and c.key == key and c.items_sig == sig) and c or nil
-    -- A CHANGED list (a book just closed: its status, its progress) drops the
-    -- other pages' states, which it may have moved, but the page on screen
-    -- keeps dealing as it did: the shelf must not reshuffle under the reader
-    -- a few seconds after a book closes (maintainer).
-    local page_orn = keep and keep.page_orn or nil
-    if not keep and c and c.key == key then
-        local here = self:_ornKey(self._cursor or 1, self:_spineSkip())
-        local st = c.page_orn and c.page_orn[here]
-        -- The cursor is a POSITION; the page is its first BOOK. A list that
-        -- came back reordered (Home sorts by last opened, so opening a book
-        -- moves it to the front and shifts every book before its old place
-        -- along one) keeps the page on its first book (maintainer: the shelf
-        -- must not shift under the reader).
-        self:_anchorSpineCursor(c.items, items)
-        if st then
-            page_orn = { [self:_ornKey(self._cursor or 1, self:_spineSkip())] = st }
-            keep = c
-        end
-    end
-    self._spine_fetch_live = true
-    self._spine_fetch_cache = { key = key, items = items, at = os.time(), items_sig = sig,
-                                page_orn = page_orn,
-                                orn_sig = keep and keep.orn_sig or nil,
-                                orn_epoch = keep and keep.orn_epoch or nil }
-    return items, nil
-end
-
--- _anchorSpineCursor(old, new): after a refetch that changed the list, put
--- the cursor back on the page's first book. The anchor is the first book of
--- the old page that moved by at most one place: a single book moved to the
--- front (Home's last-opened sort) shifts the books before its old place by
--- exactly one and the rest not at all, so the old first book is found where
--- it now is -- unless it IS the book that moved, which is skipped, and the
--- page starts at the book that followed it. Anything more reordered than
--- that keeps the cursor where it was.
-function BookshelfWidget:_anchorSpineCursor(old, new)
-    if type(old) ~= "table" or type(new) ~= "table" then return end
-    local cur, skip = self._cursor or 1, self:_spineSkip()
-    if cur <= 1 and skip == 0 then return end
-    local function id(it)
-        return type(it) == "table" and (it._series_box_key or it.filepath or it.path or it.name or it.text) or it
-    end
-    local at = {}
-    for j = 1, #new do
-        local k = id(new[j])
-        if k ~= nil and at[k] == nil then at[k] = j end
-    end
-    for i = cur, math.min(#old, cur + 40) do
-        local j = at[id(old[i])]
-        if j and math.abs(j - i) <= 1 then
-            if j ~= cur or i ~= cur then
-                self:_setSpineCursor(j, (i == cur) and skip or 0)
-            end
-            return
-        end
-    end
-end
-
--- _expireSpineFetch(): the next fetch goes to the source again (a book's
--- record changed), but a list that comes back the same keeps its ornament
--- page states; dropping the cache outright made every return from a book at
--- page > 1 rebuild the whole page map.
-function BookshelfWidget:_expireSpineFetch()
-    local c = self._spine_fetch_cache
-    if c then c.at = -math.huge end
-end
-
--- _spineItemsSig(items) -> a string naming the list: its books (or groups,
--- by first path and size) in order. Cheap next to the map build it saves.
-function BookshelfWidget:_spineItemsSig(items)
-    local parts = {}
-    for i = 1, #(items or {}) do
-        local it = items[i]
-        local id = type(it) == "table" and (it.filepath or it.path or it.name or it.text) or it
-        local n = type(it) == "table" and it.books and #it.books or 0
-        parts[i] = tostring(id) .. "#" .. n
-        if type(it) == "table" and (it._series_box or it._series_display_books) then
-            parts[i] = parts[i] .. ":" .. require("lib/bookshelf_series_boxes").signature(it)
-        end
-    end
-    return table.concat(parts, "\0")
-end
-
--- _spineUpdateBookCounts(all_items, total_hint) — the footer's range reads
--- in BOOKS, but the cursor counts ITEMS, and a flattened stack is one item
--- holding many books ("1-13 of 47" over a shelf of forty spines read as
--- wrong). For whole-list sources, sum member counts across the list: total,
--- and how many books stand before the cursor. Windowed sources (home,
--- folders, search, OPDS) are one book per item, so item units already ARE
--- book units and the fields stay nil.
-function BookshelfWidget:_spineUpdateBookCounts(all_items, total_hint)
-    self._spine_books_total, self._spine_books_before = nil, nil
-    if not self:_isSpineMode() then return end
-    if total_hint then
-        -- Windowed source: the repo attaches the flattened counts to the
-        -- page table when it can (series groups); a window without them is
-        -- one book per item and the item-unit fallback is already exact.
-        if type(all_items) == "table" and all_items.spine_books_total then
-            self._spine_books_total  = all_items.spine_books_total
-            self._spine_books_before = all_items.spine_books_before or 0
-        end
-        return
-    end
-    local total, before = 0, 0
-    for i = 1, #all_items do
-        local it = all_items[i]
-        if it then
-            local members = it._series_display_books or it.books
-            local n = (not it._series_box and members and #members > 0) and #members or 1
-            total = total + n
-            if i < (self._cursor or 1) then before = before + n end
-        end
-    end
-    -- Plus the spines of the CURRENT item already behind us, when this page
-    -- resumes partway through one.
-    before = before + self:_spineSkip()
-    self._spine_books_total, self._spine_books_before = total, before
-end
-
--- _spinePageFirsts() — item-index page starts for the WHOLE chip, computed
--- by planning the cached full list once (uncapped rows, grouped by the
--- current row count) and cached beside the fetch cache. This is what makes
--- back-wrap, history-less back-steps, page-jump and skip land on real page
--- boundaries instead of the item-based cursor ceiling (the '247-247 of 247'
--- wrap, then one-more-book-per-back-step).
--- BUILDING IT IS THE EXPENSIVE THING, so nothing gets it by accident.
---
--- The build plans EVERY book in the chip -- width, which means page count,
--- which means a sidecar read for any book whose count or read status is not
--- already in the facts store. On a 200-book folder that is a second or more
--- of file I/O on the way in ("transitions into some collections can freeze
--- for several seconds", Kindle 11th gen).
---
--- It used to happen on every folder entry, because _syncPageFromCursor asked
--- the map which page the cursor was on. Nothing on a spine shelf SHOWS a page
--- number -- the footer counts books ("9-16 of 247"), the go-to dialog asks for
--- a book, and forward/back paging steps by the render's own next_item -- so
--- 200 books were planned to answer a question with no reader.
---
--- Now `build` is opt-in and only the things that genuinely need a boundary
--- pass it: jump to page, jump to last, and the no-history back-step. They are
--- deliberate presses, they pay once, and the answer is cached for the footer
--- and everything else afterwards.
-function BookshelfWidget:_spinePageFirsts(build, dims)
-    local c = self._spine_fetch_cache
-    if c and c.page_firsts and c.firsts_shelves == self:_nShelves() then
-        return c.page_firsts
-    end
-    if not build then return nil end
-    local d = dims or self._shelf_dims
-    if not d or not d.content_w or not d.shelf_h then return nil end
-    local items = c and c.items
-    if not items then
-        items = select(1, self:_spineCachedFetch(400))
-        c = self._spine_fetch_cache
-    end
-    if not items or #items == 0 then return nil end
-    local ok, firsts = pcall(function()
-        local SpineShelf  = require("lib/bookshelf_spine_shelf")
-        local SpineLayout = require("lib/bookshelf_spine_layout")
-        -- The options the render plans with (see _spinePlanBase): the whole
-        -- list is already what face-outs are chosen from here.
-        local opts = self:_spinePlanBase(d.content_w, d.shelf_h, items)
-        opts.n_rows        = math.huge
-        -- How this plan will be CUT into pages (SpineLayout.paginate, just
-        -- below). plan() needs it so its row-end ornament decisions land on
-        -- the same rows the render will decide for: without it the two pack
-        -- differently and the page boundaries this function produces are not
-        -- the ones the render follows.
-        opts.rows_per_page = self:_nShelves()
-        -- Pagination only. Balancing every row of the chip jointly was 585ms
-        -- on a PW5 at 1234 books (balanceRows is a DP over rows x books), and
-        -- each page balances its OWN two rows from the greedy fill when it
-        -- renders, so the greedy boundaries are the ones the real pages follow.
-        opts.balance       = false
-        -- Dealt from page 1's start, so every page's recorded state
-        -- continues the deal page 1 shows (a drill-in's own, _ornFirstState).
-        opts.orn_state     = self:_ornFirstState()
-        local plan = SpineShelf.plan(items, opts)
-        -- Every page's start in the ornament deck (see _ornStartState).
-        if c then
-            c.page_orn = c.page_orn or {}
-            for k, st in pairs(plan.page_orn or {}) do c.page_orn[k] = st end
-        end
-        local pages = SpineLayout.paginate(plan.rows, self:_nShelves())
-        local out = {}
-        for i = 1, #pages do
-            local en = plan.entries[pages[i].first]
-            out[i] = en and en.item_idx or 1
-        end
-        return out
-    end)
-    if ok and firsts and #firsts > 0 then
-        if c then
-            c.page_firsts = firsts
-            c.firsts_shelves = self:_nShelves()
-        end
-        return firsts
-    end
-    return nil
-end
-
--- ── Ornament deal states ───────────────────────────────────────────────
--- The nth slot on a chip holds the nth card (lib/bookshelf_ornament_deck),
--- so a page must know how far through the deck it starts. The first page
--- starts from nothing; a page reached by paging on starts where the one
--- before ended (recorded by that page's render); anything else asks the page
--- map, which records every page's start while it plans the whole chip.
--- _ornDrill() -> which drill-in the shelf shows ("author:Aeschylus:1"), or
--- nil at its top level. Every drill-in of a spine shelf (an author's books, a
--- folder) dealt from the top of the shelf's deck with the shelf's own seed,
--- so each showed the same pieces in the same places (maintainer, 2026-10-11,
--- Auto with spines on Level 2). Mixed into the seed and the first card, so
--- each drill-in has its own, the same every visit; the top level keeps its.
-function BookshelfWidget:_ornDrill()
-    local path = self._drilldown_path
-    local tip = path and path[#path]
-    if not tip then return nil end
-    local pay = tip.payload
-    return tostring(tip.kind) .. ":"
-        .. tostring(pay and (pay.path or pay.name or pay.series_name or pay.query) or "")
-        .. ":" .. tostring(tip.label or "") .. ":" .. tostring(#path)
-end
-
--- _ornFirstState() -> the deal state page 1 starts from: the deck's top at
--- the shelf's top level, a place of its own in a drill-in (_ornDrill). The
--- page map's plan starts from it too, so later pages continue page 1's deal.
-function BookshelfWidget:_ornFirstState()
-    local Deck = require("lib/bookshelf_ornament_deck")
-    local st = Deck.newState()
-    local drill = self:_ornDrill()
-    if drill then
-        local ok, Orn = pcall(require, "lib/bookshelf_ornaments")
-        if ok and Orn and Orn.hash then st.n = Orn.hash(drill) % 9973 end
-    end
-    return st
-end
-
-function BookshelfWidget:_ornKey(cursor, skip)
-    return tostring(cursor) .. ":" .. tostring(skip or 0)
-end
-
--- _ornSig(): what a recorded state depends on besides the books: the level,
--- the saved order (swap, shuffle, a new piece), the enabled pool and the
--- shelves per page.
-function BookshelfWidget:_ornSig()
-    local ok, Orn = pcall(require, "lib/bookshelf_ornaments")
-    local Deck = require("lib/bookshelf_ornament_deck")
-    -- The pool by identity: Orn.list() hands out the same table while
-    -- nothing is switched, a new one when anything is (a count alone missed
-    -- one piece off and another on).
-    local pool = (ok and Orn) and tostring(Orn.list()) or ""
-    local f = (ok and Orn) and Orn.frequency() or 0
-    -- And the shelf's theme, which picks its pool (Orn.listFor) without
-    -- touching Orn.list() or the deck: choosing one for the shelf on screen
-    -- must not leave later pages dealing from the old pool's states.
-    local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-    local look = (ok_t and TP and TP.shelfKey) and TP.shelfKey() or ""
-    return table.concat({ Deck.levelOf(f), Deck.generation(), self:_nShelves(), pool, look }, "|")
-end
-
-function BookshelfWidget:_ornStartState(dims)
-    local Deck = require("lib/bookshelf_ornament_deck")
-    local cur, skip = self._cursor or 1, self:_spineSkip()
-    local c = self._spine_fetch_cache
-    -- An open-ended feed's window: the cache belongs to another chip.
-    if not c or self._spine_fetch_live == false then return Deck.newState() end
-    c.page_orn = c.page_orn or {}
-    local key = self:_ornKey(cur, skip)
-    -- Something the states depend on changed (a swap, a piece switched on or
-    -- off, the level): forget them all but THIS page's, so the piece being
-    -- edited stays where it is. A shuffle keeps nothing.
-    local sig = self:_ornSig()
-    if c.orn_sig ~= sig then
-        local keep = (c.orn_epoch == Deck.epoch()) and c.page_orn[key] or nil
-        c.page_orn, c.page_firsts = {}, nil
-        if keep then c.page_orn[key] = keep end
-        c.orn_sig, c.orn_epoch = sig, Deck.epoch()
-    end
-    if cur <= 1 and skip == 0 then return self:_ornFirstState() end
-    if c.page_orn[key] then return Deck.copyState(c.page_orn[key]) end
-    self:_spinePageFirsts(true, dims)
-    c = self._spine_fetch_cache or c
-    if c.page_orn and c.page_orn[key] then return Deck.copyState(c.page_orn[key]) end
-    -- No map (a windowed source) or it disagrees: the nearest page before.
-    local best, best_c
-    for k, st in pairs(c.page_orn or {}) do
-        local kc, ks = k:match("^(%d+):(%d+)$")
-        kc, ks = tonumber(kc), tonumber(ks)
-        if kc and (kc < cur or (kc == cur and ks <= skip)) and (not best_c or kc > best_c) then
-            best, best_c = st, kc
-        end
-    end
-    logger.warn("[bookshelf] ornaments: no deal state for page", key, best and "(nearest earlier)" or "(from the start)")
-    -- Kept: once a page has borrowed a state, that is its state. Borrowing
-    -- afresh on the next render found a different page nearer by (the map
-    -- complete by then, or a page recorded since) and the pieces on screen
-    -- swapped half a minute after a book was closed (maintainer, PW5).
-    local st = best and Deck.copyState(best) or Deck.newState()
-    c.page_orn[key] = Deck.copyState(st)
-    return st
-end
-
--- _dropOrnPages(keep_current): after a change to a piece's size or padding,
--- which moves where later pages break. The page on screen keeps its start
--- so the piece being nudged does not jump; the rest is re-learnt.
-function BookshelfWidget:_dropOrnPages(keep_current)
-    local c = self._spine_fetch_cache
-    if not c then return end
-    local key = self:_ornKey(self._cursor or 1, self:_spineSkip())
-    local keep = keep_current and c.page_orn and c.page_orn[key] or nil
-    c.page_firsts, c.page_orn = nil, {}
-    if keep then c.page_orn[key] = keep end
-end
-
--- _spineCursorForPage(p) / _spinePrevPageCursor(cur) — page-map lookups.
-function BookshelfWidget:_spineCursorForPage(p)
-    local firsts = self:_spinePageFirsts(true)
-    if not firsts then return nil end
-    if p < 1 then p = 1 end
-    if p > #firsts then p = #firsts end
-    return firsts[p], #firsts
-end
-
-function BookshelfWidget:_spinePrevPageCursor(cur)
-    local firsts = self:_spinePageFirsts(true)
-    if not firsts then return nil end
-    local prev
-    for i = 1, #firsts do
-        if firsts[i] < cur then prev = firsts[i] else break end
-    end
-    return prev
-end
-
--- _spineTotalPages() -> the REAL page count from the page map, or nil when
--- not in spine mode / no map yet. Spine pages hold a variable number of
--- books, so ceil(total / view-size estimate) is wrong for them: a 121-book
--- chip with a generous capacity estimate reported ONE page, and the footer's
--- "last" and skip-10 -- which target page numbers -- went nowhere while
--- "next" (cursor-based) kept working (device report).
-function BookshelfWidget:_spineTotalPages()
-    if not self:_isSpineMode() then return nil end
-    -- Reads the map, never builds it: this is called while the footer is
-    -- being built, which is every rebuild, and building there is what made
-    -- entering a folder slow. Until something asks for a boundary the
-    -- caller's view-size estimate stands; once it has, this sharpens it.
-    local firsts = self:_spinePageFirsts()
-    local n = firsts and #firsts or nil
-    if n and n > 0 then
-        -- Keep the cached count honest too: at the initial _rebuild the map
-        -- isn't available yet (no shelf dims), so _total_pages starts as the
-        -- estimate; the first caller with a real answer corrects it.
-        self._total_pages = n
-        return n
-    end
-    return nil
-end
-
--- _spinePageIndexForCursor(cur) -> the 1-based page holding cursor, per the
--- page map, or nil when unavailable.
-function BookshelfWidget:_spinePageIndexForCursor(cur)
-    if not self:_isSpineMode() then return nil end
-    -- Never builds: this is called from _syncPageFromCursor on every page
-    -- turn and rebuild. If the map happens to exist it sharpens the answer;
-    -- if not, the caller's view-size estimate stands.
-    local ok, firsts = pcall(self._spinePageFirsts, self)
-    if not ok or not firsts or #firsts == 0 then return nil end
-    local page = 1
-    for i = 1, #firsts do
-        if firsts[i] <= (cur or 1) then page = i else break end
-    end
-    return page
-end
-
--- _spineStep — spine mode's chevron step. Forward advances by the number of
--- books the current page actually shows (variable), remembering where it
--- came from; backward pops that history so the reader retraces the exact
--- pages, falling back to a capacity-sized step when there is no history
--- (e.g. after a jump).
--- ── The spine cursor's within-item offset ──────────────────────────────────
---
--- _cursor is an ITEM index, and a page boundary inside an oversized item (a
--- genre with 157 books is ONE item) cannot be expressed in item units. The
--- offset says how many of that item's spines are already behind us.
---
--- It is stored WITH the cursor it was computed for, and ignored the moment
--- the cursor moves by any other route -- a jump, a chip switch, a restored
--- session, a wrap. Nine places assign _cursor; making each of them remember
--- to clear a companion field is how one of them eventually does not.
-function BookshelfWidget:_setSpineCursor(cursor, skip)
-    self._cursor         = cursor
-    self._spine_skip     = skip or 0
-    self._spine_skip_for = cursor
-end
-
-function BookshelfWidget:_spineSkip()
-    if self._spine_skip_for ~= self._cursor then return 0 end
-    return self._spine_skip or 0
-end
-
-function BookshelfWidget:_spineStep(direction)
-    self._spine_hist = self._spine_hist or {}
-    local shown = self._spine_shown or 0
-    if shown <= 0 then shown = self:_viewSize() end
-    local here = { c = self._cursor, s = self:_spineSkip() }
-    if direction > 0 then
-        local total = self._total_items or 0
-        -- plan told us exactly where the next page starts, INCLUDING when it
-        -- is partway through the item we are already on. Without this the
-        -- cursor could only move in whole items, so a genre or author bigger
-        -- than one page had everything past its first pageful unreachable.
-        local ni, ns = self._spine_next_item, self._spine_next_skip or 0
-        if ni then
-            local nxt = self._cursor + (ni - 1)
-            if total > 0 and nxt > total then return end
-            -- No forward progress (a stale plan, or one item filling the
-            -- page exactly) would wedge the chevron on this page.
-            if nxt == self._cursor and ns <= here.s then return end
-            table.insert(self._spine_hist, here)
-            self:_setSpineCursor(nxt, ns)
-        else
-            local nxt = self._cursor + shown
-            if total > 0 and nxt > total then return end
-            table.insert(self._spine_hist, here)
-            self:_setSpineCursor(nxt, 0)
-        end
-    else
-        local prev = table.remove(self._spine_hist)
-        if type(prev) == "table" then
-            -- Retrace exactly: the page we came from, including how far into
-            -- its first item it started.
-            self:_setSpineCursor(prev.c, prev.s)
-        else
-            -- No history (jump, wrap, relaunch): the page map gives the real
-            -- previous boundary instead of guessing by the CURRENT page's
-            -- shown count (which crept one book at a time off a wrap).
-            local back = self:_spinePrevPageCursor(self._cursor)
-                         or (self._cursor - shown)
-            self:_setSpineCursor(back, 0)
-        end
-    end
-    if self._cursor < 1 then self:_setSpineCursor(1, 0) end
 end
 
 -- _buildPaginationFooter — chevron nav (or series-back label when expanded).
 -- Extracted so _swapShelvesInPlace can construct a fresh footer reflecting
 -- the new page's button-enabled states.
--- _pageCounterText(first, last, total, open_ended) -> the footer's counter.
---
--- TWO FORMATS, and the range is the default. Spine pages hold a variable
--- number of books, so "Page 3 of 27" is a fiction there, and a page number
--- also lies whenever the cursor is misaligned (the swipe-up case
--- _syncPageFromCursor papers over) -- a range is always true. That reasoning
--- has not changed; what changed is that some readers would rather have the
--- page number back, so it is theirs to pick. Pages were always kept
--- internally for the jump dialog and skip-ten, so the number is there to show.
---
--- The open-ended "+" belongs to both. An OPDS feed that has not been walked to
--- the end knows a lower bound only, and dropping the plus in one format would
--- have a partly-walked catalogue claim a total it does not have.
---
--- HAIR SPACES (U+200A) around the dash: bare digits against a hyphen set too
--- tight at this size (the same treatment as the cover page-count badge; the
--- spaces live in the msgid so translators keep or drop them deliberately).
+-- _pageCounterText(first, last, total, open_ended, page, pages) -> the
+-- footer's counter: "Page 3 of 9" ("9+" for an OPDS feed walked only so far).
 -- page/pages override the live values, which is what lets the width probe
 -- measure the WIDEST text the slot may ever hold rather than today's.
-function BookshelfWidget:_pageCounterText(first, last, total, open_ended, page, pages)
-    -- WHICH FORM, decided by the shelf rather than by a setting. The two
-    -- counters are not preferences, they are answers to what the shelf can
-    -- honestly say about itself.
-    --
-    -- A spine page holds a variable number of books, so "page 3 of 27" is a
-    -- number nothing on screen can be checked against, and the page map that
-    -- produces it is built by a second pass that does not always agree with
-    -- the render. A range is arithmetic on the cursor and the total: always
-    -- true, and true from the first paint.
-    --
-    -- Every other style pages by a fixed grid, where the page number IS the
-    -- honest summary and the one every other pager on the device shows.
-    --
-    -- This replaced a reader-facing choice. Offering it asked the reader to
-    -- decide something they have no way to judge, and the wrong half of the
-    -- answer was wrong in a way that looked like a bug: a page count that
-    -- corrected itself on the first turn after a restart.
-    if not self:_isSpineMode() then
-        -- BOTH NUMBERS FROM ONE SOURCE, which on a spine shelf is the page
-        -- MAP. self.page and self._total_pages are maintained separately and
-        -- can be a step apart: _total_pages starts life as a capacity
-        -- ESTIMATE, because at the first _rebuild there are no shelf dims to
-        -- plan a map with, and only the first caller with a real answer
-        -- corrects it. Reading the two independently is how a restart showed
-        -- "1 of 3" and then "2 of 9" on the very next turn, with the same page
-        -- number arriving twice on the way (maintainer).
-        --
-        -- Asking the map for both keeps them in step whatever it says. It is
-        -- computed once and cached beside the fetch (see _spinePageFirsts);
-        -- outside spine mode both calls answer nil and the old fields stand.
-        if not page then
-            local ok_p, p = pcall(function()
-                return self._spinePageIndexForCursor
-                    and self:_spinePageIndexForCursor(self._cursor)
-            end)
-            page = (ok_p and p) or self.page or 1
-        end
-        if not pages then
-            local ok_n, n = pcall(function()
-                return self._spineTotalPages and self:_spineTotalPages()
-            end)
-            pages = (ok_n and n) or self:_totalPages() or 1
-        end
-        -- A page number past the end is the estimate leaking through from the
-        -- other direction; the map is the authority, so clamp to it.
-        if pages and page > pages then page = pages end
-        return open_ended and T(_("Page %1 of %2+"), page, pages)
-                          or  T(_("Page %1 of %2"), page, pages)
-    end
-    return open_ended and T(_("%1\xe2\x80\x8a-\xe2\x80\x8a%2 of %3+"), first, last, total)
-                      or  T(_("%1\xe2\x80\x8a-\xe2\x80\x8a%2 of %3"), first, last, total)
+function BookshelfWidget:_pageCounterText(_first, _last, _total, open_ended, page, pages)
+    page = page or self.page or 1
+    pages = pages or self:_totalPages() or 1
+    if page > pages then page = pages end
+    return open_ended and T(_("Page %1 of %2+"), page, pages)
+                      or  T(_("Page %1 of %2"), page, pages)
 end
 
 function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
-    -- Spine mode: the page map's real count (the caller's total_pages is the
-    -- view-size estimate, which can say 1 for a multi-page shelf).
-    total_pages = self:_spineTotalPages() or total_pages
     local Button         = require("ui/widget/button")
     local HorizontalSpan = require("ui/widget/horizontalspan")
     local VerticalSpan   = require("ui/widget/verticalspan")
@@ -7615,20 +6408,6 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
         return function()
             bw:_markOpdsNav()
             local from_page = bw.page
-            if bw:_isSpineMode() then
-                -- Real page boundaries from the page map, not view-size
-                -- arithmetic (spine pages hold a variable count).
-                local cur = bw:_spineCursorForPage(p)
-                if cur then
-                    bw._cursor = cur
-                    bw._spine_hist = {}
-                    bw:_syncPageFromCursor()
-                    bw._wipe_dir = (p >= from_page) and 1 or -1
-                    bw:_swapShelvesInPlace()
-                    bw:_schedulePreload((p >= from_page) and 1 or -1)
-                    return
-                end
-            end
             local view = bw:_viewSize()
             bw._cursor = math.max(1, (p - 1) * view + 1)
             bw:_clampCursor()
@@ -7679,10 +6458,7 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
     -- reachable regardless of what the page indicator shows.
     local view_size_now    = self:_viewSize()
     local max_cursor_now   = self:_maxCursor()
-    -- Spine: partway into an item counts as "there is a page behind us", even
-    -- though the cursor has not moved off it (see _pageBackPossible).
     local can_step_back    = self._cursor > 1
-                             or (self:_isSpineMode() and self:_spineSkip() > 0)
     -- Open-ended OPDS feed: total_pages counts only the cached window, so it's
     -- a lower bound. The label gains its "+", "last" goes dark (there is no
     -- known last page to jump to), and forward stepping stays live at the end
@@ -7701,9 +6477,6 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
     local can_step_forward = self._cursor < max_cursor_now or open_ended
     -- Spine pages hold a variable count: forward is live exactly while the
     -- last book shown isn't the last book there is.
-    if self:_isSpineMode() then
-        can_step_forward = self:_pageForwardPossible()
-    end
     -- Remembered so a page turn can tell whether any chevron's enabled state
     -- flipped (first/last page reached or left): only then does the footer
     -- need refreshing beyond the page label (see _swapShelvesInPlace).
@@ -7720,8 +6493,7 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
         -- Either branch of the range logic below can supply the total; the
         -- larger is the safe bound, and the open-ended form ("of 249+") is
         -- the wider of the two texts.
-        local counter_total = math.max(tonumber(self._spine_books_total) or 0,
-                                       tonumber(self._total_items) or 0)
+        local counter_total = tonumber(self._total_items) or 0
         local probe = FooterSlots.probeNumber(counter_total)
         local page_need = slot(SLOT_PAGE)
         pcall(function()
@@ -7765,28 +6537,10 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
     -- unify). Pages survive INTERNALLY: the jump dialog and skip-10 still
     -- steer by them; only the display changed.
     local range_first, range_last, range_total
-    if self:_isSpineMode() then
-        if self._spine_books_total and self._spine_books_total > 0 then
-            -- Whole-list source with groups flattened: count BOOKS, since
-            -- that is what stands on the shelf ("1-38 of 312"), not items.
-            range_total = self._spine_books_total
-            range_first = math.min((self._spine_books_before or 0) + 1, range_total)
-            local shown = self._spine_books_shown or 0
-            range_last = math.min(range_first + math.max(shown, 1) - 1, range_total)
-        else
-            -- Windowed sources are one book per item; item units serve.
-            range_first = self._cursor or 1
-            range_total = self._total_items or 0
-            local shown = self._spine_shown or 0
-            range_last = shown > 0
-                and math.min(range_first + shown - 1, range_total) or range_first
-        end
-    else
-        range_first = self._cursor or 1
-        range_total = self._total_items or 0
-        range_last  = math.min(range_first + view_size_now - 1, range_total)
-        if range_last < range_first then range_last = range_first end
-    end
+    range_first = self._cursor or 1
+    range_total = self._total_items or 0
+    range_last  = math.min(range_first + view_size_now - 1, range_total)
+    if range_last < range_first then range_last = range_first end
     local page_text = self:_themeButton(Button:new{
         text = self:_pageCounterText(range_first, range_last, range_total, open_ended),
         -- Adopt the Bookshelf UI font (a FontList-resolvable face), like the
@@ -7836,13 +6590,9 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
                                         -- only READ the map, and before anything
                                         -- had built it the tap jumped to the
                                         -- estimate and stopped short (issue 463).
-                                        if bw:_isSpineMode() then
-                                            go_page(math.huge)()
-                                            return
-                                        end
                                         -- Live count at tap time: the map may
                                         -- have arrived after this footer was built.
-                                        go_page(bw:_spineTotalPages() or total_pages)()
+                                        go_page(total_pages)()
                                     end,
         margin     = bm("last"), bordersize = bs("last"), radius = br("last"),
         enabled    = can_step_forward, show_parent = self,
@@ -7860,12 +6610,6 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
     -- row, into the footer, and on a plain page the fills showed as white
     -- boxes over it (maintainer, on device).
     local under = self:groundIsPainted()
-    if not under then
-        local ok_d, d = pcall(function()
-            return require("lib/bookshelf_spine_shelf").activePlankDesign()
-        end)
-        under = ok_d and d ~= nil
-    end
     require("lib/bookshelf_wallpaper").unfill(under and true or false,
         first, prev, page_text, next_btn, last)
     -- AFTER unfill, which is what turns the icons into alpha bitmaps and
@@ -8471,8 +7215,6 @@ function BookshelfWidget:_jumpToLetterPrefix(prefix)
     local _t0 = _gettime()
 
     local items, sort_key, fetched_via = self:_jumpScanList()
-    local boxed = self:_seriesBoxesEnabled()
-    if boxed then items = self:_spineCachedFetch(SPINE_ALL_LIMIT) end
     local _t_fetch = _gettime()
     if not items or #items == 0 then
         logger.dbg(string.format(
@@ -8502,7 +7244,6 @@ function BookshelfWidget:_jumpToLetterPrefix(prefix)
             local view  = self:_viewSize()
             local page0 = math.floor((i - 1) / view)
             self._cursor = page0 * view + 1
-            if boxed then self._cursor = i end
             self:_clampCursor()
             self:_syncPageFromCursor()
             self:_swapShelvesInPlace()
@@ -8530,23 +7271,7 @@ function BookshelfWidget:_openPageJump()
     local InputDialog = require("ui/widget/inputdialog")
     local InfoMessage = require("ui/widget/infomessage")
     local bw          = self
-    -- ASK FOR WHAT THE FOOTER SHOWS. A grid shelf pages by a fixed number of
-    -- covers, so "page 3" is exact and the footer says so. A spine shelf
-    -- holds a variable number of books a page, its footer shows a BOOK range
-    -- ("31-38 of 243"), and a page number there is the same fiction the
-    -- footer already refuses to print: it comes from a second planning pass
-    -- whose page map can disagree with what the render lays out.
-    --
-    -- Worse than fiction, it was wrong arithmetic. The jump multiplied the
-    -- page by _viewSize(), which is the fixed-grid rule the spine shelf does
-    -- not follow, so a typed page landed neither where the map said nor where
-    -- the render would draw.
-    --
-    -- A book number needs none of that: the cursor IS the book index, and a
-    -- spine page starts at the cursor, so the jump lands on a real page
-    -- boundary by construction.
-    local spine       = bw:_isSpineMode()
-    local total       = spine and (bw._total_items or 0) or bw:_totalPages()
+    local total       = bw:_totalPages()
     if total < 1 then total = 1 end
     local dialog
     local first_row = {
@@ -8573,14 +7298,12 @@ function BookshelfWidget:_openPageJump()
         },
     }
     dialog = InputDialog:new{
-        title       = spine and _("Enter text, letter or book number")
-                             or _("Enter text, letter or page number"),
+        title       = _("Enter text, letter or page number"),
         -- Start empty: pre-filling the current number just forced the user to
         -- clear it before typing anything else. Show where they are as a
-        -- placeholder hint instead, so the context is still there: the first
-        -- book on screen when the footer counts books, the page otherwise.
+        -- placeholder hint instead, so the context is still there.
         input       = "",
-        input_hint  = tostring(spine and (bw._cursor or 1) or bw.page),
+        input_hint  = tostring(bw.page),
         description = string.format(_("(a - z) or (1 - %d)"), total),
         buttons = {
             first_row,
@@ -8591,26 +7314,18 @@ function BookshelfWidget:_openPageJump()
                     callback = function() UIManager:close(dialog) end,
                 },
                 {
-                    text             = spine and _("Go to book") or _("Go to page"),
+                    text             = _("Go to page"),
                     is_enter_default = true,
                     callback         = function()
                         local n = tonumber(dialog:getInputText())
                         if not n or n < 1 or n > total then
                             UIManager:show(InfoMessage:new{
-                                text    = string.format(spine
-                                    and _("Book must be between 1 and %d")
-                                    or  _("Page must be between 1 and %d"), total),
+                                text    = string.format(_("Page must be between 1 and %d"), total),
                                 timeout = 2,
                             })
                             return
                         end
-                        if spine then
-                            -- The cursor is the book index. No grid, no map.
-                            bw._cursor = math.floor(n)
-                        else
-                            local view = bw:_viewSize()
-                            bw._cursor = math.max(1, (math.floor(n) - 1) * view + 1)
-                        end
+                        bw._cursor = math.max(1, (math.floor(n) - 1) * bw:_viewSize() + 1)
                         bw:_clampCursor()
                         bw:_syncPageFromCursor()
                         UIManager:close(dialog)
@@ -8694,7 +7409,6 @@ function BookshelfWidget:_reclaimAfterTurn()
 end
 
 function BookshelfWidget:_swapShelvesInPlace()
-    self:_ornScanWindow()
     local _perf_t0 = _gettime()
     -- Page-turn animation direction, set by the paginate handlers just before
     -- they call us (1 = next, -1 = prev); nil for every other caller (selection
@@ -8726,11 +7440,7 @@ function BookshelfWidget:_swapShelvesInPlace()
     local VIEW_SIZE = self:_viewSize()
     local MAX_FETCH = 400
     local all_items, _total_hint
-    if self:_isSpineMode() then
-        all_items, _total_hint = self:_spineCachedFetch(MAX_FETCH)
-    else
-        all_items, _total_hint = self:_fetchChipItems(MAX_FETCH)
-    end
+    all_items, _total_hint = self:_fetchChipItems(MAX_FETCH)
     all_items = all_items or {}
     local _perf_t1 = _gettime()
     logger.dbg(string.format("[bookshelf perf] _swapShelves: fetch=%.0fms items=%d chip=%s",
@@ -8759,8 +7469,6 @@ function BookshelfWidget:_swapShelvesInPlace()
     local rows
     if self:_isListMode() then
         rows = self:_buildListRows(items, d.content_w, d.shelf_h, d.book_gap or d.PAD, n_shelves)
-    elseif self:_isSpineMode() then
-        rows = self:_buildSpineRows(items, d.content_w, d.shelf_h, d.book_gap or d.PAD, n_shelves)
     else
         rows = self:_buildShelfRows(items, d.content_w, d.shelf_h, d.book_gap or d.PAD, n_shelves)
     end
@@ -8815,10 +7523,6 @@ function BookshelfWidget:_swapShelvesInPlace()
         local ListGeom = require("lib/bookshelf_list_geom")
         local ListRow  = require("lib/bookshelf_list_row")
         slot_w, slot_h = ListGeom.thumbSize(d.shelf_h, ListRow.RING)
-    elseif self:_isSpineMode() then
-        -- Same substitution as _rebuild's extraction site: face-out size.
-        slot_h = d.shelf_h
-        slot_w = math.floor(d.shelf_h / 1.5)
     end
     local _perf_tk0 = _gettime()
     self:_kickOffMissingMetaExtraction(items, slot_w, slot_h, d.hero_cover_w, d.hero_cover_h)
@@ -8838,10 +7542,6 @@ function BookshelfWidget:_swapShelvesInPlace()
     local ListRow      = list_rows and require("lib/bookshelf_list_row") or nil
     local VerticalSpan = list_rows and require("ui/widget/verticalspan") or nil
     local old_rows = {}
-    if d.row_pitch then self:_hangUnder(rows, d.row_pitch, d.hang_top_gap) end
-    -- How high the leaving page's pieces reach, read while its rows still
-    -- hold their painted positions (see _ornReachTop).
-    local old_reach = BookshelfWidget._ornReachTop({ self._inner_vgroup[d.shelf_top_idx] })
     for r = 1, n_shelves do
         local idx = d.shelf_top_idx + 2 * (r - 1)
         old_rows[r] = self._inner_vgroup[idx]
@@ -8883,61 +7583,23 @@ function BookshelfWidget:_swapShelvesInPlace()
     logger.dbg(string.format("[bookshelf perf] _swapShelves: TOTAL=%.0fms page=%d/%d items=%d chip=%s",
         (_gettime() - _perf_t0) * 1000, self.page, self._total_pages or 0,
         self._total_items or 0, self.chip))
-    if not self:_isSpineMode() then
-        -- The same turn summary the spine mode gets (below): one line per
-        -- page turn at DEBUG level -- diagnosable with debug logging on (or
-        -- a diagnostics build), never a disk write per turn in a release
-        -- (user ruling). It earned its keep the first day it existed.
-        local _builds_n, _builds_ms, _covers_n = 0, 0, 0
-        if Repo.drainBuildStats then
-            _builds_n, _builds_ms, _covers_n = Repo.drainBuildStats()
-        end
-        logger.dbg(string.format(
-            "[bookshelf perf] shelf turn: build=%.0fms (fetch=%.0f rows=%.0f"
-            .. " builds=%d/%.0fms covers=%d) mode=%s chip=%s",
-            (_gettime() - _perf_t0) * 1000,
-            (_perf_t1 - _perf_t0) * 1000,
-            (_perf_t2 - _perf_t1) * 1000,
-            _builds_n, _builds_ms, _covers_n,
-            self:_isListMode() and "list" or "covers",
-            tostring(self.chip)))
+    -- The same turn summary the spine mode gets (below): one line per
+    -- page turn at DEBUG level -- diagnosable with debug logging on (or
+    -- a diagnostics build), never a disk write per turn in a release
+    -- (user ruling). It earned its keep the first day it existed.
+    local _builds_n, _builds_ms, _covers_n = 0, 0, 0
+    if Repo.drainBuildStats then
+        _builds_n, _builds_ms, _covers_n = Repo.drainBuildStats()
     end
-    if self:_isSpineMode() then
-        -- Turn summary at DEBUG level (a release must not write a log line
-        -- per page turn -- user ruling; a diagnostics build raises it): the
-        -- build half now, the paint half (renders + cover samples) drained
-        -- on the tick after the repaint.
-        local swap_ms = (_gettime() - _perf_t0) * 1000
-        local ok_ss, SS = pcall(require, "lib/bookshelf_spine_shelf")
-        local plan = ok_ss and SS and SS._last_plan or nil
-        -- fetch / rows / kick / tiles split the build so the slow bucket is
-        -- visible from a stock crash.log: the 3-row full-screen report spent
-        -- seconds in `build` with plan+pages+look accounting for a fraction.
-        local tiles_ms, tiles_n = 0, 0
-        if ok_ss and SS and SS.drainTileStats then
-            tiles_ms, tiles_n = SS.drainTileStats()
-        end
-        logger.dbg(string.format(
-            "[bookshelf perf] spine turn: build=%.0fms (fetch=%.0f rows=%.0f"
-            .. " tiles=%.0f/%d kick=%.0f plan=%.0f hydrate=%.0f/%d"
-            .. " pages=%.0f look=%.0f) chip=%s",
-            swap_ms,
-            (_perf_t1 - _perf_t0) * 1000,
-            (_perf_t2 - _perf_t1) * 1000,
-            tiles_ms, tiles_n, _perf_kick_ms or -1,
-            plan and plan.total_ms or -1,
-            plan and plan.hydrate_ms or -1, plan and plan.hydrated or -1,
-            plan and plan.pages_ms or -1, plan and plan.look_ms or -1,
-            tostring(self.chip)))
-        UIManager:nextTick(function()
-            if ok_ss and SS and SS.drainRenderStats then
-                local n, ms, samples = SS.drainRenderStats()
-                logger.dbg(string.format(
-                    "[bookshelf perf] spine turn paint: renders=%d %.0fms samples=%d",
-                    n, ms, samples))
-            end
-        end)
-    end
+    logger.dbg(string.format(
+        "[bookshelf perf] shelf turn: build=%.0fms (fetch=%.0f rows=%.0f"
+        .. " builds=%d/%.0fms covers=%d) mode=%s chip=%s",
+        (_gettime() - _perf_t0) * 1000,
+        (_perf_t1 - _perf_t0) * 1000,
+        (_perf_t2 - _perf_t1) * 1000,
+        _builds_n, _builds_ms, _covers_n,
+        self:_isListMode() and "list" or "covers",
+        tostring(self.chip)))
     -- Scope the refresh to the shelf area (top of row 1 down to the screen
     -- bottom, covering the rows + pagination footer). The swap only changed
     -- the shelves and footer; the hero and chip strip above are untouched, so
@@ -9006,9 +7668,6 @@ function BookshelfWidget:_swapShelvesInPlace()
             local new_bb = Blitbuffer.new(Screen.bb:getWidth(), Screen.bb:getHeight(),
                                           Screen.bb:getType())
             self:paintTo(new_bb, 0, 0)
-            -- Up to the highest piece of either page, now both are placed.
-            ry = math.max(0, math.min(ry, old_reach or ry,
-                BookshelfWidget._ornReachTop({ rows[1] }) or ry))
             -- Rows only when the footer's band is known: the footer is
             -- handled separately below so its icons don't wipe every turn.
             rh = self.height - ry
@@ -9040,12 +7699,7 @@ function BookshelfWidget:_swapShelvesInPlace()
             -- hearts reported on reader return. Starting the region a PAD
             -- higher sweeps them.
             local base_ry = BookshelfWidget._rowsRegionTop(shelf_top, d)
-            -- Decided at refresh time, after the paint has placed the new
-            -- page's pieces: up to the highest piece of either page.
-            local function rowsTop()
-                return math.max(0, math.min(base_ry, old_reach or base_ry,
-                    BookshelfWidget._ornReachTop({ rows[1] }) or base_ry))
-            end
+            local function rowsTop() return base_ry end
             if footer_rect and footer_band and footer_band.y > base_ry then
                 -- Rows band + only the changed part of the footer. The
                 -- widget repaint covers both; the flash covers just these.
@@ -9460,156 +8114,6 @@ function BookshelfWidget:_shelfSlotRect(fp)
     return found
 end
 
--- _repaintSelectionHighlight(old_fp, new_fp) — preview-tap fast path.
---
--- _swapShelvesInPlace was costing ~950ms per tap on a 329-item chip because
--- it re-runs _fetchChipItems (8 × Repo.buildBookMeta ≈ 120ms/book) just so
--- the selected-spine border can repaint. The on-screen shelves haven't
--- changed — only two slots' borders flip — so we rebuild those two slots
--- and leave the rest alone.
---
--- Limitations:
---   * SeriesStack slots ignored: their is_selected flag is also baked at
---     init time; if the changed selection happens to be the first book of
---     a visible series, the series border won't update until the next
---     _rebuild. Rare enough to defer.
---   * Falls back to _swapShelvesInPlace if both old + new are off the
---     current page (e.g. preview was set before pagination): without a
---     matching slot to swap, the visible state would be wrong.
--- _repaintSpineSelection(old_fp, new_fp) — spine mode's selection repaint.
--- The slots paint their lift from their own is_selected flag, so moving the
--- selection is flipping two flags and dirtying the union of their rects
--- (padded upward for the lift headroom) -- no widget rebuilding at all.
-function BookshelfWidget:_repaintSpineSelection(old_fp, new_fp)
-    local _perf_t0 = _gettime()
-    local d = self._shelf_dims
-    if not d or not self._inner_vgroup then return end
-    local union
-    local function expand(g)
-        if not g then return end
-        if not union then union = g:copy() return end
-        local x1 = math.min(union.x, g.x)
-        local y1 = math.min(union.y, g.y)
-        local x2 = math.max(union.x + union.w, g.x + g.w)
-        local y2 = math.max(union.y + union.h, g.y + g.h)
-        union.x, union.y, union.w, union.h = x1, y1, x2 - x1, y2 - y1
-    end
-    local changed = 0
-    local faceout_hit = false
-    for r = 1, (d.n_shelves or 1) do
-        local row = self._inner_vgroup[(d.shelf_top_idx or 1) + 2 * (r - 1)]
-        -- Row shape: OverlapGroup{ plank, HorizontalGroup{ slot, span, ... } };
-        -- an empty row carries only the plank.
-        -- BY NAME, NOT BY POSITION. The row used to be
-        -- OverlapGroup{ plank, HorizontalGroup{ slots } } and this read
-        -- row[2]. The shelf recess is now inserted at index 2 whenever there
-        -- is a ground behind the shelf, so row[2] became the recess, this
-        -- loop walked a widget with no slots in it, and tapping a book
-        -- stopped lifting it -- but only with a wallpaper up, which is
-        -- exactly how it was reported (maintainer). rowWidget registers its
-        -- slots by filepath; the positional walk stays as the fallback for a
-        -- row built before that.
-        local slots = row and row._slots_by_fp
-        if slots then
-            -- NOT ipairs({ old_fp, new_fp }): on the first tap old_fp is nil,
-            -- the table is { nil, new_fp }, and ipairs stops at index 1 -- the
-            -- new book was in the registry and never asked for. That is the
-            -- whole of "the first tap after a restart never lifts".
-            local want = {}
-            if type(old_fp) == "string" then want[#want + 1] = old_fp end
-            if type(new_fp) == "string" then want[#want + 1] = new_fp end
-            for _i, fp in ipairs(want) do
-                local slot = (type(fp) == "string") and slots[fp] or nil
-                if slot then
-                    if slot.entry then
-                        -- The shadow is deliberately NOT part of this: it
-                        -- does not lift with the book, so the only thing that
-                        -- moves is the slot itself (see recess_cols).
-                        slot.is_selected = (fp == new_fp)
-                        expand(slot.dimen)
-                        changed = changed + 1
-                    elseif slot._setLifted and slot.dimen
-                            and slot:_setLifted(fp == new_fp) then
-                        -- A face-out raised or set down in place, its own
-                        -- stack re-arranged (SpineShelf's _setLifted).
-                        expand(slot.dimen)
-                        changed = changed + 1
-                    else
-                        faceout_hit = true
-                    end
-                end
-            end
-        end
-        local hg = (not slots) and row and row[2] or nil
-        if hg then
-            for i = 1, #hg do
-                local slot = hg[i]
-                local fp = slot and slot.book and slot.book.filepath
-                if fp and (fp == old_fp or fp == new_fp) then
-                    if slot.entry then
-                        slot.is_selected = (fp == new_fp)
-                        expand(slot.dimen)
-                        changed = changed + 1
-                    else
-                        -- A face-out wrapper: its selection LIFT is baked at
-                        -- build time, so a flag flip paints nothing.
-                        faceout_hit = true
-                    end
-                end
-            end
-        end
-    end
-    if faceout_hit then
-        -- Rebuild the rows so the face-out's lift (or its return to the
-        -- shelf) actually shows. Favourites only, so the heavier path is
-        -- rare.
-        self:_swapShelvesInPlace()
-        return
-    end
-    if changed > 0 and union then
-        -- Upward by the lift's full reach: a book as tall as the shelf allows
-        -- rises into the strip above its row rather than shrinking (see
-        -- SpineBookSlot's paintTo), and a dirty band that stopped at the
-        -- slot would leave the head of it on screen after a deselect.
-        local pad = math.max(Screen:scaleBySize(12),
-                             self._spine_lift_headroom or 0)
-        union.y = math.max(0, union.y - pad)
-        union.h = union.h + pad
-        -- NOT sideways. The shadow no longer moves when a book lifts, so
-        -- nothing outside the slot changes and widening this would only cost
-        -- refresh area -- which on e-ink is the glitchiness itself.
-        UIManager:setDirty(self, function() return "ui", union, self.dithered end)
-        logger.dbg(string.format(
-            "[bookshelf perf] spine selection: flip=%d %.0fms region=%dx%d",
-            changed, (_gettime() - _perf_t0) * 1000, union.w, union.h))
-    elseif changed > 0 then
-        -- Flags flipped but no region to scope to: the slots have not painted
-        -- yet, so they carry no dimen to union. That is the FIRST selection
-        -- after a fresh shelf, and silently doing nothing there is why the
-        -- first tap after a restart never lifted (maintainer). A whole-widget
-        -- dirty is the wrong size and the right answer: it happens once.
-        UIManager:setDirty(self, "ui")
-        logger.dbg("[bookshelf perf] spine selection: no dimen yet, full repaint")
-    else
-        -- Neither book is on this page (e.g. preview restored from another
-        -- page): nothing to flip, and nothing needs painting.
-        -- Diagnostic detail: which key was looked for, and what the rows
-        -- actually hold. Cheap, dbg-gated, and the only way this was found.
-        local nrows, nkeys, sample = 0, 0, nil
-        for r = 1, (d.n_shelves or 1) do
-            local row = self._inner_vgroup[(d.shelf_top_idx or 1) + 2 * (r - 1)]
-            local slots = row and row._slots_by_fp
-            if slots then
-                nrows = nrows + 1
-                for k in pairs(slots) do nkeys = nkeys + 1; sample = sample or k end
-            end
-        end
-        logger.dbg(string.format(
-            "[bookshelf perf] spine selection: no slot on page new=%s old=%s rows_with_registry=%d keys=%d sample=%s",
-            tostring(new_fp), tostring(old_fp), nrows, nkeys, tostring(sample)))
-    end
-end
-
 function BookshelfWidget:_repaintSelectionHighlight(old_fp, new_fp)
     local _perf_t0 = _gettime()
     if not self._inner_vgroup or not self._shelf_dims then return end
@@ -9620,9 +8124,6 @@ function BookshelfWidget:_repaintSelectionHighlight(old_fp, new_fp)
     -- would happily find a SpineBookSlot by filepath and replace it with a
     -- cover-grid SpineWidget, painting a cover tile into the middle of a
     -- spine row. The spine slots repaint from a flag instead.
-    if self:_isSpineMode() then
-        return self:_repaintSpineSelection(old_fp, new_fp)
-    end
     local d = self._shelf_dims
     local replaced = 0
     local union_dimen
@@ -9771,68 +8272,6 @@ function BookshelfWidget:_refreshListRowInPlace(fp)
     return false
 end
 
--- _refreshSpineSlotInPlace(fp) — spine mode's single-book refresh. The slot
--- paints everything from its book record and plan entry, so refreshing is:
--- fresh record in, look resampled (the trigger is usually "the cover just
--- landed" or "the book was just closed", both of which change what the
--- spine shows), repaint the slot's rect. Geometry (width from page count)
--- deliberately stays until the next full rebuild -- resizing one slot would
--- reflow the whole row for a change the reader may not even notice.
-function BookshelfWidget:_refreshSpineSlotInPlace(fp)
-    local d = self._shelf_dims
-    if not d or not self._inner_vgroup then return false end
-    local SpineShelf = require("lib/bookshelf_spine_shelf")
-    local union
-    for r = 1, (d.n_shelves or 1) do
-        local row = self._inner_vgroup[(d.shelf_top_idx or 1) + 2 * (r - 1)]
-        -- Registry first: row children are not a stable layout (the shelf
-        -- recess sits at index 2 whenever there is a ground behind the
-        -- shelf). The positional walk stays as the fallback.
-        local slots = row and row._slots_by_fp
-        local direct = (type(fp) == "string") and slots and slots[fp] or nil
-        -- One candidate from the registry, or the whole row if this one was
-        -- built before it. Same body either way.
-        local hg = direct and { direct } or ((not slots) and row and row[2] or nil)
-        if hg then
-            for i = 1, #hg do
-                local slot = hg[i]
-                if slot and slot.book and slot.book.filepath == fp
-                        and slot.entry then
-                    local fresh = Repo.buildBookMeta(fp) or slot.book
-                    -- Every spine-side cache of this book goes: look,
-                    -- hydration answers, rendered pixels. Without this a
-                    -- metadata edit (e.g. a Hardcover link) updated the
-                    -- record but the spine kept painting the old title.
-                    SpineShelf.invalidateBook(fp)
-                    slot.book = fresh
-                    slot.entry.book = fresh
-                    slot.entry.look = SpineShelf.shownLook(fresh)
-                    -- The render paints the ENTRY's display fields, not the
-                    -- record: refresh those too.
-                    local label = fresh.display_title or fresh.title
-                    if label and label ~= "" then slot.entry.label = label end
-                    slot.entry.author = fresh.author
-                        or (fresh.authors and fresh.authors[1])
-                        or slot.entry.author
-                    if fresh.series_num and tostring(fresh.series_num) ~= "" then
-                        slot.entry.series_num = tostring(fresh.series_num)
-                    end
-                    -- The cached page fetch still holds the stale record.
-                    self:_expireSpineFetch()
-                    if slot.dimen then
-                        union = union or slot.dimen:copy()
-                    end
-                end
-            end
-        end
-    end
-    if union then
-        UIManager:setDirty(self, function() return "ui", union, self.dithered end)
-        return true
-    end
-    return false
-end
-
 -- _refreshSpineInPlace(fp) — rebuild a single spine in place, preserving
 -- its current is_selected state. Used after a book is closed: the spine
 -- needs to pick up the new percent_finished / status / progress glyph
@@ -9855,7 +8294,6 @@ function BookshelfWidget:_refreshSpineInPlace(fp)
     -- replace it with a cover-grid SpineWidget at slot height -- the
     -- "full-height cover in the middle of the shelf" bug from the device.
     -- The slot repaints from its own record instead.
-    if self:_isSpineMode() then return self:_refreshSpineSlotInPlace(fp) end
     local d = self._shelf_dims
     local replaced_dimen
     local replaced = false
@@ -9927,34 +8365,10 @@ function BookshelfWidget:_paintOpeningEffect(fp)
     -- Opt-out: the cover-opening flex is purely cosmetic. When disabled, open
     -- plainly with no flex frame.
     if not BookshelfSettings.nilOrTrue("open_cover_effect") then return end
-    if not (spine and spine.book and spine.book.filepath == fp) then
-        -- No tapped cover tile on record: a spine-mode open came from a
-        -- SpineBookSlot (double tap, or the expanded second-tap), which has
-        -- its own feedback -- the spine tilts forward, and the hero cover
-        -- flexes when it is showing the same book.
-        if self:_isSpineMode() then
-            pcall(function() self:_paintSpineOpeningEffect(fp) end)
-        end
-        return
-    end
+    if not (spine and spine.book and spine.book.filepath == fp) then return end
     local card = spine._cover_card
     local rect = card and card.dimen
     if not (rect and rect.x and rect.w and rect.w > 8 and rect.h > 8) then return end
-    -- A spine-shelf face-out opens with the SHELF's perspective, not the
-    -- grid's: the viewer sits slightly above (the page block on top says
-    -- so), so the straight-on trapezoid flex read wrong there (user
-    -- report). It tips forward instead -- the same tilt the spines play,
-    -- via the face-out's own page-block painter.
-    if spine.spine_face_out then
-        local ok_ss, SpineShelf = pcall(require, "lib/bookshelf_spine_shelf")
-        if ok_ss and SpineShelf and SpineShelf.paintFaceOutTilt then
-            local rx, ry, rw2, rh2 = SpineShelf.paintFaceOutTilt(spine)
-            if rx then
-                pcall(function() Screen:refreshUI(rx, ry, rw2, rh2) end)
-            end
-        end
-        return
-    end
     -- A selected book wears the thick ring (BorderOverlay) just outside the
     -- card, which visually cages the flex - the 3D lift can't extend past
     -- it. Erase the ring band in the same frame, so the cover pops free of
@@ -10093,78 +8507,6 @@ function BookshelfWidget:_paintOpeningEffect(fp)
         end
     end
     pcall(function() Screen:refreshUI(ux0, uy0, ux1 - ux0, uy1 - uy0) end)
-end
-
--- _findSpineSlot(fp) — the LIVE SpineBookSlot showing this book on the
--- current page, found by the same row walk _repaintSpineSelection uses.
--- Found fresh at effect time rather than via a tap rendezvous: a preview
--- tap rebuilds the rows, so a stored slot instance would be a dead widget
--- with stale geometry. Face-out wrappers (no .entry) are skipped -- their
--- cover tile records itself in SpineWidget.last_tapped and takes the
--- normal flex path.
-function BookshelfWidget:_findSpineSlot(fp)
-    local d = self._shelf_dims
-    if not (fp and d and self._inner_vgroup) then return end
-    for r = 1, (d.n_shelves or 1) do
-        local row = self._inner_vgroup[(d.shelf_top_idx or 1) + 2 * (r - 1)]
-        -- Registry first: row children are not a stable layout (the shelf
-        -- recess sits at index 2 whenever there is a ground behind the
-        -- shelf). The positional walk stays as the fallback.
-        local slots = row and row._slots_by_fp
-        local direct = (type(fp) == "string") and slots and slots[fp] or nil
-        if direct and direct.entry then return direct end
-        local hg = (not slots) and row and row[2] or nil
-        if hg then
-            for i = 1, #hg do
-                local slot = hg[i]
-                if slot and slot.entry and slot.book
-                        and slot.book.filepath == fp then
-                    return slot
-                end
-            end
-        end
-    end
-end
-
--- _paintSpineOpeningEffect(fp) — opening feedback for a book opened FROM A
--- SPINE (no cover tile to flex): the spine tilts forward off the shelf --
--- squashed toward its feet with more of its page block showing -- and, when
--- the hero is mounted and showing the same book, the hero cover plays the
--- standard flex too (the user usually just previewed the book, so the hero
--- is where the cover is actually legible). One EPDC frame, like the flex.
-function BookshelfWidget:_paintSpineOpeningEffect(fp)
-    local ux0, uy0, ux1, uy1
-    local function join(rx, ry, rw, rh)
-        if not (rx and rw and rw > 0) then return end
-        ux0 = math.min(ux0 or rx, rx)
-        uy0 = math.min(uy0 or ry, ry)
-        ux1 = math.max(ux1 or (rx + rw), rx + rw)
-        uy1 = math.max(uy1 or (ry + rh), ry + rh)
-    end
-    local slot = self:_findSpineSlot(fp)
-    if slot then
-        local ok_ss, SpineShelf = pcall(require, "lib/bookshelf_spine_shelf")
-        if ok_ss and SpineShelf and SpineShelf.paintOpeningTilt then
-            join(SpineShelf.paintOpeningTilt(slot))
-        end
-    end
-    -- The hero card is only trusted when it is actually mounted (expanded
-    -- mode tears it down) and showing this book.
-    if not self._expanded then
-        local hc = self._hero_card
-        local hs = hc and hc._cover_spine
-        local card = hs and hs.book and hs.book.filepath == fp
-                     and hs._cover_card
-        local rect = card and card.dimen
-        if rect and rect.w and rect.w > 8 then
-            join(BookshelfWidget.flexCoverOpen(rect, { skip_refresh = true }))
-        end
-    end
-    if ux0 then
-        pcall(function()
-            Screen:refreshUI(ux0, uy0, ux1 - ux0, uy1 - uy0)
-        end)
-    end
 end
 
 -- How much of its width a list thumbnail's artwork keeps while opening.
@@ -11527,20 +9869,12 @@ end
 -- can sleep cleanly with no pending callbacks; re-arm + immediate tick
 -- on wake so visible state catches up without the user waiting up to
 -- a full minute.
--- A picker that keeps its choices in memory while it is open (the Theme
--- library, the ornament collection: Orn.beginDeferred) writes them as it
--- closes; a suspend or KOReader's autosave while one is open lands them too.
-local function flushOpenPickers()
-    local Orn = package.loaded["lib/bookshelf_ornaments"]
-    if Orn and Orn._defer then BookshelfSettings.flush() end
-end
 
 function BookshelfWidget:onSuspend()
     self:_stopStatusTimer()
     -- Suspend can be followed by a SIGTERM (Kindle frame switch) that never
     -- reaches onCloseWidget, so land deferred nav state here too.
     self:_flushNavStateNow()
-    flushOpenPickers()
 end
 
 -- KOReader broadcasts onFlushSettings on its periodic autosave and on a
@@ -11549,7 +9883,6 @@ end
 -- settings, independent of the debounce timer.
 function BookshelfWidget:onFlushSettings()
     self:_flushNavStateNow()
-    flushOpenPickers()
 end
 
 function BookshelfWidget:onResume()
@@ -11666,121 +9999,12 @@ function BookshelfWidget:_chipKeyNeighbour(key, direction)
     return keys[((idx - 1 + direction) % n) + 1]
 end
 
--- _spineItemRows() -> rows, n | nil
--- On a spine shelf, which row each book on THIS page sits on (rows[i] for
--- _page_items[i]) and how many books the page shows. The D-pad's grid arms
--- otherwise work in cover-grid terms, _nShelves() * _nCols() slots with rows
--- _nCols() apart, and a spine page holds far more books than that in rows of
--- varying length: Right from the 8th spine turned the page and Down jumped 4
--- books, so most of each shelf could not be reached (Reddit report). A spine
--- page's items run on to the end of the chip; the render notes which of them
--- it laid out (_noteSpineRows), and only rows noted for this very page and
--- shelf are trusted. nil off spine mode, or before this page has rendered.
-function BookshelfWidget:_spineItemRows()
-    if not self:_isSpineMode() then return nil end
-    local sr = self._spine_rows
-    if not (sr and sr.row_of and sr.chip == self.chip and sr.c == self._cursor
-            and sr.s == self:_spineSkip()) then
-        return nil
-    end
-    local rows, n = {}, 0
-    for i, it in ipairs(self._page_items or {}) do
-        local r = it.filepath and sr.row_of[it.filepath]
-        if not r and type(it.books) == "table" then
-            -- A flattened group spans spines: it sits where it starts.
-            for _j, b in ipairs(it.books) do
-                r = b.filepath and sr.row_of[b.filepath]
-                if r then break end
-            end
-        end
-        if not r then break end
-        rows[i] = r
-        n = i
-    end
-    if n == 0 then return nil end
-    return rows, n
-end
-
--- _spineRowStep(rows, n, cur, dir) -> the book on the row above (dir -1) or
--- below (+1) at the same place along it, clamped to that row's length; nil
--- when there is no such row on the page.
-function BookshelfWidget._spineRowStep(rows, n, cur, dir)
-    local r = rows[cur]
-    if not r then return nil end
-    local start = cur
-    while start > 1 and rows[start - 1] == r do start = start - 1 end
-    local first, last
-    for i = 1, n do
-        if rows[i] == r + dir then
-            first = first or i
-            last = i
-        end
-    end
-    if not first then return nil end
-    return math.min(first + (cur - start), last)
-end
-
 -- ── The keys' cursor on a shelf's modules and dealt ornaments ───────────
 -- A module stands among the page's items (_page_items), so the cursor stops
 -- on it as on a book; a dealt ornament stands between two of them
 -- (pin_after_idx: the item it stands after), so it is a stop of its own,
 -- _cursor_orn, held beside the item index. Press does what a tap does, the
 -- hold chord what a long-press does: their menus, from the keys.
-
--- _keyStep(afters, idx, k, dir) -> "orn", index | "item", index | nil: a
--- left or right step through the page's pieces. afters: where each piece
--- stands (after which item), in order; idx: the cursor's item; k: the
--- piece it is on, or nil. nil: no piece in the way, a book's own move.
-function BookshelfWidget._keyStep(afters, idx, k, dir)
-    if k then
-        local a = afters[k]
-        if afters[k + dir] == a then return "orn", k + dir end
-        if dir > 0 then return "item", a + 1 end
-        return "item", a
-    end
-    if dir > 0 then
-        for j = 1, #afters do if afters[j] == idx then return "orn", j end end
-    else
-        for j = #afters, 1, -1 do if afters[j] == idx - 1 then return "orn", j end end
-    end
-    return nil
-end
-
--- _noteKeyOrn(w_): a dealt piece on the page being built, a stop for the keys
--- (SpineShelf._noteKeyOrn). _buildSpineRows collects and orders them.
-function BookshelfWidget:_noteKeyOrn(w_)
-    local list = self._key_orns_build
-    if not list then return end
-    list[#list + 1] = { w = w_, after = w_.pin_after_idx }
-    local bw = self
-    w_.key_focus = function(w) return bw:_keyOrnWidget() == w end
-end
-
--- _keyOrnIndex() -> the piece the keys' cursor is on (its place in
--- _key_orns), while it is on this page's grid; nil otherwise.
-function BookshelfWidget:_keyOrnIndex()
-    local k = self._cursor_orn
-    if not k then return nil end
-    if not (self._focus_zone == nil or self._focus_zone == "grid") then return nil end
-    if self._cursor_orn_c ~= self._cursor or self._cursor_orn_chip ~= self.chip then return nil end
-    if not (self._key_orns and self._key_orns[k]) then return nil end
-    return k
-end
-
-function BookshelfWidget:_keyOrnWidget()
-    local k = self:_keyOrnIndex()
-    return k and self._key_orns[k].w or nil
-end
-
--- _keyOrnAfters(n) -> where each of the page's pieces stands, in order, past
--- the last book counted as after it (n); nil when there are none.
-function BookshelfWidget:_keyOrnAfters(n)
-    local list = self._key_orns
-    if not (list and #list > 0) then return nil end
-    local out = {}
-    for i, o in ipairs(list) do out[i] = math.min(o.after, n) end
-    return out
-end
 
 -- _paintKeyRing(bb, x, y, size): the keys' ring over a module, inside its
 -- edge, inverting what is under it so it shows on any ground.
@@ -11789,96 +10013,21 @@ function BookshelfWidget:_paintKeyRing(bb, x, y, size)
     Kit.invertRing(bb, x, y, size.w, size.h, Kit.focusWidth(), Space.px(8))
 end
 
--- _keyTargetRect() -> where the piece under the cursor was drawn (its ring),
--- or nil. _keyTargetRepaint(rect): that place again, after the cursor came or
--- went without a rebuild (a zone change, a menu opening).
-function BookshelfWidget:_keyTargetRect()
-    local c = self:_keyOrnWidget()
-    local d = c and c.dimen
-    if not (d and d.x) then return nil end
-    return Geom:new{ x = d.x, y = d.y, w = d.w, h = d.h }
-end
-
-function BookshelfWidget:_keyTargetRepaint(rect)
-    if not rect then return end
-    if self:_isSpineMode() then
-        UIManager:setDirty(self, "ui", rect)
-    else
-        self:_swapShelvesInPlace()
-    end
-end
-
--- _keyTargetPress() / _keyTargetHold() -> true when the cursor is on a
--- piece and its tap or long-press has run.
-function BookshelfWidget:_keyTargetPress()
-    local cell = self:_keyOrnWidget()
-    if not cell then return false end
-    if cell.onTap then
-        cell:onTap()
-    elseif cell.onTapOrnament and not cell:onTapOrnament() then
-        -- A piece with no tap of its own: its menu, what else it can do.
-        return self:_keyTargetHold()
-    end
-    return true
-end
-
-function BookshelfWidget:_keyTargetHold()
-    local cell = self:_keyOrnWidget()
-    if not cell then return false end
-    -- The ring off first, as the menu opens beside the piece.
-    local rect = self:_keyTargetRect()
-    self:_clearDpadFocus()
-    self._cursor_orn = nil
-    self:_keyTargetRepaint(rect)
-    if cell.onHoldOrnament then cell:onHoldOrnament() end
-    return true
-end
-
 function BookshelfWidget:_moveCursor(delta)
     local items = self._page_items
     if not items or #items == 0 then return true end
     local n_cols    = self:_nCols()
-    -- A spine page's own book count, not the cover grid's slot count.
-    local _rows, spine_n = self:_spineItemRows()
-    local view_size = spine_n or (self:_nShelves() * n_cols)
+    local view_size = self:_nShelves() * n_cols
     local cur       = self._cursor_idx or 1
     local new_idx   = cur + delta
-
-    -- A step along a spine page passes through the pieces dealt between its
-    -- books; along a covers page a wide module is one stop and a blank slot
-    -- (_keyStep).
-    if spine_n and (delta == 1 or delta == -1) then
-        local afters = self:_keyOrnAfters(view_size)
-        if afters then
-            local what, v = BookshelfWidget._keyStep(afters, cur, self:_keyOrnIndex(), delta)
-            if what == "orn" then
-                self._cursor_orn, self._cursor_orn_c, self._cursor_orn_chip = v, self._cursor, self.chip
-                self._cursor_idx = math.max(1, math.min(view_size, afters[v]))
-                self:_swapShelvesInPlace()
-                return true
-            elseif what == "item" then
-                new_idx = v
-            end
-        end
-    end
-    self._cursor_orn = nil
 
     if new_idx < 1 then
         if self:_pageBackPossible() then
             self:_markOpdsNav()
             self:_advanceCursor(-1)
             self:_syncPageFromCursor()
-            -- A spine page's length is known only once it is laid out: land on
-            -- its first book, then move to its last now that the rows exist.
-            self._cursor_idx = spine_n and 1 or view_size
+            self._cursor_idx = view_size
             self:_swapShelvesInPlace()
-            if spine_n then
-                local _r, prev_n = self:_spineItemRows()
-                if prev_n and prev_n > 1 then
-                    self._cursor_idx = prev_n
-                    self:_swapShelvesInPlace()
-                end
-            end
         end
         return true
     end
@@ -11963,15 +10112,7 @@ function BookshelfWidget:onBSFocusUp()
 
     if self._focus_zone == "grid" then
         local n_cols = self:_nCols()
-        -- On a spine shelf the top row is the noted first row, however many
-        -- books it holds (see _spineItemRows).
-        local spine_rows, spine_n = self:_spineItemRows()
-        local on_top
-        if spine_rows then
-            on_top = (spine_rows[self._cursor_idx or 1] or 1) <= 1
-        else
-            on_top = self._cursor_idx and self._cursor_idx <= n_cols
-        end
+        local on_top = self._cursor_idx and self._cursor_idx <= n_cols
         if self._cursor_idx and on_top then
             if not self._chip_bar_hidden then
                 self._focus_zone = "chips"
@@ -11996,14 +10137,6 @@ function BookshelfWidget:onBSFocusUp()
                 self._cursor_idx = nil
                 self:_swapShelvesInPlace()   -- clear cursor border from grid
                 self:_swapHeroInPlace()
-            end
-            return true
-        end
-        if spine_rows then
-            local target = self._spineRowStep(spine_rows, spine_n, self._cursor_idx, -1)
-            if target then
-                self._cursor_idx = target
-                self:_swapShelvesInPlace()
             end
             return true
         end
@@ -12129,11 +10262,7 @@ function BookshelfWidget:onBSFocusDown()
         -- the bottom row `below` is past view_size, so target stays nil.
         local target
         local below = cur + n_cols
-        -- A spine shelf steps by its noted rows (see _spineItemRows).
-        local spine_rows, spine_n = self:_spineItemRows()
-        if spine_rows then
-            target = self._spineRowStep(spine_rows, spine_n, cur, 1)
-        elseif below <= view_size then
+        if below <= view_size then
             if items[below] then
                 target = below
             else
@@ -12353,23 +10482,10 @@ for _i, name in ipairs({ "onBSFocusUp", "onBSFocusDown", "onBSFocusLeft", "onBSF
     local move = BookshelfWidget[name]
     BookshelfWidget[name] = function(self, ...)
         local zone, before = self._focus_zone, self:_selectedFilepath()
-        local had = self:_keyTargetRect()
-        -- Up and down leave a piece for the rows (its book's).
-        if name == "onBSFocusUp" or name == "onBSFocusDown" then self._cursor_orn = nil end
         local r = move(self, ...)
         if self._focus_zone ~= zone then
             local after = self:_selectedFilepath()
             if after ~= before then self:_repaintSelectionHighlight(before, after) end
-            -- A module's or a piece's ring, off where it was or on where it is.
-            local now = self:_keyTargetRect()
-            if had or now then
-                if self:_isSpineMode() then
-                    self:_keyTargetRepaint(had)
-                    self:_keyTargetRepaint(now)
-                else
-                    self:_keyTargetRepaint(had or now)
-                end
-            end
         end
         return r
     end
@@ -12428,7 +10544,6 @@ function BookshelfWidget:onBSKbPress()
     end
 
     if self._focus_zone == "grid" then
-        if self:_keyTargetPress() then return true end
         local idx  = self._cursor_idx
         local item = idx and self._page_items and self._page_items[idx]
         if not item then return true end
@@ -12527,13 +10642,7 @@ function BookshelfWidget:onBSKbPress()
             self:_swapShelvesInPlace()
             self:_schedulePreload(1)
         elseif btn == "last" and self:_pageForwardPossible() then
-            if self:_isSpineMode() then
-                local cur, n = self:_spineCursorForPage(math.huge)
-                self._cursor = cur or self:_maxCursor()
-                self._spine_hist = {}
-            else
-                self._cursor = self:_maxCursor()
-            end
+            self._cursor = self:_maxCursor()
             self:_syncPageFromCursor()
             self._footer_cursor_btn = "prev"
             self._wipe_dir = 1
@@ -12590,7 +10699,6 @@ function BookshelfWidget:onBSKbHold()
         return true
     end
     if self._focus_zone == "grid" then
-        if self:_keyTargetHold() then return true end
         local idx  = self._cursor_idx
         local item = idx and self._page_items and self._page_items[idx]
         if not item then return true end
@@ -13333,40 +11441,6 @@ function BookshelfWidget:_anyShelfShowsCaptions()
     return false
 end
 
--- _collapsedSpineSplit(hide_chip_bar, n_shelves) — the collapsed split for
--- spine mode: the grid split's arithmetic WITHOUT the cover squash/stretch
--- clamp. Spine rows are shelves, not cover slots -- they take everything the
--- hero's target share leaves, evenly, so one row means one tall shelf.
-function BookshelfWidget:_collapsedSpineSplit(hide_chip_bar, n_shelves)
-    local PAD, _content_w, chip_h = self:_layoutPrimitives()
-    local label_h      = _footerReserveH()
-    local chip_contrib = hide_chip_bar and 0 or chip_h
-    if not n_shelves or n_shelves < 1 then n_shelves = 1 end
-    -- The hero is the COVER GRID's hero -- the same number regardless of the
-    -- chip's shelf style, which is the list-mode ruling applied here after
-    -- the same bug (the hero jumping size on every chip switch between
-    -- styles). Rows split whatever the standard hero leaves; there is no
-    -- height setting any more -- book height IS rows over available space.
-    local hero_h = _asCoverGrid(function()
-        local _shelf_h, h = self:_collapsedGridSplit(hide_chip_bar)
-        return h
-    end)
-    if type(hero_h) ~= "number" then
-        hero_h = math.floor(self.height * HERO_MIN_FRAC)
-    end
-    local total_pad = PAD + PAD                    -- outer top + hero->chips
-                    + ((not hide_chip_bar) and PAD or 0)
-                    + n_shelves * PAD              -- after each row
-    local available = self.height - chip_contrib - label_h - total_pad
-    -- The hero must still leave every row something to stand in.
-    local min_band = n_shelves * Screen:scaleBySize(60)
-    if hero_h > available - min_band then
-        hero_h = math.max(1, available - min_band)
-    end
-    local shelf_h = math.max(1, math.floor((available - hero_h) / n_shelves))
-    return shelf_h, hero_h
-end
-
 -- _listCollapsedHeroHeight(hide_chip_bar) — the hero a COLLAPSED list shows.
 --
 -- Exactly the height the cover grid would give it on the same screen with the
@@ -13734,8 +11808,7 @@ end
 -- The height the EXPANDED shelf's rows share: the screen less the chrome
 -- _rebuild's expanded layout lays down above and below them -- outer top PAD,
 -- the status strip, the gap under it, the chip bar with the PAD after it, and
--- the footer. The row counts (_maxRows for covers, _spineFillFor for spines)
--- divide this by a row height, so it has to be the layout's own sum.
+-- the footer. The row counts (_maxRows) divide this by a row height, so it has to be the layout's own sum.
 --
 -- It used to be a copy of that sum with three terms frozen: a 20dp strip, the
 -- full gap under it, and a chip bar that was always there. The layout had
@@ -13804,24 +11877,6 @@ function BookshelfWidget:_baseShelves()
     -- Spine mode has its own density pin (per chip, then library key); with
     -- no pin it inherits the cover-grid count below, which is a sensible
     -- shelf regardless of what stands on it.
-    if self:_isSpineMode() then
-        local n = self:_chipListValue("spine_rows")
-        if type(n) == "number" then
-            -- Clamped to the chip editor's own 1-6 range, NOT
-            -- _maxShelfRows(): that is COVER-row geometry, and a
-            -- large-cover layout answers 1 -- which silently ate a 2-row
-            -- pin (device report: dialog said 2, shelf showed one tall
-            -- row). Spine rows are far shorter than cover rows;
-            -- _collapsedSpineSplit's min_band guard already protects a
-            -- genuinely tiny screen by shrinking the hero, never the pin.
-            -- Rows a swipe down on the top panel took (issue 465) come off
-            -- this count as well: otherwise the panel grows and the same
-            -- rows just get shorter (maintainer). Without a pin the count
-            -- below is the cover grid's, which the swipe already lowered.
-            local taken = tonumber(BookshelfSettings.read("top_panel_rows_taken")) or 0
-            return math.max(1, math.min(math.floor(n), 6) - math.max(0, taken))
-        end
-    end
     local max_fit = self:_maxShelfRows()
     local rows = BookshelfSettings.read("bookshelf_rows")
     if type(rows) == "number" then
@@ -13873,12 +11928,6 @@ function BookshelfWidget:_nShelves()
         -- the collapsed height (user ruling: "expanding the shelf should add
         -- extra rows to fill the space"), never by stretching the pinned
         -- rows. Same chrome sum as _maxRows' expanded budget.
-        if self:_isSpineMode() then
-            -- The count the reader zoomed this shelf to, or the fill at the
-            -- collapsed shelf's own height (see _spineFillFor).
-            return self:_spineExpandedRows()
-                   or self:_spineFillFor(self:_baseShelves())
-        end
         -- Expanding (swipe-up, hero -> strip) must always reveal at least one
         -- more row than collapsed; covers squash via ShelfRow to make room.
         return math.max(self:_maxRows(), self:_baseShelves() + 1)
@@ -13900,49 +11949,6 @@ end
 -- has to: nudging the expanded shelf from four rows to three leaves the
 -- collapsed shelf at two, because two rows collapsed still expands to four.
 -- Only asking for two expanded rows pulls the collapsed shelf down to one.
-
--- _spineFillFor(base) — rows the expanded shelf fills at the height a
--- collapsed shelf of `base` rows uses. Parameterised so the collapsed count
--- that belongs with a chosen expanded count can be found by asking it.
-function BookshelfWidget:_spineFillFor(base)
-    local shelf_h_c = self:_collapsedSpineSplit(self._chip_bar_hidden, base)
-    local PAD, content_w, chip_h, footer_h = self:_layoutPrimitives()
-    local available = self:_expandedBand(PAD, content_w, chip_h, footer_h)
-    local n = math.floor(available / (shelf_h_c + PAD))
-    -- Expanding reveals at least one more row than collapsing: it is what the
-    -- swipe-up promises, and on a rotated screen the collapsed-height fill
-    -- does not always gain one on its own.
-    return math.max(base + 1, math.min(n, 8))
-end
-
--- _spineExpandedRows() — the count the reader zoomed the expanded shelf to,
--- or nil when they have not. Two is the floor: one row expanded could never
--- be more than a one-row collapsed shelf.
-function BookshelfWidget:_spineExpandedRows()
-    if not self:_isSpineMode() then return nil end
-    local n = tonumber(self:_chipListValue("spine_rows_expanded"))
-    if not n then return nil end
-    n = math.max(2, math.min(8, math.floor(n)))
-    -- Stale: the collapsed shelf has been set somewhere this gesture does not
-    -- reach (the shelf-style dialog), and a count zoomed against the old one
-    -- would now show no more rows than collapsing does. Fall back to the fill,
-    -- which is what setting the collapsed shelf through the pinch does too.
-    if n <= self:_baseShelves() then return nil end
-    return n
-end
-
--- _spineCollapsedFor(m) — the collapsed count that belongs with an expanded
--- count of m: the smallest one whose own expansion still reaches m.
-function BookshelfWidget:_spineCollapsedFor(m)
-    for n = 1, 6 do
-        -- Never as many as the expanded shelf is showing: expanding reveals
-        -- more rows than collapsing, and where the geometry cannot give the
-        -- count the reader asked for at the collapsed height, it is the
-        -- collapsed shelf that gives way.
-        if self:_spineFillFor(n) >= m then return math.min(n, m - 1) end
-    end
-    return math.min(6, m - 1)
-end
 
 -- _nCols() — columns per shelf row, DPI-independent.
 --   * Portrait: the cover-size setting maps straight to a column count
@@ -14075,7 +12081,6 @@ function BookshelfWidget:_pageSize()
     -- column) and must use it — a fixed 5 against a view showing fewer rows
     -- skips books nothing can then reach, and against more rows repeats the
     -- overlap the cursor rework removed.
-    if self:_isSpineMode() then return self:_viewSize() end
     if self:_isLandscape() and not self:_isListMode() then return 5 end
     return self:_nShelves() * self:_nCols()
 end
@@ -14110,12 +12115,6 @@ function BookshelfWidget:_syncPageFromCursor()
     local last_visible = self._cursor + view - 1
     if total > 0 and last_visible > total then last_visible = total end
     self.page = math.max(1, math.ceil(last_visible / view))
-    -- Spine mode: the page map's answer outranks the view-size arithmetic
-    -- (variable books per page), so page numbers agree with _total_pages
-    -- and the footer's page-number jumps land where they say.
-    local spine_page = self._spinePageIndexForCursor
-                       and self:_spinePageIndexForCursor(self._cursor)
-    if spine_page then self.page = spine_page end
     if self._total_pages and self.page > self._total_pages then
         self.page = self._total_pages
     end
@@ -14144,11 +12143,6 @@ function BookshelfWidget:_maxCursor(total)
     -- the last ITEM -- the view-aligned formula below can strand the tail of
     -- the library (a page that showed fewer than the capacity estimate left
     -- items past (n_pages-1)*view+1 unreachable through the clamp).
-    if self:_isSpineMode() then
-        local t = total or self._total_items
-        if t and t > 0 then return t end
-        return 1
-    end
     local view = self:_viewSize()
     local n_pages
     if total and total > 0 then
@@ -14182,11 +12176,9 @@ function BookshelfWidget:_noteFetchTotals(all_items, total_hint, view)
                             and all_items.opds_open_ended or nil
     local total = total_hint or #all_items
     -- ceil(total / view) under the cursor model (no overlap on pagination).
-    -- Spine mode: the page map knows the real page count (see
-    -- _spineTotalPages); the estimate only bounds it.
     local total_pages = total <= view and 1 or math.ceil(total / view)
     -- Cached for the swipe handlers, which run outside the rebuild.
-    self._total_pages = self:_spineTotalPages() or total_pages
+    self._total_pages = total_pages
     self._total_items = total
     return total
 end
@@ -14196,7 +12188,6 @@ end
 -- selection on a real book of it.
 function BookshelfWidget:_takeFetchedPage(all_items, total_hint, view)
     self:_syncPageFromCursor()
-    self:_spineUpdateBookCounts(all_items, total_hint)
     -- A windowed source (total_hint set) returned the page itself; the others
     -- return the whole list, and the page is cut from it here.
     local items
@@ -14266,13 +12257,6 @@ function BookshelfWidget:_advanceCursor(delta_views, total)
     -- Spine mode steps by what the page actually SHOWED, not by the fixed
     -- view size -- routed here so every pagination surface (footer chevrons,
     -- swipes, d-pad) gets the same behaviour without each branching.
-    if self:_isSpineMode() then
-        local dir = delta_views > 0 and 1 or -1
-        for _i = 1, math.abs(delta_views) do
-            self:_spineStep(dir)
-        end
-        return
-    end
     local view = self:_viewSize()
     self._cursor = self._cursor + delta_views * view
     if self._cursor < 1 then self._cursor = 1 end
@@ -14314,25 +12298,7 @@ function BookshelfWidget:_draftCacheServes(cached, view_size)
 end
 
 function BookshelfWidget:_viewSize()
-    if self:_isSpineMode() then return self:_spineViewCapacity() end
     return self:_nShelves() * self:_nCols()
-end
-
--- _spineViewCapacity() — spine mode's stand-in for rows × cols: the MOST
--- books a page could possibly hold (every spine at minimum width). Spine
--- widths vary per book, so the real per-page count is only known after
--- layout (_spine_shown); this ceiling is what the fetch window and the
--- cursor clamps size themselves by, so a page can never come up short of
--- books it could have shown. Pagination display doesn't use it — the
--- footer shows a "first-last of total" range in spine mode.
-function BookshelfWidget:_spineViewCapacity()
-    local SpineLayout = require("lib/bookshelf_spine_layout")
-    local SpineShelf  = require("lib/bookshelf_spine_shelf")
-    local min_w = Screen:scaleBySize(SpineLayout.MIN_W_DP + SpineShelf.BOOK_GAP_DP)
-    if min_w < 1 then min_w = 1 end
-    local width = self.width or Screen:getWidth()
-    local per_row = math.max(1, math.floor(width / min_w))
-    return per_row * self:_nShelves()
 end
 
 -- _selectedFilepath() — the single "selected book" across expand/collapse, so
@@ -14344,8 +12310,6 @@ function BookshelfWidget:_selectedFilepath()
     -- to the footer, the chips or the top panel, its cover kept the ring
     -- (maintainer). The index is kept, so coming back lands on that book.
     local on_grid = self._focus_zone == nil or self._focus_zone == "grid"
-    -- On a piece: the ring is its, no book's.
-    if on_grid and self:_keyOrnWidget() then return nil end
     if on_grid and self._cursor_idx and self._page_items then
         local ci = self._page_items[self._cursor_idx]
         if ci then
@@ -14375,7 +12339,7 @@ end
 -- lift left on the plank, and without this that strip kept the shadow
 -- (device report).
 function BookshelfWidget:_dirtyDroppedBook(rect)
-    local pad = math.max(Screen:scaleBySize(12), self._spine_lift_headroom or 0)
+    local pad = Screen:scaleBySize(12)
     local y0 = math.max(0, rect.y - pad)
     local y1 = rect.y + rect.h + pad + Screen:scaleBySize(6)
     rect.y, rect.h = y0, y1 - y0
@@ -14444,63 +12408,6 @@ end
 -- nil index (book not located).
 function BookshelfWidget:_setCursorToShow(global_idx, filepath)
     if not global_idx then return end
-    -- Spine pages hold however many spines fit, so the page arithmetic below
-    -- -- which assumes `view` books a page -- is not a page start on a spine
-    -- shelf at all. At a capacity estimate of 80 it sent book 45 to page 1:
-    -- on the maintainer's PW5, page 2 of a 243-book shelf (35-79), a book in
-    -- the top row chosen, swipe up and back down, and the shelf came back at
-    -- 1-34 with the chosen book on neither.
-    --
-    -- The page that was on screen already laid out every row, and noted the
-    -- book each one starts with (_noteSpineRows). A page is named by its first
-    -- book, so any row start is a page start: group those rows into pages of
-    -- the new size from the top, and land on the group holding the chosen
-    -- book. Nothing is planned. (The first fix asked the page map instead,
-    -- which plans every book on the shelf; the maintainer felt it on the PW5's
-    -- first collapse and asked what it would do to a 7,000-book library. This
-    -- is their idea.)
-    --
-    -- The book's own row, by filepath, when the caller knows it: a flattened
-    -- group is ONE item spanning rows, so its item index names where it
-    -- starts, not where the chosen spine is. The item index is the fallback.
-    --
-    -- The group the reader was already looking at is the page they came from,
-    -- so it moves nothing. A later group puts every group above it on the
-    -- back-step history, so back retraces exactly. The rows are trusted only
-    -- for the page and shelf they were noted on -- the view-mode cycle calls
-    -- this on its way INTO spines, holding rows from some earlier render --
-    -- and without them the cursor stays where it is, which beats the
-    -- fixed-size guess that sent the reader to page 1.
-    --
-    -- One approximation, stated rather than hidden: row-end ornaments are
-    -- decided per PAGE, so a page of the new size can pack its rows slightly
-    -- differently from the same rows on the old one. It starts exactly on the
-    -- anchor; its last book can move.
-    if self:_isSpineMode() then
-        local rows = self._spine_rows
-        if rows and rows.chip == self.chip and rows.c == self._cursor
-                and rows.s == self:_spineSkip() and #rows.anchors > 0 then
-            local r = filepath and rows.row_of[filepath]
-            if not r then
-                for i = 1, #rows.anchors do
-                    if rows.anchors[i].c <= global_idx then r = i else break end
-                end
-            end
-            local n = math.max(1, self:_nShelves())
-            local group = r and math.floor((r - 1) / n) or 0
-            if group > 0 and rows.anchors[group * n + 1] then
-                self._spine_hist = self._spine_hist or {}
-                for g = 0, group - 1 do
-                    local a = rows.anchors[g * n + 1]
-                    table.insert(self._spine_hist, { c = a.c, s = a.s })
-                end
-                local land = rows.anchors[group * n + 1]
-                self:_setSpineCursor(land.c, land.s)
-            end
-        end
-        self:_syncPageFromCursor()
-        return
-    end
     local view = self:_viewSize()
     self._cursor = math.max(1, math.floor((global_idx - 1) / view) * view + 1)
     -- Clamp against the ITEM TOTAL, not the page count (#369).
@@ -14542,15 +12449,7 @@ end
 -- rather than stepping (#325).
 function BookshelfWidget:_previewNeighbourBook(direction)
     local books
-    if self:_isSpineMode() and self._spine_page_books
-            and #self._spine_page_books > 0 then
-        -- Spine pages show FLATTENED stack members; the item window below
-        -- skips groups entirely (no filepath), so the previewed member was
-        -- never found and 'next' no-opped on the page anchor while 'prev'
-        -- wrapped to the last book. The row builder stashed exactly what
-        -- the page shows.
-        books = self._spine_page_books
-    else
+    do
         local all_items, total_hint = self:_fetchChipItems(400)
         all_items = all_items or {}
         local view  = self:_viewSize()
@@ -15019,16 +12918,6 @@ end
 -- per-collection layouts (~10-100 dirs) without paying for outliers.
 local FILE_POLL_MAX_SUBDIRS = 200
 
--- _ornamentStamp() -> the ornament folders' stamp, or nil while the ornament
--- module has not been loaded (no spine shelf yet, so nothing to refresh).
--- Stats only; see Ornaments.folderStamp.
-local function _ornamentStamp()
-    local Orn = package.loaded["lib/bookshelf_ornaments"]
-    if not (Orn and Orn.folderStamp) then return nil end
-    local ok, stamp = pcall(function() return Orn.folderStamp() end)
-    return ok and stamp or nil
-end
-
 local function _snapshotHomeDirs()
     local home = require("lib/bookshelf_home_dir").get()
     if not home or home == "" then return nil end
@@ -15102,10 +12991,6 @@ function BookshelfWidget:_startFilePoll()
     -- be compared against.
     if self._home_dir_mtimes == nil then
         self._home_dir_mtimes = _snapshotHomeDirs()
-    end
-    -- The ornament folders' stamp, kept the same way (see _ornamentStamp).
-    if self._orn_stamp == nil then
-        self._orn_stamp = _ornamentStamp()
     end
     self._file_poll_fn    = function() self:_filePollTick() end
     -- The first tick after a start or a resume is prompt whatever the idle
@@ -15215,30 +13100,6 @@ function BookshelfWidget:_filePollTick()
         end
     end
     self._home_dir_mtimes = snap or prev
-    -- Ornaments piggyback on the same tick (maintainer): a piece copied into
-    -- the ornaments folder, or a pack added, shows on the shelf without
-    -- leaving it. A stat per folder; the cached list is dropped so the next
-    -- plan rescans, and the deck takes the new pieces in.
-    local orn_changed = false
-    local Orn = package.loaded["lib/bookshelf_ornaments"]
-    if Orn and Orn.folderStamp then
-        local ok_s, stamp = pcall(function() return Orn.folderStamp() end)
-        if ok_s and stamp then
-            if self._orn_stamp ~= nil and Orn.stampChanged(self._orn_stamp, stamp) then
-                orn_changed = true
-                Orn.invalidate()
-            end
-            self._orn_stamp = stamp
-        end
-    end
-    if orn_changed and not changed and self:_isSpineMode() then
-        logger.dbg("[bookshelf] file poll detected an ornament folder change; rebuilding")
-        UIManager:nextTick(function()
-            if self._file_poll_fn == nil then return end  -- widget torn down
-            self:_rebuild()
-            UIManager:setDirty(self, "ui")
-        end)
-    end
     if changed then
         logger.dbg("[bookshelf] file poll detected dir mtime change; rebuilding")
         local Repo = require("lib/bookshelf_book_repository")
@@ -15286,7 +13147,6 @@ function BookshelfWidget:_schedulePreload(direction)
     -- paints (a spine is colour and text; the few face-out favourites decode
     -- on demand), and the warm loop's decode chunks were exactly what made
     -- the first tap after a chip switch feel dead. Nothing worth warming.
-    if self:_isSpineMode() then return end
     self:_cancelPreload()
     self:_applyCoverCacheBudget()
     self._preload_dir = direction
@@ -15371,7 +13231,7 @@ function BookshelfWidget:_paginateNext()
     -- the neighbouring chip (issue #115). Drilled-in last page is left as a
     -- no-op; back-navigation there happens via the breadcrumb or east-swipe.
     if #self._drilldown_path == 0 and not self._chip_bar_hidden
-            and (total > 1 or self:_isSpineMode()) and self._cursor > 1 then
+            and total > 1 and self._cursor > 1 then
         self:_markOpdsNav()
         self._cursor = 1
         self:_syncPageFromCursor()
@@ -15424,14 +13284,6 @@ function BookshelfWidget:_paginatePrev()
         -- this wrap targets the last page with real books rather than the
         -- blank fetch-me page one beyond it.
         local last_cursor = self:_maxCursor()
-        if self:_isSpineMode() then
-            -- The item-based spine ceiling is the LAST BOOK, which wrapped
-            -- to a one-book page ('247-247 of 247'); the page map's final
-            -- boundary is the real last page.
-            local cur = self:_spineCursorForPage(math.huge)
-            if cur then last_cursor = cur end
-            self._spine_hist = {}
-        end
         -- cursor < last_cursor alone decides: in cover mode total>1 iff
         -- last_cursor>1, and spine's capacity-derived total_pages can read 1
         -- while several REAL pages exist.
@@ -15894,7 +13746,6 @@ function BookshelfWidget:_nudgeColumns(delta)
     -- Spine mode's density knob is its row count (user request): pinch =
     -- denser = more, shorter shelves; spread = fewer, taller books. Same
     -- sign convention as the other two nudges.
-    if self:_isSpineMode() then return self:_nudgeSpineRows(delta) end
     -- The GLOBAL, matching _gridCols: cover columns shape the whole screen
     -- (hero size, chip bar position), so they cannot be per chip and the
     -- pinch moves the one shared count.
@@ -15955,57 +13806,6 @@ function BookshelfWidget:onShelfDiagonalSwipe(_, ges)
     -- Unbound, or no FileManager to ask: KOReader's default binding, which is
     -- DeviceListener:onFullRefresh's one meaningful line for a docless view.
     UIManager:setDirty(nil, "full")
-    return true
-end
-
--- Spread (fingers apart) = zoom in = bigger covers = fewer columns.
--- _nudgeSpineRows(delta) — the pinch/spread density step for spine mode:
--- writes the same per-chip spine_rows pin the Shelf style dialog's nudge
--- does. Starts from the pin when set, else from the row count actually on
--- screen, so the first pinch steps from what the reader is looking at.
--- No draft regrid: spines re-render from their module cache keyed by
--- size, so a full rebuild IS the cheap path here.
-function BookshelfWidget:_nudgeSpineRows(delta)
-    if self._expanded then
-        -- The expanded shelf picks its own count, and the collapsed one
-        -- follows only where it has to (see _spineCollapsedFor).
-        local cur = self:_spineExpandedRows()
-                    or self:_spineFillFor(self:_baseShelves())
-        local new = math.max(2, math.min(8, cur + delta))
-        if new == cur then return true end
-        self:_setChipDensity("spine_rows_expanded", new)
-        local base = self:_spineCollapsedFor(new)
-        if base ~= self:_baseShelves() then
-            self:_setChipDensity("spine_rows", base)
-        end
-        self._nav_dirty = true
-        self:_scheduleNavFlush()
-        self:_clearDpadFocus()
-        self:_rebuild()
-        UIManager:setDirty(self, "ui")
-        return true
-    end
-    local cur = tonumber(self:_chipListValue("spine_rows"))
-    if not cur then
-        local ok, n = pcall(self._baseShelves, self)
-        cur = ok and n or 1
-    end
-    cur = math.max(1, math.min(6, math.floor(cur)))
-    local new = math.max(1, math.min(6, cur + delta))
-    -- A no-op at the limit still CONSUMES the gesture (same reasoning as
-    -- the list nudge: falling through hands the pinch to whatever is
-    -- underneath).
-    if new == cur then return true end
-    self:_setChipDensity("spine_rows", new)
-    -- Setting the collapsed shelf puts the expanded one back to filling at
-    -- the new height: a count zoomed against the old shelf no longer
-    -- describes the one the reader just asked for.
-    self:_setChipDensity("spine_rows_expanded", nil)
-    self._nav_dirty = true
-    self:_scheduleNavFlush()
-    self:_clearDpadFocus()
-    self:_rebuild()
-    UIManager:setDirty(self, "ui")
     return true
 end
 
@@ -16098,7 +13898,7 @@ function BookshelfWidget:_nudgeCoverRows(delta, before_rebuild)
     self._nav_dirty = true
     self:_scheduleNavFlush()
     self:_clearDpadFocus()
-    if self:_isListMode() or self:_isSpineMode() then
+    if self:_isListMode() then
         self:_rebuild()
         UIManager:setDirty(self, "ui")
         return true
@@ -24143,7 +21943,6 @@ function BookshelfWidget:_openGroupMenu(group, kind)
             end
             TabModel.save(tabs)
             bw_ref._series_group_cache = nil
-            bw_ref._spine_fetch_cache = nil
             if Repo.invalidateBookCache then Repo.invalidateBookCache("group-series") end
             bw_ref:_rebuild()
             UIManager:setDirty(bw_ref, "ui")
@@ -24197,28 +21996,6 @@ function BookshelfWidget:_openGroupMenu(group, kind)
         for i = #mine, 1, -1 do table.insert(blocks, 1, mine[i]) end
     end
 
-    if kind == "series" and self:_isSpineMode() then
-        local Binding = require("lib/bookshelf_book_binding")
-        blocks[#blocks + 1] = { type = "heading", text = _("Spines") }
-        blocks[#blocks + 1] = { type = "hint",
-            text = _("How this series' books are drawn, on every shelf.") }
-        blocks[#blocks + 1] = { type = "segmented", label = _("Book binding"),
-            items = {
-                { key = "follow",    label = _("Same as shelf") },
-                { key = "hardcover", label = Binding.label("hardcover") },
-                { key = "paperback", label = Binding.label("paperback") },
-            },
-            active_func = function() return Binding.series(source_id) or "follow" end,
-            on_pick = function(key)
-                local value = key ~= "follow" and key or nil
-                if value == Binding.series(source_id) then return end
-                if Binding.setSeries(source_id, value) then
-                    bw_ref:_rebuild()
-                    UIManager:setDirty(bw_ref, "ui")
-                    if dialog then dialog:refresh() end
-                end
-            end }
-    end
 
     -- Custom image (#70). Folders take a filesystem path and may already
     -- have an auto-detected cover.jpg; author/series/genre/tag stacks take a
@@ -24740,7 +22517,7 @@ function BookshelfWidget:_subShelfMemberFps(tab)
         -- sort the fetch missed it on every build (a 79-book favourites shelf
         -- measured 270 ms each time against 0.2 ms).
         local ok, items = pcall(Repo.getBySource, t.source, t.filter,
-            t.sort_priority, 0, SPINE_ALL_LIMIT, { light_only = true })
+            t.sort_priority, 0, ALL_LIMIT, { light_only = true })
         if not ok or type(items) ~= "table" then return end
         for _i, it in ipairs(items) do
             if type(it) == "table" then
@@ -24797,7 +22574,7 @@ function BookshelfWidget:_subShelfSpill(tab)
                 local label = c.label or ""
                 if c.icon and c.icon ~= "" then label = c.icon .. " " .. label end
                 local ok, items = pcall(Repo.getBySource, c.source, c.filter,
-                    c.sort_priority, 0, SPINE_ALL_LIMIT, { lazy_cover = true })
+                    c.sort_priority, 0, ALL_LIMIT, { lazy_cover = true })
                 if ok and type(items) == "table" then
                     for _j, it in ipairs(items) do
                         if type(it) == "table" and type(it.books) == "table" and not it.filepath then

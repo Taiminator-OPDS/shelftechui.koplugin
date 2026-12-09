@@ -2262,13 +2262,13 @@ function Bookshelf:scanAllMetadata()
 end
 
 -- scanPageCounts() — bulk page-count extraction for books that have never
--- been opened (the spine shelf's widths come from page counts, and an
--- unopened reflowable has none until KOReader renders it). Each candidate
+-- been opened (an unopened reflowable has no count until KOReader renders
+-- it). Each candidate
 -- is opened and rendered IN A SUBPROCESS (Trapper:dismissableRunInSubprocess,
 -- the same isolation BIM's extraction uses): a book that crashes the engine
 -- kills its own fork, not KOReader, and the progress dialog's dismiss
--- cancels the pass between books. Counts land in the spine shelf's
--- persisted progress table -- deliberately NOT in a sidecar, because
+-- cancels the pass between books. Counts land in the book facts store
+-- (lib/bookshelf_book_facts_db) -- deliberately NOT in a sidecar, because
 -- creating one marks the book as opened. A rendered count is laid out at the
 -- reader's own global settings (lib/bookshelf_reader_layout), so it is close
 -- to the count the reader will show, and is shown ("user"). Publisher and
@@ -2279,7 +2279,7 @@ end
 function Bookshelf:scanPageCounts(opts)
     opts = opts or {}
     local Repo       = require("lib/bookshelf_book_repository")
-    local SpineShelf = require("lib/bookshelf_spine_shelf")
+    local Facts      = require("lib/bookshelf_book_facts_db")
     local Trapper    = require("ui/trapper")
     local T          = require("ffi/util").template
     local InfoMessage = require("ui/widget/infomessage")
@@ -2293,8 +2293,8 @@ function Bookshelf:scanPageCounts(opts)
     --          column, then a p(N) file name. The first that answers wins.
     -- An opened book's own count (KOReader's, from its sidecar) is a count:
     -- "Only books without a page count" skips it (573), though it follows
-    -- that book's font where the scan's counts share one layout (issue 387,
-    -- SpineShelf.thicknessPages). Recount all probes it; its sidecar, and so
+    -- that book's font where the scan's counts share one layout (issue 387).
+    -- Recount all probes it; its sidecar, and so
     -- its %pages, are left alone either way.
     -- A count from an older scan ("scan", untagged on a never-opened book,
     -- or "layout": a render at crengine's own defaults, 3-4x short of what
@@ -2325,7 +2325,7 @@ function Bookshelf:scanPageCounts(opts)
     -- kept the shelf from answering taps, for a count the store already
     -- serves everywhere it is shown.
     local function persist(fp, pages, tag)
-        SpineShelf.persistPages(fp, pages, tag)
+        Facts.persistPages(fp, pages, tag)
     end
 
     local report = {
@@ -2339,7 +2339,7 @@ function Bookshelf:scanPageCounts(opts)
     }
 
     local function showReport()
-        SpineShelf.flushPersist()
+        Facts.flush()
         Repo.invalidateProgressCache()
         local ok_tok, Tokens = pcall(require, "lib/bookshelf_tokens")
         if not (ok_tok and Tokens and Tokens.pageCountReportHtml) then return end
@@ -2407,7 +2407,7 @@ function Bookshelf:scanPageCounts(opts)
             maybeBreathe()
             local fn = Repo.pageCountFromFilename
                        and Repo.pageCountFromFilename(fp)
-            local pp, _ps, _known, psrc, opened = SpineShelf.cachedProgress(fp)
+            local pp, _ps, _known, psrc, opened = Facts.cachedProgress(fp)
             local _p, _s, _r, pc, _pn, pc_src = Repo.readProgress(fp)
             -- The spine plan used to store a p(N) book's marker as "stable",
             -- as though it were the book's own page numbers; such a row is
@@ -2608,11 +2608,11 @@ function Bookshelf:scanPageCounts(opts)
             end
             return rest
         end
-        SpineShelf.flushPersist()
+        Facts.flush()
         -- The slow pass was chosen (or not) in the dialog, before any of this.
         if report.cancelled or #todo == 0 or opts.render == false then
             todo = filenamePass(calibrePass(todo))
-            SpineShelf.flushPersist()
+            Facts.flush()
             report.remaining = #todo
             finish()
             return
@@ -2730,7 +2730,7 @@ function Bookshelf:scanPageCounts(opts)
                 end
                 -- Flush every few books: a mid-scan crash or battery death
                 -- should not cost the finished work.
-                if #report.rendered % 10 == 0 then SpineShelf.flushPersist() end
+                if #report.rendered % 10 == 0 then Facts.flush() end
             end
         end
         Guard.clear()
@@ -2740,7 +2740,7 @@ function Bookshelf:scanPageCounts(opts)
         for _i, fp in ipairs(filenamePass(calibrePass(failed))) do
             report.failed[#report.failed + 1] = nameFor(fp)
         end
-        SpineShelf.flushPersist()
+        Facts.flush()
         finish()
     end, debug.traceback)
     if not ok_run then
@@ -2816,7 +2816,6 @@ function Bookshelf:refreshHardcoverDetails()
             -- the 30s TTL would happily serve the stale page back).
             pcall(function()
                 if _live_widget and UIManager:isWidgetShown(_live_widget) then
-                    _live_widget._spine_fetch_cache = nil
                     _live_widget:_rebuild()
                     UIManager:setDirty(_live_widget, "ui")
                 end

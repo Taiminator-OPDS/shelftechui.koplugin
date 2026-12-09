@@ -39,10 +39,8 @@ local ViewMode = {}
 ViewMode.COVERS = "covers"
 ViewMode.LIST   = "list"
 ViewMode.AUTO   = "auto"
--- The third presentation: books edge-on, like a real bookcase. Never chosen
--- by the Auto policy -- it is a deliberate, per-chip aesthetic (the opposite
--- of the utilitarian list), so it exists only as an explicit pin.
-ViewMode.SPINES = "spines"
+-- (A stored "spines", the bookcase style ShelfTechUI no longer has, reads as
+-- covers: chipOverride and levelMode don't know it.)
 
 -- effective(expanded, in_folder) -> ViewMode.COVERS | ViewMode.LIST
 --
@@ -59,7 +57,7 @@ end
 -- An Auto chip says which style each drill level wears: Level 1 its top level
 -- (collapsed OR expanded, maintainer 2026-10-11: levels are drill depth, not
 -- screen size), Level 2 everything drilled into below it (folders in folders,
--- series inside an author). Each is covers, list or spines, cycled from two
+-- series inside an author). Each is covers or list, cycled from two
 -- buttons in Shelf style as the sort levels are. Unset is today's Auto: covers
 -- on top, a list inside. Expanded at the top level now follows Level 1, so an
 -- untouched Auto shelf shows covers expanded where it showed a list.
@@ -68,12 +66,11 @@ end
 -- (its own Show as and levels), so nothing in it is ever drilled into.
 ViewMode.LEVEL_KEYS     = { "view_level1", "view_level2" }
 ViewMode.LEVEL_DEFAULTS = { ViewMode.COVERS, ViewMode.LIST }
-ViewMode.LEVEL_CYCLE    = { ViewMode.COVERS, ViewMode.LIST, ViewMode.SPINES }
 
 -- levelMode(value, level) -> the style stored for that level, or its default
 -- for absence or anything this build does not know.
 function ViewMode.levelMode(value, level)
-    if value == ViewMode.COVERS or value == ViewMode.LIST or value == ViewMode.SPINES then
+    if value == ViewMode.COVERS or value == ViewMode.LIST then
         return value
     end
     return ViewMode.LEVEL_DEFAULTS[level] or ViewMode.COVERS
@@ -85,21 +82,6 @@ function ViewMode.auto(tab, drilled)
     tab = tab or {}
     if drilled then return ViewMode.levelMode(tab[ViewMode.LEVEL_KEYS[2]], 2) end
     return ViewMode.levelMode(tab[ViewMode.LEVEL_KEYS[1]], 1)
-end
-
--- nextLevelMode(value, level, no_spines) -> the next style in the cycle from
--- the one that level shows now; spines left out for a catalogue.
-function ViewMode.nextLevelMode(value, level, no_spines)
-    local cur = ViewMode.levelMode(value, level)
-    local cycle = ViewMode.LEVEL_CYCLE
-    for i, m in ipairs(cycle) do
-        if m == cur then
-            local nxt = cycle[i % #cycle + 1]
-            if no_spines and nxt == ViewMode.SPINES then nxt = cycle[(i + 1) % #cycle + 1] end
-            return nxt
-        end
-    end
-    return ViewMode.LEVEL_DEFAULTS[level]
 end
 
 -- ── LIST DENSITY BY LEVEL (5.4.4) ──────────────────────────────────────────
@@ -137,7 +119,6 @@ function ViewMode.densityKeys(tab, key, level)
 end
 
 function ViewMode.isList(mode) return mode == ViewMode.LIST end
-function ViewMode.isSpines(mode) return mode == ViewMode.SPINES end
 
 -- ── THE PER-CHIP OVERRIDE ──────────────────────────────────────────────────
 --
@@ -173,13 +154,13 @@ ViewMode.CHIP_KEY = "view_mode"
 -- as a mode it has no branch for.
 function ViewMode.chipOverride(value)
     if value == ViewMode.LIST or value == ViewMode.COVERS
-            or value == ViewMode.AUTO or value == ViewMode.SPINES then
+            or value == ViewMode.AUTO then
         return value
     end
     return nil
 end
 
--- chipPin(value) -> COVERS | LIST | AUTO | SPINES
+-- chipPin(value) -> COVERS | LIST | AUTO
 --
 -- chipOverride answers "is there a recognised value stored?" and returns nil
 -- for absence. chipPin answers the question the CALLER usually has -- "which

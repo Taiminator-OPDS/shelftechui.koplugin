@@ -77,14 +77,10 @@ local _settings = nil
 --     start menu's quote: its source, refresh, books and colours left out)
 --   * "hardcover_links" (cache) -> settings/bookshelf/hardcover_links.lua
 --   * "opds_cache" (cache)      -> cache/bookshelf/opds.lua
---   * "ornament_decks"          -> settings/bookshelf/ornament_decks.lua (every
---     shelf's order of every piece: 208 KB of a 272 KB file on a PW5, so each
---     preference saved rewrote it, a third of a second a time). Only on its
---     way: lib/bookshelf_ornament_decks_db takes them into SQLite from here
 -- subStoreFor(key) returns the destination store or nil (= the main file).
 -- Sub-stores are lazy-required so they aren't pulled in until a routed key is
 -- touched (and so the standalone test runner can stub them).
-local _mm, _hc, _opds, _od
+local _mm, _hc, _opds
 local function mm()
     _mm = _mm or require("lib/bookshelf_file_store").new(Paths.settingsFile("micromodule_data.lua"))
     return _mm
@@ -97,13 +93,8 @@ local function opds()
     _opds = _opds or require("lib/bookshelf_file_store").new(Paths.cacheFile("opds.lua"))
     return _opds
 end
-local function od()
-    _od = _od or require("lib/bookshelf_file_store").new(Paths.settingsFile("ornament_decks.lua"))
-    return _od
-end
 local function subStoreFor(key)
     if type(key) ~= "string" then return nil end
-    if key == "ornament_decks" then return od() end
     if key:sub(1, 12) == "micromodule_" then return mm() end
     if key == "hardcover_links" then return hc() end
     if key == "opds_cache" then return opds() end
