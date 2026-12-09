@@ -210,6 +210,21 @@ local function drawMine(page, bb, x, y, w, bottom, d, st)
     local gw = math.floor((w - gap) * 0.56)
     local hg = st.goal and st.goal.goal > 0 and st.goal
     Ins.goal(bb, x, y, gw - Look.SHADOW, gh, hg and hg.progress or d.done, hg and hg.goal or d.goal, hg and "Hardcover" or nil)
+    if not hg then
+        -- (this device's goal: a tap sets it; Hardcover's is set there)
+        page:hit(Geom:new{ x = x, y = y, w = gw, h = gh }, function()
+            local SpinWidget = require("ui/widget/spinwidget")
+            UIManager:show(SpinWidget:new{
+                title_text = T(_("%1 goal"), year), info_text = _("Books to finish this year"),
+                value = d.goal, value_min = 1, value_max = 365, value_step = 1, value_hold_step = 10,
+                ok_text = _("Set"),
+                callback = function(spin)
+                    require("bos_settings_store").set("reading_goal", spin.value)
+                    page:refresh("ui")
+                end,
+            })
+        end)
+    end
     Ins.forecast(bb, x + gw + gap, y, w - gw - gap - Look.SHADOW, gh, d)
     y = y + gh + Look.SHADOW + gap
     -- the days you read (a tap: KOReader's reading calendar)

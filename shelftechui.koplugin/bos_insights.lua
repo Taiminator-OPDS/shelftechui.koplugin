@@ -72,10 +72,11 @@ function M.gather()
         local pages, secs = tonumber(row and row[1] and row[1][1]), tonumber(row and row[2] and row[2][1])
         if pages and secs and secs > 600 then d.pages_hr = math.floor(pages / secs * 3600 + 0.5) end
     end)
-    -- the year's goal: Bookshelf's yearly reading goal, books finished this year
+    -- the year's goal (a tap on it in Insights sets it), books finished this year
     d.goal = 24
     pcall(function()
-        local v = require("lib/bookshelf_settings_store").read("micromodule_reading_goal_yearly")
+        local v = require("bos_settings_store").get("reading_goal")
+            or require("lib/bookshelf_settings_store").read("micromodule_reading_goal_yearly")
         if tonumber(v) then d.goal = tonumber(v) end
     end)
     d.done = 0

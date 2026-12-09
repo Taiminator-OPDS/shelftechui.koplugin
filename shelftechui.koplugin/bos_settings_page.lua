@@ -696,7 +696,8 @@ end
 local SHELF_GROUPS = {
     { heading = "Shelves", rows = { "Edit shelves", "Adjust shelf/top panel size" } },
     { heading = "Top panel", rows = { "Status line", "Edit top panel content", "Modules" } },
-    { heading = "Covers and text", rows = { "Cover display", "List view", "Text size", "Home font", "Image contrast" } },
+    { heading = "Covers and lists", rows = { "Cover display", "List view" } },
+    { heading = "_look", rows = { "Text size", "Home font", "Image contrast" } },
     { heading = "Library", rows = { "Library & search", "Hardcover enrichment" } },
     { heading = "More", rows = { "Behavior", "Advanced" } },
 }
@@ -740,7 +741,7 @@ function Page.foldShelves(home, tabs, used, pick)
     end
     -- "Start menu" (where it opens, how wide) beside the start menu's entries
     local sm = take("Start menu")
-    if sm then table.insert(home.items, plainRow(sm, _("Start menu position"))) end
+    home._start_menu = sm and plainRow(sm, _("Start menu position")) or nil
     for _g, g in ipairs(SHELF_GROUPS) do
         local found = {}
         for _r, name in ipairs(g.rows) do
@@ -772,7 +773,10 @@ function Page.foldShelves(home, tabs, used, pick)
                 found[#found + 1] = row
             end
         end
-        if g.heading == "Library" then
+        if g.heading == "_look" then
+            -- (how big and how sharp: Look's)
+            home._to_look = found
+        elseif g.heading == "Library" then
             table.insert(home.items, { heading = _("Library") })
             pick(home.items, { _("Library"), _("For you") })
             for _r, it in ipairs(found) do table.insert(home.items, it) end
@@ -859,15 +863,37 @@ function Page.sections(plugin)
     local home = { id = "stui_home", name = _("Home"), icon = "home", items = {} }
     table.insert(home.items, { heading = _("Home screen") })
     pick(home.items, { _("Status bar"), _("Swipe down on home"), _("Reading summary"),
-        _("Edge swipes on home"), _("Quote in the start menu") })
+        _("Edge swipes on home") })
     local home_more = {}
     pick(home_more, { _("Swipe down from any screen") })
     table.insert(home.items, moreOptions(home_more))
+    -- the start menu: its quote, and where its key sits
+    local sm_items = {}
+    pick(sm_items, { _("Quote in the start menu") })
+    table.insert(home.items, { heading = _("Start menu") })
+    for _i, it in ipairs(sm_items) do table.insert(home.items, it) end
     Page.foldShelves(home, tabs, used, pick)
-    home.rename_as = "stui_home_fm"
-    fold(home, "filemanager_settings", _("File browser"))
-    if home._to_files then table.insert(home.items, home._to_files) home._to_files = nil end
-    fold(home, "filemanager")
+    if home._start_menu then
+        -- (right after the quote, under Start menu)
+        for i, it in ipairs(home.items) do
+            if it == sm_items[#sm_items] then table.insert(home.items, i + 1, home._start_menu) break end
+        end
+        home._start_menu = nil
+    end
+    -- KOReader's file browser (behind home): its settings are Developer
+    -- settings', all but where KOReader starts
+    local fm = { id = "stui_home", items = {}, rename_as = "stui_home_fm" }
+    fold(fm, "filemanager_settings")
+    fold(fm, "filemanager")
+    if home._to_files then table.insert(fm.items, home._to_files) home._to_files = nil end
+    home.tabs = home.tabs or {}
+    for _i, t in ipairs(fm.tabs or {}) do table.insert(home.tabs, t) end
+    for i = #fm.items, 1, -1 do
+        local t = fm.items[i].text or (fm.items[i].text_func and fm.items[i].text_func()) or ""
+        if t:find(_("Start with"), 1, true) == 1 then
+            table.insert(home.items, 2, table.remove(fm.items, i))
+        end
+    end
 
     local reading = { id = "stui_reading", name = _("Reading"), icon = "book.opened", items = { { heading = _("In a book") } } }
     pick(reading.items, { _("Reading toolbar"), _("Quick Settings"), _("Swipe down in a book"), _("Glimpse") })
@@ -876,11 +902,13 @@ function Page.sections(plugin)
     table.insert(reading.items, moreOptions(reading_more))
     fold(reading, "navi", _("Navigation"))
     fold(reading, "typeset", _("Typesetting"))
-    table.insert(reading.items, { heading = _("Words") })
+    table.insert(reading.items, { heading = _("Your reading") })
+    table.insert(reading.items, { text = _("Insights"),
+        description = _("Your reading in numbers: books, pages, ratings, the days and hours you read, the year's goal."),
+        callback = function() require("bos_insights_app").open() end })
     table.insert(reading.items, { text = _("My words"),
         description = _("The words you've looked up, with the line you met each in, and their review."),
         callback = function() require("bos_dict").words() end })
-    table.insert(reading.items, { heading = _("Wrapped: your year in books") })
     for _i, it in ipairs(require("bos_wrapped").settingsItems()) do table.insert(reading.items, it) end
 
     local look = { id = "stui_look", name = _("Look"), icon = "appbar.contrast", items = Page.themeItems() }
@@ -888,6 +916,8 @@ function Page.sections(plugin)
     local note = table.remove(look.items)
     local note_heading = table.remove(look.items)
     table.insert(look.items, { heading = _("Fine-tuning") })
+    for _i, it in ipairs(home._to_look or {}) do table.insert(look.items, it) end
+    home._to_look = nil
     pick(look.items, { _("Interface size") })
     table.insert(look.items, {
         text = _("Paper texture"),
@@ -924,26 +954,6 @@ function Page.sections(plugin)
             callback = function() require("bos_store").open() end,
         },
     } }
-    table.insert(connect.items, { heading = _("Hardcover") })
-    table.insert(connect.items, {
-        text = _("Hardcover"),
-        description = _("hardcover.app, inside home: Want to read is a shelf, what you're reading there joins Reading, your stars and shelves go there as you read, the readers you follow are a key on home's bar (their libraries and figures in Insights), and the store opens on what's popular there."),
-        mandatory_func = function()
-            local HC = require("bos_hardcover")
-            local u = HC.user()
-            return HC.signedIn() and (u and (u.name or u.username) or _("On")) or _("Sign in")
-        end,
-        callback = function()
-            local HUI = require("bos_hardcover_ui")
-            if require("bos_hardcover").signedIn() then HUI.settings() else HUI.signIn() end
-        end,
-    })
-    table.insert(connect.items, {
-        text = _("Hardcover settings"),
-        description = _("What's sent as you read (shelves, progress, a rating at the end), who sees the quotes you share, and the tab on a book's window."),
-        keep_menu_open = true,
-        callback = function() require("bos_hardcover_ui").settings() end,
-    })
     do
         -- which libraries, formats and language the store asks for
         local bd = require("bos_online").bookdrop()
@@ -978,8 +988,28 @@ function Page.sections(plugin)
             table.insert(connect.items, { text = _("Manga"), description = _("Bookdrop's manga reader."),
                 callback = function() bd:openManga() end })
         end
-        table.insert(connect.items, { heading = _("Recommendations") })
     end
+    table.insert(connect.items, { heading = _("Hardcover") })
+    table.insert(connect.items, {
+        text = _("Hardcover"),
+        description = _("hardcover.app, inside home: Want to read is a shelf, what you're reading there joins Reading, your stars and shelves go there as you read, the readers you follow are a key on home's bar (their libraries and figures in Insights), and the store opens on what's popular there."),
+        mandatory_func = function()
+            local HC = require("bos_hardcover")
+            local u = HC.user()
+            return HC.signedIn() and (u and (u.name or u.username) or _("On")) or _("Sign in")
+        end,
+        callback = function()
+            local HUI = require("bos_hardcover_ui")
+            if require("bos_hardcover").signedIn() then HUI.settings() else HUI.signIn() end
+        end,
+    })
+    table.insert(connect.items, {
+        text = _("Hardcover settings"),
+        description = _("What's sent as you read (shelves, progress, a rating at the end), who sees the quotes you share, and the tab on a book's window."),
+        keep_menu_open = true,
+        callback = function() require("bos_hardcover_ui").settings() end,
+    })
+    table.insert(connect.items, { heading = _("Recommendations") })
     do
         -- online picks, lifted out of For you so they're one tap from here
         local fy = by[_("For you")]
@@ -1009,7 +1039,6 @@ function Page.sections(plugin)
 
     local device = { id = "stui_device", name = _("Device"), icon = "appbar.settings", items = {} }
     fold(device, "setting", _("This device"))
-    table.insert(device.items, { heading = _("Keyboard") })
     table.insert(device.items, {
         text = _("Quick keyboard"),
         description = _("A key types at once, as a Kindle's own keyboard does: no waiting for the screen to show the key pressed and released, and the text you type drawn in the screen's fast mode (tidied up when you pause). KOReader's \"Flash keyboard\" still decides whether keys show being pressed."),
@@ -1034,6 +1063,22 @@ function Page.sections(plugin)
     local tools = { id = "stui_tools", name = _("Tools"), icon = "appbar.tools", items = {} }
     fold(tools, "tools", _("Tools"))
     fold(tools, "search", _("Search and look up"))
+    -- KOReader's plugins for books from elsewhere: Connect's, beside the store
+    do
+        local SERVICES = { [_("Calibre")] = true, [_("Cloud storage")] = true, [_("Cloud storage+")] = true,
+            [_("Wallabag")] = true, [_("News downloader (RSS/Atom)")] = true, [_("OPDS catalog")] = true,
+            [_("Calibre metadata search")] = true }
+        local moved = {}
+        for i = #tools.items, 1, -1 do
+            local it = tools.items[i]
+            if not it.heading and it.text and SERVICES[it.text] then table.insert(moved, 1, table.remove(tools.items, i)) end
+        end
+        if #moved > 0 then
+            local at = #connect.items   -- (before More options)
+            table.insert(connect.items, at, { heading = _("Other services") })
+            for k, it in ipairs(moved) do table.insert(connect.items, at + k, it) end
+        end
+    end
 
     local system = { id = "stui_system", name = _("System"), icon = "appbar.menu", items = {} }
     fold(system, "main", _("Shortcuts"))
@@ -1109,6 +1154,11 @@ function Page.sections(plugin)
         checked_func = function() return Store.get("keyboard_look") ~= "koreader" end,
         callback = function() Store.set("keyboard_look", Store.get("keyboard_look") ~= "koreader" and "koreader" or nil) end,
     })
+    -- KOReader's file browser, behind home (Start with stays on Home)
+    if #fm.items > 0 then
+        table.insert(dev.items, { heading = _("KOReader's file browser") })
+        for _i, it in ipairs(fm.items) do table.insert(dev.items, it) end
+    end
     -- (KOReader's screens in your theme, one switch each)
     local screens = by[_("KOReader screens")]
     if screens and screens.sub_item_table_func then

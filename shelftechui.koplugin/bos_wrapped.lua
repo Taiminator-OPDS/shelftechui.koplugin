@@ -6,7 +6,7 @@ Wrapped: your year in books, as a story of full-screen cards.
   M.maybeNotify()     on home: from 1 December the year's card ("Your year is
                       ready"), once; in January, last year's once more if it
                       was never opened. Never over a book.
-  M.settingsItems()   Settings → Reading → Wrapped (and statistics)
+  M.settingsItems()   Settings → Reading → Your reading
   M.copies(manual)    books read as more than one copy, one at a time: merge
                       their reading, keep one copy's, or leave them
 
@@ -1098,11 +1098,11 @@ function M.settingsItems()
     local this = os.date("*t").year
     return {
         {
-            text = T(_("This year so far (%1)"), this),
+            text = T(_("Wrapped: this year so far (%1)"), this),
             callback = function() M.open(this) end,
         },
         {
-            text = T(_("Last year (%1)"), this - 1),
+            text = T(_("Wrapped: last year (%1)"), this - 1),
             enabled_func = function() return Data.secondsIn(this - 1) >= 600 end,
             callback = function() M.open(this - 1) end,
         },
@@ -1145,7 +1145,6 @@ function M.settingsItems()
                 }
             end,
         },
-        { heading = _("Reading statistics") },
         {
             text = _("Books read as more than one copy"),
             description = _("Another edition or a better file of the same book counts as a new book. Merge their reading, or keep one copy's. You're asked on its own when it happens."),
