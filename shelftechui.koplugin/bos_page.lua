@@ -103,7 +103,13 @@ function Page:paintCard(bb)
     local hh = Page.HEADER_H + S(8)
     local kw = S(44)
     local inner = r.w - Look.LINE * 2
-    Look.label(bb, tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE, inner - kw - S(20), hh, 15, { bold = true })
+    -- (Retro, a terminal: a prompt before the caption, a block cursor after)
+    local term = Look.theme.cursor
+    local tw = Look.label(bb, (term and "> " or "") .. tostring(self.caption or ""), r.x + S(20), r.y + Look.LINE,
+        inner - kw - S(40), hh, 15, { bold = true })
+    if term and tw then
+        bb:paintRect(r.x + S(20) + tw + S(6), r.y + Look.LINE + math.floor((hh - S(20)) / 2), S(11), S(20), BLACK)
+    end
     local kx = r.x + r.w - kw - S(10)
     if self.card.radius then
         -- (× on a round outlined key, as the rest of a rounded card's keys)
@@ -179,11 +185,15 @@ function Page:paintTo(bb, x, y)
     end
     local sx0, sx1 = S(6) + kw + S(8), rx - S(8)
     Look.stripes(bb, sx0, math.floor((hh - S(20)) / 2), sx1 - sx0, S(20))
-    local cap = require("bos_look").case(tostring(self.caption or ""))
-    local cw = Look.textWidth(cap, 11) + S(18)
+    local term = Look.theme.cursor
+    local cap = (term and "> " or "") .. require("bos_look").case(tostring(self.caption or ""))
+    local cur = term and S(12) or 0
+    local cw = Look.textWidth(cap, 11) + S(18) + cur
     local cx = sx0 + math.floor((sx1 - sx0 - cw) / 2)
-    Look.box(bb, cx, math.floor((hh - S(24)) / 2), cw, S(24))
-    Look.label(bb, cap, cx, math.floor((hh - S(24)) / 2), cw, S(24), 11, { align = "center" })
+    local cy = math.floor((hh - S(24)) / 2)
+    Look.box(bb, cx, cy, cw, S(24))
+    Look.label(bb, cap, cx, cy, cw - cur, S(24), 11, { align = "center" })
+    if term then bb:paintRect(cx + cw - S(9) - cur + S(2), cy + S(5), S(8), S(14), BLACK) end
     bb:paintRect(0, hh - Look.LINE, W, Look.LINE, BLACK)
     if self.draw then
         local ok, err = pcall(self.draw, self, bb, hh + S(12), W - 2 * self.pad)

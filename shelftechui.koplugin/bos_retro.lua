@@ -132,7 +132,6 @@ function Shadowed:paintTo(bb, x, y)
     local Look = require("bos_look")
     Look.shadow(bb, x, y, s.w, s.h, sh)
     self[1]:paintTo(bb, x, y)
-    Look.decorate(bb, x, y, s.w, s.h)
 end
 
 --- A dialog as a retro window.

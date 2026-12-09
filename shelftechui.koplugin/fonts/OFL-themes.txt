@@ -1,11 +1,5 @@
 Fonts for ShelfTechUI's themes. Each is under the SIL Open Font License 1.1 (full text below).
 
-Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
-Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)
-Copyright (c) 2012, Carrois Type Design, Ralph du Carrois (post@carrois.com www.carrois.com), with Reserved Font Name 'Share'
-Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"
-Copyright 2017, The Mozilla Foundation
-Copyright (c) 2010, Igino Marini (mail@iginomarini.com)
 Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)
 Copyright 2018 The Libre Caslon Text Project Authors (https://github.com/thundernixon/Libre-Caslon)
 

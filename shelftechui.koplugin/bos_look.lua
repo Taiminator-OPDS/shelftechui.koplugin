@@ -49,7 +49,7 @@ L.LINE = math.max(1, math.floor(S(th.line == 0 and 1 or th.line) + 0.5))  -- out
 L.THIN = math.max(1, S(1.5))        -- separators inside a strip
 L.SHADOW = S(4)                     -- room for the shadow of a panel or a card
 L.SHADOW_SMALL = S(3)               -- of a button or a tile
-L.RADIUS = (th.frame == "round" or th.frame == "stitched") and S(th.radius) or 0  -- KOReader frames' corners
+L.RADIUS = th.frame == "round" and S(th.radius) or 0  -- KOReader frames' corners
 
 local PLUGIN_DIR = (debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or ".")
 local FONT_DIR = PLUGIN_DIR .. "/fonts"
@@ -190,16 +190,6 @@ local function outline(bb, x, y, w, h, t, c)
 end
 L.outline = outline
 
-local function dashedH(bb, x, y, w, t, c)
-    local d, g = S(4), S(3)
-    for xx = x, x + w - 1, d + g do bb:paintRect(xx, y, math.min(d, x + w - xx), t, c) end
-end
-local function dashedV(bb, x, y, h, t, c)
-    local d, g = S(4), S(3)
-    for yy = y, y + h - 1, d + g do bb:paintRect(x, yy, t, math.min(d, y + h - yy), c) end
-end
-L.dashedH, L.dashedV = dashedH, dashedV
-
 --- A filled diamond centred on cx, cy (half-diagonal r).
 local function diamond(bb, cx, cy, r, c)
     for dy = -r, r do
@@ -207,7 +197,6 @@ local function diamond(bb, cx, cy, r, c)
         bb:paintRect(cx - half, cy + dy, 2 * half + 1, 1, c)
     end
 end
-L.diamond = diamond
 
 local function disc(bb, cx, cy, r, c)
     for dy = -r, r do
@@ -235,12 +224,6 @@ function L.stripes(bb, x, y, w, h, color)
         diamond(bb, x + math.floor(w / 2), mid, S(5), WHITE)
         diamond(bb, x + math.floor(w / 2), mid, S(4), c)
         diamond(bb, x + math.floor(w / 2), mid, S(2), WHITE)
-    elseif b == "ticks" then
-        for xx = x, x + w - line, S(6) do bb:paintRect(xx, y + math.floor(h * 0.2), line, h - 2 * math.floor(h * 0.2), c) end
-    elseif b == "dashed" then
-        dashedH(bb, x, mid, w, math.max(1, S(2)), L.MID)
-    elseif b == "rule" then
-        bb:paintRect(x, mid, w, line, c)
     end
 end
 
@@ -251,8 +234,6 @@ function L.fill(bb, x, y, w, h)
     if f == "stripes" then
         local line = math.max(1, S(1))
         for yy = y, y + h - line, S(3) do bb:paintRect(x, yy, w, line, BLACK) end
-    elseif f == "segments" then
-        for xx = x, x + w - 1, S(7) do bb:paintRect(xx, y, math.min(S(5), x + w - xx), h, L.LIGHT) end
     elseif f == "hatch" then
         for xx = x, x + w - 1, S(4) do bb:paintRect(xx, y, math.min(S(2), x + w - xx), h, L.LIGHT) end
     else
@@ -266,13 +247,7 @@ end
 function L.shadow(bb, x, y, w, h, sh, color)
     if not sh or sh <= 0 then return end
     local s = th.shadow
-    if s == "hard" then
-        if th.frame == "stitched" then
-            bb:paintRoundedRect(x + sh, y + sh, w, h, color or th.shade, S(th.radius))
-        else
-            bb:paintRect(x + sh, y + sh, w, h, color or th.shade)
-        end
-    elseif s == "soft" then
+    if s == "soft" then
         bb:paintRoundedRect(x, y + sh, w, h, th.shade, S(th.radius))
     elseif s == "pages" then
         -- the page block: leaves behind, edge by edge
@@ -295,7 +270,7 @@ function L.box(bb, x, y, w, h, opts)
     if c == BLACK then c = th.ink end
     local f = th.frame
     if sh > 0 then L.shadow(bb, x, y, w, h, sh) end
-    if f == "round" or f == "stitched" then
+    if f == "round" then
         local r = math.min(S(th.radius), math.floor(math.min(w, h) / 2))
         if b > 0 then
             bb:paintRoundedRect(x, y, w, h, c, r)
@@ -303,56 +278,13 @@ function L.box(bb, x, y, w, h, opts)
         else
             bb:paintRoundedRect(x, y, w, h, fill, r)
         end
-        if f == "stitched" and w > S(24) and h > S(20) then
-            local i = b + S(3)
-            local sc = fill == th.paper and L.MID or WHITE
-            dashedH(bb, x + i + S(3), y + i, w - 2 * i - S(6), 1, sc)
-            dashedH(bb, x + i + S(3), y + h - i - 1, w - 2 * i - S(6), 1, sc)
-            dashedV(bb, x + i, y + i + S(3), h - 2 * i - S(6), 1, sc)
-            dashedV(bb, x + w - i - 1, y + i + S(3), h - 2 * i - S(6), 1, sc)
-        end
         return
     end
     if b > 0 then
         bb:paintRect(x, y, w, h, c)
         bb:paintRect(x + b, y + b, w - 2 * b, h - 2 * b, fill)
-        if f == "double" and b >= 3 then
-            -- an engraved double rule: line, gap, line
-            outline(bb, x + 1, y + 1, w - 2, h - 2, b - 2, fill)
-        elseif f == "brackets" and w > S(20) and h > S(14) then
-            local k, t = math.min(S(12), math.floor(w / 3)), math.max(2, S(3))
-            for _i, p in ipairs{ { x, y, 1, 1 }, { x + w, y, -1, 1 }, { x, y + h, 1, -1 }, { x + w, y + h, -1, -1 } } do
-                local px, py, sx, sy = p[1], p[2], p[3], p[4]
-                bb:paintRect(sx > 0 and px or px - k, sy > 0 and py or py - t, k, t, c)
-                bb:paintRect(sx > 0 and px or px - t, sy > 0 and py or py - k, t, k, c)
-            end
-        end
     else
         bb:paintRect(x, y, w, h, fill)
-    end
-end
-
---- Over a frame KOReader drew itself (a plain outline, `b` thick): the
---- theme's details (Fantasy's double rule, Sci-fi's corner brackets,
---- Rustic's stitching).
-function L.decorate(bb, x, y, w, h, b)
-    b = b or L.LINE
-    local f = th.frame
-    if f == "double" and b >= 3 then
-        outline(bb, x + 1, y + 1, w - 2, h - 2, b - 2, WHITE)
-    elseif f == "brackets" and w > S(20) and h > S(14) then
-        local k, t = math.min(S(12), math.floor(w / 3)), math.max(2, S(3))
-        local c = th.ink
-        bb:paintRect(x, y, k, t, c) bb:paintRect(x, y, t, k, c)
-        bb:paintRect(x + w - k, y, k, t, c) bb:paintRect(x + w - t, y, t, k, c)
-        bb:paintRect(x, y + h - t, k, t, c) bb:paintRect(x, y + h - k, t, k, c)
-        bb:paintRect(x + w - k, y + h - t, k, t, c) bb:paintRect(x + w - t, y + h - k, t, k, c)
-    elseif f == "stitched" and w > S(24) and h > S(20) then
-        local i = b + S(3)
-        dashedH(bb, x + i + S(3), y + i, w - 2 * i - S(6), 1, L.MID)
-        dashedH(bb, x + i + S(3), y + h - i - 1, w - 2 * i - S(6), 1, L.MID)
-        dashedV(bb, x + i, y + i + S(3), h - 2 * i - S(6), 1, L.MID)
-        dashedV(bb, x + w - i - 1, y + i + S(3), h - 2 * i - S(6), 1, L.MID)
     end
 end
 
@@ -365,7 +297,7 @@ function L.button(bb, x, y, w, h, label, opts)
     local down = opts.down
     local on = opts.on -- a toggle that's on: filled, still raised
     local sh = opts.shadow or L.SHADOW_SMALL
-    local o = (down and th.shadow == "hard") and sh or 0
+    local o = 0
     L.box(bb, x + o, y + o, w, h, { shadow = (enabled and not down) and sh or 0,
         fill = (down or on) and th.press or th.paper, color = enabled and th.ink or L.LIGHT, border = opts.border })
     if th.frame == "page" and not (down or on) and w > S(30) and h > S(24) then
@@ -392,24 +324,17 @@ end
 --- its edge faces down; -1: below, facing up), `sh` deep. Retro: a rule and
 --- a hard black band.
 function L.edge(bb, x, y, w, dir, sh)
-    local t = th.frame == "double" and 1 or L.LINE
+    local t = L.LINE
     local c = th.ink
     local s = th.shadow
     local ry = dir > 0 and (y - t) or y
     bb:paintRect(x, ry, w, t, c)
-    if th.frame == "double" then
-        bb:paintRect(x, dir > 0 and (y - S(4)) or (y + S(3)), w, 1, c)
-    end
-    if s == "hard" then
-        bb:paintRect(x, dir > 0 and y or (y - sh), w, sh, th.shade)
-    elseif s == "soft" then
+    if s == "soft" then
         bb:paintRect(x, dir > 0 and y or (y - S(3)), w, S(3), th.shade)
     elseif s == "pages" then
         for k = 1, S(6) do
             bb:paintRect(x, dir > 0 and (y + k - 1) or (y - k), w, 1, k % 3 == 0 and th.shade or WHITE)
         end
-    elseif th.frame == "brackets" then
-        bb:paintRect(x, dir > 0 and (y + S(2)) or (y - S(3)), w, 1, c)
     end
 end
 
@@ -421,13 +346,6 @@ local function knobShape(bb, cx, cy, held, big)
         local r = big and S(13) or S(11)
         disc(bb, cx, cy, r, held and th.press or th.ink)
         if not held then disc(bb, cx, cy, r - math.max(2, S(1.5)), th.paper) end
-    elseif k == "diamond" then
-        local r = big and S(10) or S(9)
-        diamond(bb, cx, cy, r, th.ink)
-        if not held then diamond(bb, cx, cy, r - S(2), WHITE) end
-    elseif k == "bar" then
-        local h = big and S(30) or S(24)
-        bb:paintRect(cx - S(2), cy - math.floor(h / 2), S(4), h, held and L.GRAY or BLACK)
     elseif k == "ribbon" then
         local w, h = S(12), big and S(32) or S(28)
         local x0, y0 = cx - math.floor(w / 2), cy - S(6)
@@ -455,29 +373,13 @@ local function trackBody(bb, x, y, w, h, fw, b)
         local ph = math.min(h, S(6))
         bb:paintRoundedRect(x, cy - math.floor(ph / 2), w, ph, Blitbuffer.COLOR_GRAY_D, math.floor(ph / 2))
         if fw > 0 then bb:paintRoundedRect(x, cy - math.floor(ph / 2), math.max(ph, fw), ph, BLACK, math.floor(ph / 2)) end
-    elseif tk == "line" or tk == "ribbon" then
-        local lh = tk == "line" and math.max(2, S(3)) or 1
-        bb:paintRect(x, cy - math.floor(lh / 2), w, lh, tk == "line" and L.LIGHT or th.ink)
-        if fw > 0 then bb:paintRect(x, cy - math.floor(S(3) / 2), fw, S(3), BLACK) end
-    elseif tk == "segments" then
-        local sh = math.min(h, S(10))
-        local sy = cy - math.floor(sh / 2)
-        outline(bb, x, sy, w, sh, 1, th.ink)
-        for xx = x + S(2), x + w - S(3), S(7) do
-            bb:paintRect(xx, sy + S(2), math.min(S(5), x + w - S(2) - xx), sh - S(4), (xx < x + fw) and BLACK or L.LIGHT)
-        end
-    elseif tk == "groove" then
-        local gh = math.min(h, th.frame == "stitched" and S(12) or S(6))
+    elseif tk == "ribbon" then
+        -- a hatched groove (the empty part), filled with the ribbon
+        local gh = math.min(h, S(8))
         local gy = cy - math.floor(gh / 2)
-        if th.frame == "stitched" then
-            bb:paintRoundedRect(x, gy, w, gh, th.ink, S(6))
-            bb:paintRoundedRect(x + S(2), gy + S(2), w - S(4), gh - S(4), WHITE, S(4))
-            L.fill(bb, x + S(2), gy + S(2), w - S(4), gh - S(4))
-            if fw > 0 then bb:paintRoundedRect(x + S(2), gy + S(2), math.max(S(4), fw - S(2)), gh - S(4), th.press, S(4)) end
-        else
-            bb:paintRoundedRect(x, gy, w, gh, L.LIGHT, math.floor(gh / 2))
-            if fw > 0 then bb:paintRoundedRect(x, gy, math.max(gh, fw), gh, th.press, math.floor(gh / 2)) end
-        end
+        outline(bb, x, gy, w, gh, 1, th.ink)
+        L.fill(bb, x + 1, gy + 1, w - 2, gh - 2)
+        if fw > 0 then bb:paintRect(x, gy, math.min(fw, w), gh, th.press) end
     else
         -- retro: a framed pinstriped bar, filled black
         L.box(bb, x, y, w, h, { border = b })
@@ -560,7 +462,7 @@ function L.slimTrack(bb, x, y, w, h, frac, ticks, held, origin_x)
     local fw = math.floor(iw * math.max(0, math.min(1, frac)) + 0.5)
     trackBody(bb, x, y, w, h, stripes and fw or fw, b)
     local tw = (th.line <= 1) and 1 or math.max(2, S(2))
-    local ext = (th.track == "pill" or th.track == "groove") and 0 or S(3)
+    local ext = th.track == "pill" and 0 or S(3)
     for _i, tx in ipairs(ticks or {}) do
         if th.track == "pill" then
             bb:paintRect(tx - math.floor(tw / 2), y + math.floor(h / 2) - S(3), math.max(2, S(2)), S(6), WHITE)

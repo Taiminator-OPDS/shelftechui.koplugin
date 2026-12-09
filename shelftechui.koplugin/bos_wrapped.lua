@@ -54,7 +54,13 @@ local WEEKDAYS = { _("Sunday"), _("Monday"), _("Tuesday"), _("Wednesday"), _("Th
 
 -- ---------------------------------------------------------------- drawing
 
+-- (Retro: Roboto Condensed, as the phone's page draws the cards; other
+-- themes: their text face)
 local function tface(size, bold, italic)
+    if Look.theme.id == "retro" then
+        return Look.face(bold and "RobotoCondensed-Bold.ttf" or italic and "RobotoCondensed-Italic.ttf"
+            or "RobotoCondensed-Regular.ttf", size)
+    end
     return Look.text(size, bold, italic) or (bold and (UI.boldFace(size))) or (italic and (UI.italicFace(size)))
         or UI.face(size)
 end
@@ -165,8 +171,8 @@ function CARDS.cover(c, bb, x, y, w, h)
     local title = r.friend and T(_("%1's %2"), r.friend, r.year) or T(_("My %1"), r.year)
     cy = cy + wrap(bb, title .. "\n" .. _("in books"), Look.serif(44, true), x, cy, w, 4, S(64)) + S(20)
     local n = r.finished_n or #r.finished
-    wrap(bb, T(_("%1 hours of reading"), hours(r.secs)), UI.face(21), x, cy, w, 1, S(32))
-    wrap(bb, T(n == 1 and _("%1 book finished") or _("%1 books finished"), n), UI.face(21), x, cy + S(38), w, 1, S(32))
+    wrap(bb, T(_("%1 hours of reading"), hours(r.secs)), tface(21), x, cy, w, 1, S(32))
+    wrap(bb, T(n == 1 and _("%1 book finished") or _("%1 books finished"), n), tface(21), x, cy + S(38), w, 1, S(32))
 end
 
 function CARDS.time(c, bb, x, y, w, h)

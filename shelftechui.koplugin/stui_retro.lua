@@ -49,21 +49,6 @@ function M.paintShelf(bb, x, top, w, surf, fh)
     local id = th.id
     if id == "modern" then
         bb:paintRoundedRect(x, front_y, w, math.min(fh, S(6)), Blitbuffer.COLOR_GRAY_D, S(3))
-    elseif id == "fantasy" then
-        bb:paintRect(x, front_y - S(3), w, line, BLACK)
-        bb:paintRect(x, front_y + S(1), w, line, BLACK)
-    elseif id == "scifi" then
-        for xx = x, x + w - 1, S(6) do bb:paintRect(xx, front_y, S(2), S(2), BLACK) end
-    elseif id == "rustic" then
-        -- a wooden plank: grain in greys between two dark edges
-        local gy = front_y - S(2)
-        bb:paintRect(x, gy, w, fh + S(2), Blitbuffer.COLOR_GRAY_B)
-        for xx = x, x + w - 1, S(23) do
-            bb:paintRect(xx, gy, 1, fh + S(2), Blitbuffer.COLOR_GRAY_9)
-            bb:paintRect(xx + S(9), gy + S(2), S(10), 1, Blitbuffer.COLOR_GRAY_9)
-        end
-        bb:paintRect(x, gy, w, Look.LINE, th.ink)
-        bb:paintRect(x, gy + fh + S(2), w, Look.LINE, th.ink)
     elseif id == "book" then
         for k = 0, math.min(fh, S(7)) - 1 do
             bb:paintRect(x, front_y + k, w, 1, k % 2 == 0 and th.shade or WHITE)
@@ -79,10 +64,10 @@ function M.paintShelf(bb, x, top, w, surf, fh)
     end
 end
 
---- With a theme other than Retro, Bookshelf's own text (home, chips, hero,
+--- Bookshelf's own text (home, chips, hero,
 --- its dialogs) is set in the theme's face.
 function M.themeFonts()
-    if Look.theme.id == "retro" or not Look.theme.text then return end
+    if not Look.theme.text then return end
     local ok, BF = pcall(require, "lib/bookshelf_fonts")
     if not ok or type(BF) ~= "table" or BF._stui_themed then return end
     BF._stui_themed = true

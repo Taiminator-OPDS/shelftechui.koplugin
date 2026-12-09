@@ -100,9 +100,7 @@ local function installChips()
                     if btn.enabled ~= false then
                         require("bos_look").shadow(bb, x, y, sz.w, sz.h, S(3))
                     end
-                    local res = orig_paint(btn, bb, x, y)
-                    require("bos_look").decorate(bb, x, y, sz.w, sz.h)
-                    return res
+                    return orig_paint(btn, bb, x, y)
                 end
                 return b
             end
@@ -510,9 +508,7 @@ local function cardify(frame)
     frame.paintTo = function(f, bb, x, y)
         local sz = f:getSize()
         require("bos_look").shadow(bb, x, y, sz.w, sz.h, S(4))
-        local res = orig_paint(f, bb, x, y)
-        require("bos_look").decorate(bb, x, y, sz.w, sz.h)
-        return res
+        return orig_paint(f, bb, x, y)
     end
 end
 
@@ -575,7 +571,6 @@ local function sheetDialog(dialog)
         local sz = f:getSize()
         require("bos_look").shadow(bb, x, y, sz.w, sz.h, S(4))
         orig_paint(f, bb, x, y)
-        require("bos_look").decorate(bb, x, y, sz.w, sz.h)
         bb:paintRect(x + f.radius, y, sz.w - 2 * f.radius, S(4), require("bos_look").INK)
     end
 end
