@@ -6,10 +6,12 @@ covers and lines are never touched and a repaint never stacks them.
 
 How: every screen refresh paints the dots into the refreshed rectangle of
 the screen's buffer just before it goes to the panel. The pattern is one
-256×256 tile of dots (1% of pixels, greys 0x60–0xA0), repeated.
+256×256 tile of dots, repeated: how many (density) and how dark (contrast)
+are two sliders, 1–10 each (settings "paper_density", "paper_contrast").
 
   M.install()   once, at start (main.lua)
   M.on()        is it on (setting "paper_dots")
+  M.control(k)  the slider for "density" | "contrast" (bos_ui.LightSlider's ctl)
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -21,15 +23,35 @@ local Screen = Device.screen
 local M = {}
 
 local TILE, SEED = 256, 12345
-local DENSITY, DOT_MIN, DOT_MAX = 1, 0x60, 0xA0
 local WHITE = 0xF0
+local Store = require("bos_settings_store")
 
-function M.on() return require("bos_settings_store").get("paper_dots") == true end
+function M.on() return Store.get("paper_dots") == true end
 
--- the tile: dots sorted by row
 local xs, ys, vs, n
+local function level(k) return Store.get("paper_" .. k) or 5 end
+
+--- The slider for "density" or "contrast": 1–10, 5 by default. A change
+--- redraws the whole screen, so what's behind the card shows it at once.
+function M.control(k)
+    return {
+        range = function() return 1, 10 end,
+        get = function() return level(k) end,
+        set = function(v)
+            v = math.max(1, math.min(10, v))
+            Store.set("paper_" .. k, v ~= 5 and v or nil)
+            xs = nil
+            require("ui/uimanager"):setDirty("all", "partial")
+        end,
+    }
+end
+
+-- the tile: dots sorted by row. Density 1–10: 0.3% to 3% of pixels;
+-- contrast 1–10: the dots' grey, from faint (0xC7) to near black (0x2E)
 local function build()
-    n = math.floor(TILE * TILE * DENSITY / 100)
+    n = math.floor(TILE * TILE * level("density") * 0.3 / 100)
+    local mid = 0xD8 - level("contrast") * 0x11
+    local DOT_MIN, DOT_MAX = math.max(0, mid - 0x20), math.min(0xE0, mid + 0x20)
     local seed = SEED
     local function rand()
         seed = (seed * 16807) % 2147483647

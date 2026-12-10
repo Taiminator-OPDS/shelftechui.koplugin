@@ -921,11 +921,27 @@ function Page.sections(plugin)
     pick(look.items, { _("Interface size") })
     table.insert(look.items, {
         text = _("Paper texture"),
-        description = _("A faint scatter of grey dots on the white of every screen, as on paper (Paper dots' Random style). Text, covers and lines are left alone."),
-        checked_func = function() return Store.get("paper_dots") == true end,
+        description = _("A scatter of grey dots on the white of every screen, as on paper (Paper dots' Random style), with how many and how dark. Text, covers and lines are left alone."),
+        mandatory_func = function() return Store.get("paper_dots") == true and _("On") or _("Off") end,
         callback = function()
-            Store.set("paper_dots", Store.get("paper_dots") ~= true or nil)
-            require("ui/uimanager"):setDirty("all", "full")
+            local UIm = require("ui/uimanager")
+            local Paper = require("bos_paper")
+            UIm:show(UI.ChipMenu:new{ centered = true, width = math.min(UI.S(440), require("device").screen:getWidth() - UI.S(40)),
+                build = function(menu, w)
+                    local rows = { UI.CheckRow:new{ width = w, text = _("Paper texture"),
+                        checked = function() return Store.get("paper_dots") == true end,
+                        toggle = function()
+                            Store.set("paper_dots", Store.get("paper_dots") ~= true or nil)
+                            UIm:setDirty("all", "full")
+                        end } }
+                    for _i, k in ipairs{ { "density", _("Density") }, { "contrast", _("Contrast") } } do
+                        table.insert(rows, UI.MenuTitle:new{ width = w, text = k[2] })
+                        table.insert(rows, UI.LightSlider:new{ ctl = Paper.control(k[1]), width = w,
+                            value = "level", step = 10, show_label = false })
+                    end
+                    return rows
+                end,
+                on_close = function() UIm:setDirty("all", "full") end })
         end,
     })
     table.insert(look.items, note_heading)

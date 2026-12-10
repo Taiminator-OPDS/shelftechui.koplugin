@@ -11,10 +11,10 @@ The reading summary (Bookshelf home): swipe down from the top of the shelf.
     │▓▓│  │▓▓│  │▓▓│  │░░│                                 solid up to how far you
     └──┘  └──┘  └──┘  └──┘                                  are, washed out above
     ┌──────────────────────────────────────────────┐
-    │ lugubrious                       ALL WORDS › │     ← the next word due, from
-    │ …It is a lugubrious and melancholy sight…    │        KOReader's vocabulary
-    │ MOBY-DICK                    [⟳] [✗] [■✓■]   │        builder (bos_dict's Words);
-    └──────────────────────────────────────────────┘        tap the word: look it up
+    │ lugubrious · Moby-Dick       [⟳] [✗] [■✓■]   │     ← the next word due, from
+    │ …It is a lugubrious and melancholy…  ALL WORDS › │      KOReader's vocabulary
+    └──────────────────────────────────────────────┘        builder (bos_dict's Words);
+                                                            tap the card: look it up
 
 Figures from KOReader's reading statistics (statistics.sqlite3), read only;
 covers from Bookshelf (or KOReader's cover browser). Tap outside it, swipe
@@ -273,9 +273,9 @@ function Covers:paintTo(bb, x, y)
 end
 
 --- The next word due, reviewed here: ✓ (got it), ✗ (forgot), ⟳ (another);
---- tap the word to look it up, "All words ›" for My words.
+--- tap anywhere else on the card to look it up, "All words ›" for My words.
 local Words = Part:extend{ due = nil, panel = nil }
-Words.CARD = S(150)
+Words.CARD = S(100)
 
 function Words:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
@@ -290,27 +290,35 @@ function Words:paintTo(bb, x, y)
     bb:paintRect(x, y, self.width, self.height, WHITE)
     Look.box(bb, x, y, w, ch, { shadow = sh })
     local ix, iw = x + S(16), w - S(32)
-    -- All words ›, in the card's corner (as Insights' › in the band)
-    local aw = S(170)
-    Look.label(bb, _("All words") .. " \u{203A}", ix + iw - aw, y + S(12), aw, S(24), 11, { align = "right" })
-    self:hit(Geom:new{ x = ix + iw - aw - S(10), y = y, w = aw + S(26), h = S(46) },
+    -- the card is the word: a tap anywhere looks it up (the keys and
+    -- All words ›, added after, are found first)
+    if it then
+        self:hit(Geom:new{ x = x, y = y, w = w, h = ch },
+            function() panel:closeThen(function() Dict.lookUp(it.word) end) end)
+    end
+    -- row 1: the word (and its book) | ⟳ ✗ ✓ ; row 2: where you met it | All words ›
+    local r1, r1h = y + S(10), S(44)
+    local r2 = r1 + r1h + S(8)
+    local aw = Look.textWidth(Look.case(_("All words") .. " \u{203A}"), 11) + S(4)
+    Look.label(bb, _("All words") .. " \u{203A}", ix + iw - aw, r2, aw, S(26), 11, { align = "right" })
+    self:hit(Geom:new{ x = ix + iw - aw - S(10), y = r2 - S(8), w = aw + S(26), h = y + ch - r2 + S(8) },
         function() panel:closeThen(function() Dict.words() end) end)
     if not it then
         Page.wrap(bb, T(_("All reviewed: %1 known, %2 to see again soon."), self.got or 0, self.forgot or 0),
-            Look.serif(19, false, true), ix, y + S(52), iw, 2, S(30))
+            Look.serif(17, false, true), ix, r1 + S(8), iw, 1, S(28))
         return
     end
-    Page.wrap(bb, it.word, Look.serif(26, true), ix, y + S(10), iw - aw - S(10), 1, S(40))
-    self:hit(Geom:new{ x = x, y = y, w = w - aw - S(30), h = S(52) },
-        function() panel:closeThen(function() Dict.lookUp(it.word) end) end)
+    local kh, kw, gap = S(42), S(50), S(8)
+    local keys_w = 3 * kw + 2 * gap
+    local ww = iw - keys_w - S(14)
+    local wf = Look.serif(22, true)
+    local used = Look.label(bb, it.word, ix, r1, ww, r1h, 22, { keep_case = true, bold = false, face = wf }) or 0
+    if it.book and used + S(40) < ww then
+        Look.label(bb, "\u{00B7} " .. it.book, ix + used + S(10), r1 + S(3), ww - used - S(10), r1h, 12,
+            { keep_case = true, bold = false, face = Look.serif(12, false, true) })
+    end
     local c = Dict.wordContext(it)
-    local kh = S(52)
-    local ky = y + ch - kh - S(14)
-    local kw = kh + S(14)
-    local gap = S(10)
-    local tw = iw - 3 * kw - 2 * gap - S(14)
-    if c then Page.wrap(bb, c, Look.serif(15, false, true), ix, y + S(54), iw, 1, S(24)) end
-    if it.book then Look.label(bb, it.book, ix, ky, tw, kh, 9, { color = Look.GRAY }) end
+    if c then Page.wrap(bb, c, Look.serif(14, false, true), ix, r2, iw - aw - S(14), 1, S(26)) end
     local function answer(got)
         Dict.wordsData.answer(it, got)
         if got then self.got = (self.got or 0) + 1 else self.forgot = (self.forgot or 0) + 1 end
@@ -319,8 +327,8 @@ function Words:paintTo(bb, x, y)
     end
     local function key(k, g, fn, on)
         local kx = ix + iw - (4 - k) * kw - (3 - k) * gap
-        local r = Look.button(bb, kx, ky, kw, kh, nil, { on = on, paint = function(bb2, bx, by, bw, bh, ink)
-            local t = require("ui/widget/textwidget"):new{ text = g, face = UI.symbolFace(UI.ptForPx(S(20))), fgcolor = ink }
+        local r = Look.button(bb, kx, r1 + math.floor((r1h - kh) / 2), kw, kh, nil, { on = on, paint = function(bb2, bx, by, bw, bh, ink)
+            local t = require("ui/widget/textwidget"):new{ text = g, face = UI.symbolFace(UI.ptForPx(S(17))), fgcolor = ink }
             local sz = t:getSize()
             t:paintTo(bb2, bx + math.floor((bw - sz.w) / 2), by + math.floor((bh - sz.h) / 2))
             t:free()

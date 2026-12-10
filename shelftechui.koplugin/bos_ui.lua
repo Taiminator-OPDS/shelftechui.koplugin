@@ -382,7 +382,8 @@ local function inside(pos, r)
 end
 
 --[[ kind ("brightness"|"warmth"), width, buttons (bool), value ("off"|"level"|"percent"),
-     step (percent of range), show_label (bool: the ☀ / 🌡 glyph), background (card colour) ]]
+     step (percent of range), show_label (bool: the ☀ / 🌡 glyph), background (card colour),
+     ctl (any { range(), get(), set(v) }: a slider for something other than the light) ]]
 local LightSlider = InputContainer:extend{
     kind = "brightness", width = nil, buttons = true, value = "percent", step = 5,
     show_label = true, background = WHITE,
@@ -390,7 +391,7 @@ local LightSlider = InputContainer:extend{
 M.LightSlider = LightSlider
 
 function LightSlider:init()
-    self.ctl = Light.control(self.kind)
+    self.ctl = self.ctl or Light.control(self.kind)
     self.height = S(40)
     self.dimen = Geom:new{ w = self.width, h = self.height }
     self.f_value, self.value_bold = M.boldFace(15)
@@ -704,6 +705,7 @@ local ChipMenu = InputContainer:extend{
     width = nil,
     build = nil,       -- function(menu, inner_w) -> { row widgets }
     on_close = nil,
+    centered = false,  -- a card in the middle of the screen, no caret
 }
 M.ChipMenu = ChipMenu
 
@@ -731,6 +733,10 @@ function ChipMenu:init()
     -- below the chip if it fits, else above it
     local below = a.y + a.h + self.caret + h + S(10) <= sh
     local y = below and (a.y + a.h + self.caret) or (a.y - self.caret - h)
+    if self.centered then
+        self.caret, below = 0, true
+        x, y = math.floor((sw - w) / 2), math.floor((sh - h) / 2)
+    end
     self.below = below
     self.card_r = Geom:new{ x = x, y = y, w = w, h = h }
     self.acx = math.max(x + S(18), math.min(x + w - S(18), acx))
@@ -752,18 +758,20 @@ end
 function ChipMenu:paintTo(bb, x, y)
     local c = self.card_r
     M.card(bb, c.x, c.y, c.w, c.h, { shadow = self.shadow, radius = S(6) })
-    -- the caret pointing at the chip (outlined, like the card)
     local t = M.line()
     local n = self.caret
-    for i = 0, n do
-        local yy = self.below and (c.y - n + i) or (c.y + c.h - 1 + n - i)
-        bb:paintRect(self.acx - i, yy, 2 * i + 1, 1, BLACK)
-        local inner = i - t * 2
-        if inner >= 0 then bb:paintRect(self.acx - inner, yy, 2 * inner + 1, 1, WHITE) end
+    if n > 0 then
+        -- the caret pointing at the chip (outlined, like the card)
+        for i = 0, n do
+            local yy = self.below and (c.y - n + i) or (c.y + c.h - 1 + n - i)
+            bb:paintRect(self.acx - i, yy, 2 * i + 1, 1, BLACK)
+            local inner = i - t * 2
+            if inner >= 0 then bb:paintRect(self.acx - inner, yy, 2 * inner + 1, 1, WHITE) end
+        end
+        -- open the card's edge under the caret
+        local gap_y = self.below and c.y or (c.y + c.h - t)
+        bb:paintRect(self.acx - n + t * 2, gap_y, 2 * (n - t * 2) + 1, t, WHITE)
     end
-    -- open the card's edge under the caret
-    local gap_y = self.below and c.y or (c.y + c.h - t)
-    bb:paintRect(self.acx - n + t * 2, gap_y, 2 * (n - t * 2) + 1, t, WHITE)
     self.rows:paintTo(bb, c.x + t + self.pad, c.y + t + S(10))
 end
 

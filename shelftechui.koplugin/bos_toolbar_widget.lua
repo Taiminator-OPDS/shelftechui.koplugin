@@ -282,7 +282,7 @@ function ReadingToolbar:paintBottom(bb)
     if fc and fits(S(20)) then
         local left = Reading.chapterPagesLeft(self.ui, page)
         Look.label(bb, fc.short .. "  \u{00B7}  " .. T(N_("1 page left in chapter", "%1 pages left in chapter", left), left),
-            tx, y + cvh - S(20), tw, S(20), 10, { color = Look.GRAY, keep_case = true })
+            tx, y + cvh - S(20), tw, S(20), 12, { keep_case = true, bold = false, face = Look.serif(12, false, true) })
     end
     self.rects.card = Geom:new{ x = x, y = y, w = w, h = cvh }
 
@@ -377,8 +377,8 @@ function ReadingToolbar:paintRow(bb, page, x, y, w)
         local lw = Look.label(bb, spec.label, lx, y, cw - gs - S(12), h, 11, { bold = true, keep_case = true }) or 0
         if on then bb:paintRect(lx, y + h - S(3), lw, S(3), Look.INK) end
         if fig then
-            Look.label(bb, " \u{00B7} " .. fig, lx + lw, y, math.max(0, cw - gs - S(12) - lw), h, 10,
-                { color = Look.GRAY, keep_case = true })
+            Look.label(bb, " \u{00B7} " .. fig, lx + lw, y, math.max(0, cw - gs - S(12) - lw), h, 12,
+                { keep_case = true, bold = false, face = Look.serif(12, false, true) })
         end
         table.insert(self.button_rects, { rect = Geom:new{ x = cx, y = y - S(8), w = cw, h = h + S(16) }, button = b })
     end
