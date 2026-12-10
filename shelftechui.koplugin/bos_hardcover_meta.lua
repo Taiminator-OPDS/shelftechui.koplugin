@@ -145,26 +145,27 @@ local function summary(d)
     return table.concat(lines, "\n")
 end
 
---- Ask, then write: the details, and the cover if wanted.
-local function offer(file, d, sure)
-    local ButtonDialog = require("ui/widget/buttondialog")
-    local dlg
+--- Ask, then write: Hardcover's book in the book card (its cover, title,
+--- authors, series, year, genres, description); the key at the bottom right
+--- takes its details and cover, ⋯ has details only, another edition,
+--- another book. `again(opts)` runs the search again (opts.edition/pick).
+local function offer(file, d, sure, again)
+    local Detail = require("bos_bookdetail")
+    local HC = require("bos_hardcover")
+    local h
     local function apply(with_cover)
-        UIManager:close(dlg)
+        if h then h:close() end
         local ok, err = pcall(M.write, file, d)
         if not ok then
             logger.warn("ShelfTechUI: Hardcover details:", err)
             return info(_("The details couldn't be written."), 4)
         end
-        -- (a book that wasn't linked: it is now, it's been said to be this one)
-        local HC = require("bos_hardcover")
+        -- (a book that wasn't linked, or another one picked: linked to this one now)
         local link = HC.linkFor(file)
         if not link or link.id ~= d.id then
-            -- (another book picked than the one it was linked to: linked to
-            -- this one now)
             link = { id = d.id, title = d.title, author = d.authors and d.authors[1], pages = d.pages }
         end
-        -- (noted: the book window's download key greys out once it has them)
+        -- (noted: the download key greys out once it has them)
         link.details_at, link.edition = os.time(), d.edition or link.edition
         HC.setLink(file, link)
         local function finish(cover_ok)
@@ -174,15 +175,41 @@ local function offer(file, d, sure)
         end
         if with_cover then setCover(file, d, finish) else finish() end
     end
-    local head = sure and _("Use Hardcover's details for this book?")
-        or _("Hardcover's closest match. Use its details for this book?")
-    local buttons = {
-        { { text = _("Details"), callback = function() apply(false) end },
-          { text = _("Details and cover"), enabled = d.image ~= nil, callback = function() apply(true) end } },
-        { { text = _("Cancel"), callback = function() UIManager:close(dlg) end } },
-    }
-    dlg = ButtonDialog:new{ title = head .. "\n\n" .. summary(d), title_align = "left", buttons = buttons }
-    UIManager:show(dlg)
+    local facts = {}
+    if not sure then facts[#facts + 1] = _("Hardcover's closest match") end
+    if d.series then
+        facts[#facts + 1] = d.series_index and T(_("%1, book %2"), d.series, (tostring(d.series_index):gsub("%.0$", ""))) or d.series
+    end
+    if d.year then facts[#facts + 1] = tostring(d.year) end
+    if d.genres and #d.genres > 0 then
+        local g = {}
+        for i = 1, math.min(3, #d.genres) do g[i] = d.genres[i] end
+        facts[#facts + 1] = table.concat(g, ", ")
+    end
+    local cover = { id = d.id, image = d.image }
+    local menu = {}
+    if d.image then menu[#menu + 1] = { text = _("Details only (keep the cover)"), callback = function() apply(false) end } end
+    if again then
+        menu[#menu + 1] = { text = _("Another edition…"), callback = function() h:close() again({ edition = true }) end }
+        menu[#menu + 1] = { text = _("Another book…"), callback = function() h:close() again({ pick = true }) end }
+    end
+    local function spec()
+        return {
+            caption = _("From Hardcover"),
+            book = { title = d.title, author = d.authors and table.concat(d.authors, ", "), cover_path = HC.coverPath(cover) },
+            line = table.concat(facts, "  \u{00B7}  "),
+            tabs = { { id = "description", label = _("About"),
+                html = Detail.html((d.description and d.description ~= "") and d.description or _("No description.")) } },
+            action = d.image and { label = _("Use details and cover"), on_tap = function() apply(true) end }
+                or { label = _("Use these details"), on_tap = function() apply(false) end },
+            menu = menu,
+        }
+    end
+    h = Detail.window(spec())
+    -- (its cover, when it comes)
+    if d.image and not HC.coverPath(cover) then
+        HC.fetchCovers({ cover }, function() if h and not h.closed then h:set{ book = spec().book } end end, 1)
+    end
 end
 
 --- Whether `file` has its details from Hardcover already.
@@ -192,49 +219,32 @@ function M.has(file)
 end
 
 --- The book's editions to choose from, then that edition's details.
-local function chooseEdition(file, id, sure, msg)
+local function chooseEdition(file, id, sure, msg, again)
     local HC = require("bos_hardcover")
     HC.editions(id, function(list, why)
         UIManager:close(msg)
         if not list then return info(why or _("Hardcover didn't answer."), 4) end
         if #list == 0 then return info(_("Hardcover lists no editions of this book."), 4) end
         local current = (HC.linkFor(file) or {}).edition
-        local items = {}
+        local rows = {}
         for _i, e in ipairs(list) do
             local bits = {}
             for _j, v in ipairs({ e.format, e.year and tostring(e.year), e.pages and T(_("%1 pages"), e.pages), e.language, e.publisher }) do
                 if v and v ~= "" then bits[#bits + 1] = v end
             end
-            items[#items + 1] = {
-                text = (e.id == current and "✓ " or "") .. (e.title or "?") .. (#bits > 0 and ("  —  " .. table.concat(bits, " · ")) or ""),
-                callback = function()
+            rows[#rows + 1] = { title = e.title or "?", sub = table.concat(bits, "  \u{00B7}  "), on = e.id == current,
+                tap = function()
                     local wait = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
                     UIManager:show(wait)
                     HC.details(id, function(d, why2)
                         UIManager:close(wait)
                         if not d then return info(why2 or _("Hardcover didn't answer."), 4) end
-                        offer(file, d, sure)
+                        offer(file, d, sure, again)
                     end, e)
-                end,
-            }
+                end }
         end
-        -- (KOReader's list: dozens of editions page through)
-        local Menu = require("ui/widget/menu")
-        local Screen = require("device").screen
-        local menu
-        menu = Menu:new{
-            title = _("Which edition?"),
-            item_table = items,
-            width = Screen:getWidth(), height = Screen:getHeight(),
-            covers_fullscreen = true, is_borderless = true, is_popout = false,
-            items_max_lines = 2, -- (a title, then format, year, length…: two lines)
-            onMenuSelect = function(_self, item)
-                UIManager:close(menu)
-                item.callback()
-                return true
-            end,
-        }
-        UIManager:show(menu)
+        require("bos_bookdetail").listCard{ caption = _("Editions"),
+            note = T(_("%1 editions on Hardcover. Its details and cover come from the one you pick."), #list), rows = rows }
     end)
 end
 
@@ -246,55 +256,38 @@ local function chooseBook(file, query, msg, pick)
     HC.search(query, function(list, why)
         UIManager:close(msg)
         local linked = (HC.linkFor(file) or {}).id
-        local items = {}
+        local rows = {}
         for _i, b in ipairs(list or {}) do
             local bits = {}
             for _j, v in ipairs({ b.author, b.year and tostring(b.year), b.pages and T(_("%1 pages"), b.pages) }) do
                 if v and v ~= "" then bits[#bits + 1] = v end
             end
-            items[#items + 1] = {
-                text = (b.id == linked and "\u{2713} " or "") .. (b.title or "?")
-                    .. (#bits > 0 and ("  —  " .. table.concat(bits, " · ")) or ""),
-                callback = function() pick(b.id) end,
-            }
+            rows[#rows + 1] = { title = b.title or "?", sub = table.concat(bits, "  \u{00B7}  "), on = b.id == linked,
+                tap = function() pick(b.id) end }
         end
-        items[#items + 1] = { text = _("Search for something else…"), callback = function()
-            local InputDialog = require("ui/widget/inputdialog")
-            local dlg
-            dlg = InputDialog:new{
-                title = _("Search Hardcover"),
-                input = query,
-                buttons = { {
-                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
-                    { text = _("Search"), is_enter_default = true, callback = function()
-                        local q = dlg:getInputText()
-                        UIManager:close(dlg)
-                        local wait = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
-                        UIManager:show(wait)
-                        chooseBook(file, q, wait, pick)
-                    end },
-                } },
-            }
-            UIManager:show(dlg)
-            dlg:onShowKeyboard()
-        end }
         if not list and why then info(why, 4) end
-        local Menu = require("ui/widget/menu")
-        local Screen = require("device").screen
-        local menu
-        menu = Menu:new{
-            title = _("Which book on Hardcover?"),
-            item_table = items,
-            width = Screen:getWidth(), height = Screen:getHeight(),
-            covers_fullscreen = true, is_borderless = true, is_popout = false,
-            items_max_lines = 2,
-            onMenuSelect = function(_self, item)
-                UIManager:close(menu)
-                item.callback()
-                return true
-            end,
-        }
-        UIManager:show(menu)
+        require("bos_bookdetail").listCard{ caption = _("On Hardcover"),
+            note = T(_("Matches for “%1”"), query), rows = rows,
+            keys = { { glyph = "\u{F002}", text = _("Search for something else"), fn = function()
+                local InputDialog = require("ui/widget/inputdialog")
+                local dlg
+                dlg = InputDialog:new{
+                    title = _("Search Hardcover"),
+                    input = query,
+                    buttons = { {
+                        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                        { text = _("Search"), is_enter_default = true, callback = function()
+                            local q = dlg:getInputText()
+                            UIManager:close(dlg)
+                            local wait = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
+                            UIManager:show(wait)
+                            chooseBook(file, q, wait, pick)
+                        end },
+                    } },
+                }
+                UIManager:show(dlg)
+                dlg:onShowKeyboard()
+            end } } }
     end)
 end
 
@@ -309,12 +302,13 @@ function M.run(file, hint, opts)
     end
     local msg = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
     UIManager:show(msg)
+    local function again(o2) UIManager:nextTick(function() M.run(file, hint, o2) end) end
     local function got(id, sure)
-        if opts and opts.edition then return chooseEdition(file, id, sure, msg) end
+        if opts and opts.edition then return chooseEdition(file, id, sure, msg, again) end
         HC.details(id, function(d, why)
             UIManager:close(msg)
             if not d then return info(why or _("Hardcover didn't answer."), 4) end
-            offer(file, d, sure)
+            offer(file, d, sure, again)
         end)
     end
     local link = HC.linkFor(file)

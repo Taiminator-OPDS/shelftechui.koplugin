@@ -1122,6 +1122,84 @@ function M.notesCard(bw, book)
     return page
 end
 
+--- A list to choose from, the same card (Hardcover's editions, its
+--- matches): spec.caption, spec.note (a line under the header), spec.rows
+--- { { title, sub, on, tap } … } (on: ticked), spec.keys { { glyph, text,
+--- fn } … } along the foot. A tap closes the card first.
+function M.listCard(spec)
+    local Page = require("bos_page")
+    local TextWidget = require("ui/widget/textwidget")
+    local o = { tab = 1, pg = 1 }
+    -- (a short list: a card only as tall as it)
+    local tall = math.floor(Screen:getHeight() * 0.86)
+    local need = Page.HEADER_H + S(8) + S(24) + (spec.note and S(54) or 0) + #(spec.rows or {}) * S(70)
+        + S(12) + S(52) + S(34)
+    local page
+    page = Page:new{
+        caption = spec.caption,
+        card = { w = Screen:getWidth(), h = math.max(S(360), math.min(tall, need)) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            if spec.note and spec.note ~= "" then
+                y = y + Page.wrap(bb, spec.note, Page.serif(14), x, y, w, 2, S(22), Look.GRAY) + S(10)
+            end
+            local key = S(52)
+            local foot_y = r.y + r.h - S(14) - key
+            local rh = S(70)
+            local per = math.max(1, math.floor((foot_y - S(12) - y) / rh))
+            local rows = spec.rows or {}
+            local pages = math.max(1, math.ceil(#rows / per))
+            o.pg = math.max(1, math.min(o.pg, pages))
+            local ry = y
+            for i = (o.pg - 1) * per + 1, math.min(#rows, o.pg * per) do
+                local row = rows[i]
+                bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT)
+                local lw = w - S(8)
+                local lx = x + S(4)
+                if row.on then
+                    Look.label(bb, "\u{2713}", lx, ry, S(28), rh, 14, { keep_case = true })
+                    lx, lw = lx + S(30), lw - S(30)
+                end
+                local t = TextWidget:new{ text = row.title or "?", face = Page.serif(15, true), fgcolor = Look.INK,
+                    max_width = lw, truncate_with_ellipsis = true }
+                t:paintTo(bb, lx, ry + S(10))
+                t:free()
+                if row.sub and row.sub ~= "" then
+                    Look.label(bb, row.sub, lx, ry + S(38), lw, S(22), 10, { color = Look.GRAY, keep_case = true })
+                end
+                self:hit(Geom:new{ x = x, y = ry, w = w, h = rh }, function(p)
+                    p:onClose()
+                    UIManager:nextTick(row.tap)
+                end)
+                ry = ry + rh
+            end
+            if #rows > 0 then bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT) end
+            local lx = x
+            for _i, k in ipairs(spec.keys or {}) do
+                local kw = Look.textWidth(k.text, 11) + S(56)
+                Look.button(bb, lx, foot_y + S(4), kw, key - S(8), nil, { paint = function(b2, bx, by, bw2, bh2, ink)
+                    local g = TextWidget:new{ text = k.glyph, face = UI.symbolFace(UI.ptForPx(S(18))), fgcolor = ink }
+                    local gs = g:getSize()
+                    g:paintTo(b2, bx + S(14), by + math.floor((bh2 - gs.h) / 2))
+                    g:free()
+                    Look.label(b2, k.text, bx + S(42), by, bw2 - S(48), bh2, 11, { color = ink, keep_case = true })
+                end })
+                self:hit(Geom:new{ x = lx, y = foot_y, w = kw, h = key }, function(p)
+                    p:onClose()
+                    UIManager:nextTick(k.fn)
+                end)
+                lx = lx + kw + S(14)
+            end
+            footTabs(self, bb, x, w, foot_y, key, {}, o, pages)
+            return r.y + r.h - S(20)
+        end,
+        on_swipe = pageSwipe(o),
+    }
+    page:show()
+    return page
+end
+
 --- Home's book window is the card; the full one (Edit, the cover, the
 --- highlights) opens from the card's ⋯ or when a tab is asked for.
 function M.install()
