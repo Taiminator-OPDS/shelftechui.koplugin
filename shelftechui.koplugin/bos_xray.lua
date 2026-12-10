@@ -629,7 +629,7 @@ function M.choose(ui, query, note, finish)
             UIManager:show(dlg)
             dlg:onShowKeyboard()
         end
-        page = Page:new{ caption = _("X-Ray"),
+        page = Page:new{ caption = _("X-Ray"), cover = ui.document and ui.document.file,
             draw = function(self, bb, y, w)
                 local x = self.pad
                 local H = Screen:getHeight()
@@ -731,7 +731,7 @@ end
 function M.openEntry(ui, e, kind)
     local o = { pg = 1, fan_shown = false }
     local page
-    page = Page:new{ caption = _("X-Ray"),
+    page = Page:new{ caption = _("X-Ray"), cover = ui.document and ui.document.file,
         draw = function(self, bb, y, w)
             local x = self.pad
             local H = Screen:getHeight()
@@ -846,11 +846,10 @@ end
 function M.openList(ui, data)
     local o = { tab = #data.people > 0 and "people" or "places", pg = {} }
     local list
-    list = Page:new{ caption = _("X-Ray"),
+    list = Page:new{ caption = _("X-Ray"), cover = ui.document and ui.document.file,
         draw = function(self, bb, y, w)
             local x = self.pad
             local H = Screen:getHeight()
-            y = y + Page.wrap(bb, data.title or "", Look.serif(18, true), x, y, w, 1, S(26)) + S(2)
             Look.label(bb, T(_("From %1"), table.concat(data.sources or {}, ", ")), x, y, w, S(18), 9, { color = Look.GRAY, keep_case = true })
             y = y + S(28)
             local cells = { { key = "people", text = T(_("People %1"), #data.people) }, { key = "places", text = T(_("Places %1"), #data.places) } }

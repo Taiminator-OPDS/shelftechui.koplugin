@@ -101,8 +101,17 @@ function Page.navBar(bb, opts)
     end
     local k = Page.KEY
     local hit = opts.hit or function() end
-    local rh = Page.glyphKey(bb, m, y, UI.GLYPH.home)
-    hit(rh, opts.home or function() require("bos_shelf").home() end)
+    local lead = k + Look.SHADOW_SMALL
+    if opts.cover then
+        -- (a book's own screens: its cover in place of ⌂, back to the page)
+        local cw = math.floor(k * 0.72)
+        pcall(function() require("bos_cover").paint(bb, opts.cover, m, y - S(4), cw, k + S(8), { shadow = Look.SHADOW_SMALL }) end)
+        hit(Geom:new{ x = m - S(6), y = y - S(8), w = cw + S(14), h = k + S(16) }, opts.home)
+        lead = cw + Look.SHADOW_SMALL
+    else
+        local rh = Page.glyphKey(bb, m, y, UI.GLYPH.home)
+        hit(rh, opts.home or function() require("bos_shelf").home() end)
+    end
     local rx = W - m
     for i = #(opts.keys or {}), 1, -1 do
         local key = opts.keys[i]
@@ -111,7 +120,15 @@ function Page.navBar(bb, opts)
         hit(r, key.fn)
         rx = rx - S(10)
     end
-    local cx = m + k + Look.SHADOW_SMALL + S(12)
+    local cx = m + lead + S(12)
+    if opts.right then
+        -- (a word at the right, before the keys: how far in)
+        local rw = Look.textWidth(opts.right, 12) + S(20)
+        rx = rx - rw
+        Look.box(bb, rx, y + math.floor((k - S(30)) / 2), rw, S(30), { border = math.max(1, S(1.5)), round = true })
+        Look.label(bb, opts.right, rx, y + math.floor((k - S(30)) / 2), rw, S(30), 12, { align = "center", keep_case = true })
+        rx = rx - S(10)
+    end
     if opts.crumb then
         local t = require("ui/widget/textwidget"):new{ text = "\u{2039}  " .. opts.crumb, face = UI.face(18),
             max_width = math.max(S(40), rx - cx - S(8)), fgcolor = Look.INK }
@@ -251,6 +268,7 @@ function Page:paintTo(bb, x, y)
     end
     local hh = Page.navBar(bb, { crumb = tostring(self.caption or ""), keys = keys,
         back = function(p) p:onClose() end,
+        cover = self.cover, home = self.cover and function(p) p:onClose() end or nil,
         hit = function(r, fn)
             if keys[1] and fn == keys[1].fn then self._more_rect = r end
             self:hit(r, fn)

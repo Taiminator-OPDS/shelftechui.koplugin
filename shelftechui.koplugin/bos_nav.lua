@@ -209,17 +209,11 @@ local Window = InputContainer:extend{
     view = nil,             -- pages: "carousel" | "grid"
 }
 
-local MODES = {
-    { key = "contents", text = _("Contents"), caption = _("Contents") },
-    { key = "notebook", text = _("Notebook"), caption = _("Notebook") },
-    { key = "pages", text = _("Pages"), caption = _("Pages") },
-}
 -- the old names still open the right page
 local MODE_ALIAS = { bookmarks = { "notebook", "bookmark" }, highlights = { "notebook", "highlight" },
     notes = { "notebook", "note" }, map = { "pages" }, scrubber = { "pages", nil, "carousel" } }
-local CAPTION = {}
-for _i, md in ipairs(MODES) do CAPTION[md.key] = md.caption end
-CAPTION.results = _("Search results")
+local CAPTION = { contents = _("Contents"), notebook = _("Notebook"), pages = _("Pages"),
+    results = _("Search results") }
 
 function Window:init()
     local alias = MODE_ALIAS[self.mode]
@@ -240,8 +234,6 @@ function Window:init()
         }
     end
     self.strip_h = require("bos_page").navHeight()
-    self.book_h = S(52)
-    self.tabs_h = S(40)
     self.filters_h = S(32)
     self.pager_h = S(54)
     self:rebuild()
@@ -249,9 +241,9 @@ end
 
 function Window:headH()
     if self.mode == "results" then
-        return self.strip_h + S(6) + self.book_h + self.filters_h + S(8) + S(6) + S(6)
+        return self.strip_h + S(6) + S(10) + self.filters_h + S(8) + S(6) + S(6)
     end
-    local h = self.strip_h + S(6) + self.book_h + self.tabs_h + S(10)
+    local h = self.strip_h + S(6) + S(14)
     if self.mode == "notebook" or self.mode == "pages" then h = h + self.filters_h + S(8) end
     return h + S(6)
 end
@@ -1033,28 +1025,20 @@ end
 function Window:draw(a, bb, x, y)
     local sw = Screen:getWidth()
     local m, w = self.m, self.w
-    -- the nav row every screen shares: [⌂] ‹  Contents (back to the book)
+    -- the nav row: the book's cover (back to it) ‹  Contents …  34%
+    -- (each of Contents, Notebook and Pages is its own screen, opened from
+    -- the reader menu; no tabs between them)
     self.nav_hits = {}
-    require("bos_page").navBar(bb, { y = y + S(6), crumb = CAPTION[self.mode] or "",
-        back = function() self:onClose() end,
-        home = function() self:onClose() require("bos_shelf").home() end,
-        hit = function(r, fn) table.insert(self.nav_hits, { r = r, fn = fn }) end })
-    local cy = y + self.strip_h + S(6)
-    -- the book, and how far in
-    local props = self.ui.doc_props or {}
     local pct = math.floor(currentPage(self.ui) / math.max(1, pageCount(self.ui)) * 100 + 0.5)
-    local pct_text = pct .. "%"
-    local pf = mono(14)
-    local pw = textWidth(pct_text, pf, true) + S(18)
-    Look.box(bb, x + m + w - pw, cy + S(12), pw, S(28), { border = math.max(1, S(1.5)), round = true })
-    text(bb, pct_text, x + m + w - pw, cy + S(12), pw, S(28), { face = pf, bold = true, align = "center" })
-    local title_face, title_bold = UI.boldFace(20)
-    text(bb, props.display_title or "", x + m, cy, w - pw - S(14), S(30), { face = title_face, bold = title_bold })
-    local authors = tostring(props.authors or ""):gsub("\n", ", ")
-    text(bb, authors, x + m, cy + S(28), w - pw - S(14), S(22), { face = UI.italicFace(15), color = GRAY })
-    cy = cy + self.book_h
+    require("bos_page").navBar(bb, { y = y + S(6), crumb = CAPTION[self.mode] or "",
+        cover = self.ui.document and self.ui.document.file, right = pct .. "%",
+        back = function() self:onClose() end,
+        home = function() self:onClose() end,
+        hit = function(r, fn) table.insert(self.nav_hits, { r = r, fn = fn }) end })
+    local cy = y + self.strip_h + S(6) + S(14)
     if self.mode == "results" then
-        self.tab_rects, self.filter_rects = nil, nil
+        self.filter_rects = nil
+        cy = cy - S(4)
         self:drawQuery(a, bb, x + m, cy, w, self.filters_h + S(4))
         cy = cy + self.filters_h + S(8) + S(6)
         bb:paintRect(x + m, cy - S(6), w, LINE, BLACK)
@@ -1063,18 +1047,6 @@ function Window:draw(a, bb, x, y)
         self:drawPager(a, bb, x)
         return
     end
-    -- tabs
-    local n_notes = #((self.ui.annotation and self.ui.annotation.annotations) or {})
-    self.tab_cells = {}
-    for _i, md in ipairs(MODES) do
-        local label = md.text
-        if md.key == "notebook" and n_notes > 0 then label = label .. " \u{00B7} " .. n_notes end
-        table.insert(self.tab_cells, { key = md.key, text = label })
-    end
-    table.insert(self.tab_cells, { key = "xray", text = _("X-Ray") })
-    local tab_size = sw < S(560) and 11 or 12
-    self.tab_rects = self:drawTabs(bb, x + m, cy, w, self.tabs_h, self.tab_cells, self.mode, a.pressed_tab, tab_size)
-    cy = cy + self.tabs_h + S(10)
     self.filter_rects = nil
     self.order_rect, self.view_rects, self.search_rect = nil, nil, nil
     if self.mode == "notebook" then
@@ -1156,16 +1128,6 @@ function Window:onPrevPage()
     self:goPage(self.page - 1) return true
 end
 
-function Window:setMode(mode)
-    if mode == self.mode then return end
-    self.mode = mode
-    self.page = nil
-    self.filter = "all"
-    self.filter_rects = nil
-    self:rebuild()
-    self:refreshAll("full")
-end
-
 function Window:setView(view)
     if view == self.view then return end
     require("bos_settings_store").set("pages_view", view)
@@ -1197,18 +1159,6 @@ function Window:onTapAt(a, pos)
         self:onClose()
         if searcher then UIManager:nextTick(function() searcher:onShowFulltextSearchInput() end) end
         return true
-    end
-    for key, r in pairs(self.tab_rects or {}) do
-        if inside(pos, r) then
-            if key == "xray" then
-                local ui = self.ui
-                self:onClose()
-                UIManager:nextTick(function() require("bos_xray").openFull(ui) end)
-                return true
-            end
-            self:setMode(key)
-            return true
-        end
     end
     for key, r in pairs(self.filter_rects or {}) do
         if inside(pos, r) then self:setFilter(key) return true end
