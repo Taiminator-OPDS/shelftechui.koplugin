@@ -6,9 +6,6 @@ What the reading toolbar's book card knows about your reading.
       time left is this book's pages left x your time per page in it; the
       date comes from how long you read a day (all books, last 14 days).
   chapterPagesLeft(ui, page) -> n (this page included)
-  alsoReading(ui, max) -> { { file, title, pct } ... }
-      B5: other books you're part-way through, most recent first.
-  switchTo(ui, file)
 --]]
 
 local logger = require("logger")
@@ -163,41 +160,6 @@ local function titleOf(file, ds)
     return (name:gsub("%.[^.]+$", ""))
 end
 
-function M.alsoReading(ui, max)
-    max = max or 3
-    local current = ui and ui.document and ui.document.file
-    local ok, err = pcall(function()
-        local ReadHistory = require("readhistory")
-        local hist = ReadHistory.hist or {}
-        local key = (current or "") .. "|" .. tostring(hist[1] and hist[1].time) .. "|" .. #hist
-        if also.key == key then return end
-        local DocSettings = require("docsettings")
-        local lfs = require("libs/libkoreader-lfs")
-        local list = {}
-        for i = 1, math.min(#hist, 20) do
-            local e = hist[i]
-            local file = e and e.file
-            if file and file ~= current and lfs.attributes(file, "mode") == "file"
-                    and DocSettings:hasSidecarFile(file) then
-                local ds = DocSettings:open(file)
-                local pct = ds:readSetting("percent_finished")
-                local summary = ds:readSetting("summary")
-                local status = summary and summary.status
-                if pct and pct > 0 and pct < 0.995 and status ~= "complete" and status ~= "abandoned" then
-                    table.insert(list, { file = file, title = titleOf(file, ds), pct = pct })
-                end
-                if ds.close then pcall(ds.close, ds) end
-            end
-            if #list >= 6 then break end
-        end
-        also = { key = key, list = list }
-    end)
-    if not ok then logger.warn("ShelfTechUI: also reading failed:", err) end
-    local out = {}
-    for i = 1, math.min(max, #also.list) do out[i] = also.list[i] end
-    return out
-end
-
 -- ---------------------------------------------------------------- chapter ticks
 
 local tick_cache = {}
@@ -238,14 +200,6 @@ function M.tickXs(ui, x0, w, gap)
         end
     end
     return out
-end
-
-function M.switchTo(ui, file)
-    if ui and ui.switchDocument then
-        ui:switchDocument(file)
-    else
-        require("apps/reader/readerui"):showReader(file)
-    end
 end
 
 return M

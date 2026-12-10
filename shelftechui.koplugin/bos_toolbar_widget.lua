@@ -1,28 +1,21 @@
 --[[--
-The reading toolbar overlay (layout "book card on top", from the Aleph ideas):
+The reading toolbar overlay: the nav row of every screen at the top, the
+book's card at the foot (as the book cards: bos_bookdetail).
 
-  top     [⌂]  ═════════════ pinstripes ═════════════  [⌕]
-          ┌──────┐  The War of the Worlds                  [🔖]
-          │cover │  H. G. Wells
-          │      │  XII · WEYBRIDGE AND SHEPPERTON
-          │      │  [■■■■■■░░░░░░░░░]  34%
-          └──────┘  FINISH THU · 2H 10M LEFT
-                    6 PAGES LEFT IN CHAPTER
+  top     [⌂]  ‹ The War of the Worlds                 [🔖] [⌕]
           ─────────────────────────────────────────────
-          ALSO READING  ▮ MIDDLEMARCH 61%   ▮ WALDEN 12%
-  ═══════ (hard shadow)
                        (the page shows through)
-  ═══════
-  bottom  P. 65  [■■■■|■■■□|□□□□|□□□]  34%      (chapter ticks, drag to skim)
-          [CONTENTS] [NOTEBOOK] [PAGES] [X-RAY]
-          ─────────────────────────────────────────────
-          [▣] GLIMPSE   │ [⊥] PIN      │ [▮] STATS
-              3 OF 12   │     2 PINNED │     5-DAY STREAK
+  card    ┌────┐  The War of the Worlds
+          │    │  H. G. Wells
+          │    │  XII · Weybridge and Shepperton
+          └────┘  Finish Thu · 2h 10m left
+          p. 65  [■■■■|■■■□|□□□□|□□□]  34%      (chapter ticks, drag to skim)
+          [Contents] [Notebook] [Pages] [X-Ray]
+          Glimpse · 3 of 12    Pin · 2 pinned    Stats · 5-day streak
 
-Each key of the bottom row has a figure of its own under its name (see
-bos_rowdata); STATS shows a different one each time the toolbar opens.
-
-A tap on the page (outside the panels) closes it.
+Each of the last line's words has a figure of its own (bos_rowdata); Stats
+shows a different one each time the toolbar opens. A tap on the page
+(outside the panels) closes it; the crumb opens the book's details.
 --]]
 
 local Device = require("device")
@@ -87,38 +80,30 @@ function ReadingToolbar:init()
     self.file = self.ui.document.file
 
     local W = self.screen_w
-    self.pad = St.sidePad()
-    self.content_w = W - 2 * self.pad
     self.shadow = Look.SHADOW
     self.key_shadow = Look.SHADOW_SMALL
 
-    -- top panel: keys, the book card, Also reading
-    self.f_title = Look.serif(20, true)
-    self.title_line_h = S(28)
-    self.key_h = require("bos_page").KEY
-    self.keys_y = S(10)
-    self.cover_w = math.min(math.floor(W * 0.17), S(112))
-    self.cover_h = math.floor(self.cover_w * 1.5)
-    self.card_y = self.keys_y + self.key_h + S(14)
-    self.also = Reading.alsoReading(self.ui, 3)
-    self.also_h = #self.also > 0 and S(52) or 0
-    local y = self.card_y + self.cover_h + self.key_shadow + S(12)
-    if self.also_h > 0 then
-        self.also_y = y + Look.LINE
-        y = self.also_y + self.also_h
-    end
-    self.panel_top_h = y + S(6)
+    -- top: the nav row (bos_page.navBar) on paper, a rule under it
+    local Page = require("bos_page")
+    self.panel_top_h = Page.navHeight() + S(8)
     self.top_h = self.panel_top_h + self.shadow
 
-    -- bottom panel: the track, CONTENTS · NOTEBOOK · PAGES, the button row
+    -- the card at the foot: the book, the track, four keys, a line of words
+    self.f_title = Look.serif(17, true)
+    self.title_line_h = S(25)
+    self.cover_w = math.min(math.floor(W * 0.13), S(76))
+    self.cover_h = math.floor(self.cover_w * 1.5)
+    self.card_m = S(18)
+    self.card_pad = S(20)
     self.track_h = S(38)
-    self.tab_h = S(62)
-    self.row_h = S(64)
-    self.bottom_h = Look.LINE + S(12) + self.track_h + S(12) + self.tab_h + self.key_shadow + S(16) + self.row_h
+    self.tab_h = S(64)
+    self.row_h = S(30)
+    self.card_h = self.card_pad + self.cover_h + S(16) + self.track_h + S(12) + self.tab_h + self.key_shadow
+        + S(14) + self.row_h + self.card_pad - S(6)
+    self.bottom_h = self.card_h + self.card_m
     local by = self.screen_h - self.bottom_h
-    -- the shadow sits above the panel, on the page
     self.top_dimen = Geom:new{ x = 0, y = 0, w = W, h = self.top_h }
-    self.bottom_dimen = Geom:new{ x = 0, y = by - self.shadow, w = W, h = self.bottom_h + self.shadow }
+    self.bottom_dimen = Geom:new{ x = 0, y = by - S(4), w = W, h = self.bottom_h + S(4) }
     -- the reading-stats panel hangs under the top panel
     self.stats_dimen = Geom:new{ x = 0, y = self.panel_top_h, w = W, h = Stats.height() + self.shadow }
     self.rects = {}
@@ -191,18 +176,6 @@ function ReadingToolbar:paintAll(bb)
     self:paintPill(bb)
 end
 
---- A square key with a hard shadow and a glyph; black while pressed.
-function ReadingToolbar:key(bb, name, x, y, w, h, glyph, opts)
-    opts = opts or {}
-    local down = self.pressed == name
-    local sh = self.key_shadow
-    local o = down and sh or 0
-    Look.box(bb, x + o, y + o, w, h, { shadow = down and 0 or sh, fill = down and BLACK or WHITE })
-    local gs = opts.size or math.floor(math.min(w, h) * 0.5)
-    glyph(bb, x + o + math.floor((w - gs) / 2), y + o + math.floor((h - gs) / 2), gs, down and WHITE or BLACK, opts.arg)
-    self.rects[name] = Geom:new{ x = x, y = y, w = w + sh, h = h + sh }
-end
-
 local function wrapLines(text, face, max_w, max_lines)
     local lines, line = {}, ""
     for word in tostring(text):gmatch("%S+") do
@@ -221,98 +194,29 @@ local function wrapLines(text, face, max_w, max_lines)
 end
 
 function ReadingToolbar:paintTop(bb)
-    local W, pad = self.screen_w, self.pad
-    bb:paintRect(0, 0, W, self.panel_top_h, Look.PAPER)
-
-    -- [⌂] pinstripes [⌕]: the home key as on every other screen
-    -- (bos_page.glyphKey), pressed: filled
+    local W = self.screen_w
     local Page = require("bos_page")
     local UI = require("bos_ui")
-    local kw, ky = Page.KEY, self.keys_y
-    self.rects.home = Page.glyphKey(bb, pad, ky, UI.GLYPH.home, { on = self.pressed == "home" })
-    local sx = W - pad - kw - self.key_shadow
-    self.rects.search = Page.glyphKey(bb, sx, ky, UI.GLYPH.search or "\u{F002}", { on = self.pressed == "search" })
-    local gx0, gx1 = pad + kw + self.key_shadow + S(12), sx - S(12)
-    Look.stripes(bb, gx0, ky + math.floor((kw - S(18)) / 2), gx1 - gx0, S(18))
-
-    -- the book card
+    bb:paintRect(0, 0, W, self.panel_top_h, Look.PAPER)
+    -- ⌂  ‹ the book           🔖 ⌕   (as on every screen)
     local props = self.ui.doc_props or {}
-    local title = props.display_title or ""
-    local cy = self.card_y
-    local cw, ch = self.cover_w, self.cover_h
-    Cover.paint(bb, self.file, pad, cy, cw, ch, { shadow = S(4), ui = self.ui, title = title })
-    local bmw, bmh = S(44), S(54)
-    local bmx = W - pad - bmw - self.key_shadow
     local marked = self.ui.bookmark and self.ui.bookmark:isPageBookmarked()
-    self:key(bb, "bookmark", bmx, cy, bmw, bmh,
-        function(b, gx, gy, s, ink) Glyphs.bookmark(b, gx, gy, s, ink, marked) end, { size = S(26) })
-    local tx = pad + cw + S(4) + S(18)
-    local tw = bmx - S(12) - tx
-    local page = self:shownPage()
-    -- (top down, in the room the rows at the card's foot leave: the title
-    -- takes two lines only if the author and chapter still fit, then the
-    -- author, then the chapter; nothing is drawn over the progress)
-    local row = S(19)
-    local fc = Reading.forecast(self.ui, page)
-    local room = ch - (row * (fc and 3 or 2) + S(6)) - S(4)
-    local authors = (props.authors or ""):gsub("\n", ", ")
-    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
-    local need_rest = (authors ~= "" and S(24) or 0) + (chapter ~= "" and S(22) or 0)
-    local title_lines = (room - need_rest >= 2 * self.title_line_h) and 2 or 1
-    local ty = cy
-    for _i, line in ipairs(wrapLines(title, self.f_title, tw, title_lines)) do
-        drawText(bb, line, self.f_title, tx, ty, self.title_line_h, BLACK, tw)
-        ty = ty + self.title_line_h
-    end
-    if authors ~= "" and ty + S(24) <= cy + room then
-        Look.label(bb, authors, tx, ty + S(2), bmx - tx - S(8), S(20), 13, { keep_case = true, bold = false })
-        ty = ty + S(24)
-    end
-    if chapter ~= "" and ty + S(20) <= cy + room then
-        Look.label(bb, chapter, tx, ty + S(2), bmx - tx - S(8), S(18), 11)
-    end
-    -- from the bottom of the card up: pages left · forecast · progress
-    local yb = cy + ch - row
-    local left = Reading.chapterPagesLeft(self.ui, page)
-    Look.label(bb, T(N_("1 page left in chapter", "%1 pages left in chapter", left), left),
-        tx, yb, W - pad - tx, row, 10, { color = Look.GRAY })
-    yb = yb - row
-    if fc then
-        Look.label(bb, fc.short, tx, yb, W - pad - tx, row, 11)
-        yb = yb - row
-    end
-    local pct = math.floor(self:pctForPage(page) * 100 + 0.5)
-    if page >= self.page_count then pct = 100 end
-    local pw = Look.textWidth("100%", 11)
-    local bar_h = S(12)
-    local bar_y = yb - S(6) + math.floor((row - bar_h) / 2)
-    local bar_w = W - pad - tx - pw - S(10)
-    Look.slimTrack(bb, tx, bar_y, bar_w, bar_h, self:pctForPage(page), nil, nil)
-    Look.label(bb, pct .. "%", W - pad - pw, bar_y, pw, bar_h, 11, { align = "right" })
-    self.rects.card = Geom:new{ x = 0, y = cy, w = bmx - S(6), h = ch }
-
-    -- Also reading
-    if self.also_h > 0 then
-        local ay = self.also_y
-        bb:paintRect(pad, ay - Look.LINE, self.content_w, Look.LINE, BLACK)
-        local lw = Look.label(bb, _("Also reading"), pad, ay, self.content_w, self.also_h, 10)
-        local x = pad + lw + S(14)
-        local mw, mh = S(24), S(36)
-        self.rects.also = {}
-        for _i, b in ipairs(self.also) do
-            local label = T("%1 %2%", b.title, math.floor(b.pct * 100 + 0.5))
-            local room = W - pad - x - mw - S(8)
-            if room < S(60) then break end
-            local my = ay + math.floor((self.also_h - mh) / 2)
-            Cover.paint(bb, b.file, x, my, mw, mh, { shadow = S(2), border = math.max(1, S(1.5)) })
-            local w = Look.label(bb, label, x + mw + S(8), ay, math.min(room, S(170)), self.also_h, 10)
-            table.insert(self.rects.also, { rect = Geom:new{ x = x - S(4), y = ay, w = mw + S(16) + w, h = self.also_h }, book = b })
-            x = x + mw + S(8) + w + S(18)
-        end
-    end
-
-    -- panel edge (Retro: a black rule and a hard shadow)
-    Look.edge(bb, 0, self.panel_top_h, W, 1, (not self.stats_open) and self.shadow or 0)
+    self.top_hits = {}
+    local hits = self.top_hits
+    Page.navBar(bb, {
+        crumb = props.display_title or "",
+        back = function() self:openBookPage() end,
+        home = function() local plugin = self.plugin self:closeThen(function() plugin:goBack() end) end,
+        keys = {
+            { glyph = UI.GLYPH.bookmark, on = marked, fn = function() self:toggleBookmark() end },
+            { glyph = UI.GLYPH.search, fn = function()
+                local ui = self.ui
+                self:closeAnd(function() ui:handleEvent(Event:new("ShowFulltextSearchInput")) end)
+            end },
+        },
+        hit = function(rect, fn) hits[#hits + 1] = { rect = rect, fn = fn } end,
+    })
+    bb:paintRect(0, self.panel_top_h - Look.LINE, W, Look.LINE, Look.INK)
 end
 
 local ROW_BUTTONS = {
@@ -337,56 +241,92 @@ function ReadingToolbar:pageLabel(page)
 end
 
 function ReadingToolbar:paintBottom(bb)
-    local W, H, pad = self.screen_w, self.screen_h, self.pad
-    local y0 = H - self.bottom_h
-    bb:paintRect(0, y0, W, self.bottom_h, Look.PAPER)
-    Look.edge(bb, 0, y0, W, -1, self.shadow)
+    local W, H = self.screen_w, self.screen_h
+    local m, p = self.card_m, self.card_pad
+    local cx, cw = m, W - 2 * m
+    local cy = H - self.bottom_h
+    -- the card, on the page
+    Look.box(bb, cx, cy, cw - Look.SHADOW, self.card_h - Look.SHADOW, { shadow = Look.SHADOW })
+    local x, w = cx + p, cw - Look.SHADOW - 2 * p
     local page = self:shownPage()
 
-    -- P. 65  [track with chapter ticks]  34%
-    local py = y0 + Look.LINE + S(12)
+    -- the book: cover, title, author, chapter, how long
+    local props = self.ui.doc_props or {}
+    local title = props.display_title or ""
+    local y = cy + p
+    local cvw, cvh = self.cover_w, self.cover_h
+    Cover.paint(bb, self.file, x, y, cvw, cvh, { shadow = self.key_shadow, ui = self.ui, title = title })
+    local tx, tw = x + cvw + S(18), w - cvw - S(18)
+    local ty = y
+    local authors = (props.authors or ""):gsub("\n", ", ")
+    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
+    local fc = Reading.forecast(self.ui, page)
+    -- (as much as fits beside the cover: the title one line, the chapter two
+    -- if there's room; nothing runs past the cover)
+    local function fits(hh) return ty + hh <= y + cvh end
+    for _i, line in ipairs(wrapLines(title, self.f_title, tw, 1)) do
+        drawText(bb, line, self.f_title, tx, ty, self.title_line_h, BLACK, tw)
+        ty = ty + self.title_line_h
+    end
+    if authors ~= "" and fits(S(22)) then
+        Look.label(bb, authors, tx, ty, tw, S(20), 12, { keep_case = true, bold = false, face = Look.serif(13) })
+        ty = ty + S(24)
+    end
+    local foot = fc and S(22) or 0
+    if chapter ~= "" then
+        local lines = math.max(1, math.min(2, math.floor((y + cvh - foot - ty) / S(21))))
+        if fits(S(21)) then
+            ty = ty + require("bos_page").wrap(bb, chapter, Look.serif(14, false, true), tx, ty, tw, lines, S(21)) + S(4)
+        end
+    end
+    if fc and fits(S(20)) then
+        local left = Reading.chapterPagesLeft(self.ui, page)
+        Look.label(bb, fc.short .. "  \u{00B7}  " .. T(N_("1 page left in chapter", "%1 pages left in chapter", left), left),
+            tx, y + cvh - S(20), tw, S(20), 10, { color = Look.GRAY, keep_case = true })
+    end
+    self.rects.card = Geom:new{ x = x, y = y, w = w, h = cvh }
+
+    -- p. 65  [track with chapter ticks]  34%
+    local py = y + cvh + S(16)
     local ph = self.track_h
     local left_text = T(_("p. %1"), self:pageLabel(page))
     local lw = math.max(Look.textWidth("P. 8888", 11), Look.textWidth(require("bos_look").case(left_text), 11))
-    Look.label(bb, left_text, pad, py, lw, ph, 11)
+    Look.label(bb, left_text, x, py, lw, ph, 11)
     local pct = math.floor(self:pctForPage(page) * 100 + 0.5)
     if page >= self.page_count then pct = 100 end
     local rw = Look.textWidth("100%", 11)
-    Look.label(bb, pct .. "%", W - pad - rw, py, rw, ph, 11, { align = "right" })
-    local bx0, bx1 = pad + lw + S(14), W - pad - rw - S(14)
+    Look.label(bb, pct .. "%", x + w - rw, py, rw, ph, 11, { align = "right" })
+    local bx0, bx1 = x + lw + S(14), x + w - rw - S(14)
     local bh = S(12)
     local by = py + math.floor((ph - bh) / 2)
     local frac = self:pctForPage(page)
     local ix, iw = bx0 + Look.LINE, bx1 - bx0 - 2 * Look.LINE
     self.slider = { x0 = ix, x1 = ix + iw, y = py, h = ph, r = S(10) }
-    -- the main chapters only, never closer than ~14px (a long contents shows
-    -- as an even rhythm, not a comb)
+    -- the main chapters only, never closer than ~14px
     local ticks = {}
     for _i, t in ipairs(Reading.tickXs(self.ui, ix, iw, S(14))) do table.insert(ticks, t.x) end
     local origin_page = self.plugin:getOriginPage()
     local ox = (origin_page and origin_page ~= page) and self:xForPct(self:pctForPage(origin_page)) or nil
     Look.slimTrack(bb, bx0, by, bx1 - bx0, bh, frac, ticks, self.dragging and true or false, ox)
 
-    -- CONTENTS · NOTEBOOK · PAGES · X-RAY
-    local ty = py + ph + S(12)
+    -- Contents · Notebook · Pages · X-Ray
+    local ky = py + ph + S(12)
     local gap = S(10)
-    local tw = math.floor((self.content_w - self.key_shadow - (#TABS - 1) * gap) / #TABS)
+    local kw = math.floor((w - self.key_shadow - (#TABS - 1) * gap) / #TABS)
     self.nav_rects = {}
     for i, t in ipairs(TABS) do
-        local x = pad + (i - 1) * (tw + gap)
+        local kx = x + (i - 1) * (kw + gap)
         local down = self.pressed_nav == t.key
-        local o = down and self.key_shadow or 0
-        Look.box(bb, x + o, ty + o, tw, self.tab_h, { shadow = down and 0 or self.key_shadow, fill = down and BLACK or WHITE })
-        local ink = down and WHITE or BLACK
-        local gs = S(22)
-        local gy = ty + o + S(10)
-        Glyphs[t.glyph](bb, x + o + math.floor((tw - gs) / 2), gy, gs, ink)
-        Look.label(bb, t.label, x + o, gy + gs + S(4), tw, self.tab_h - gs - S(18), 11, { align = "center", color = ink })
-        self.nav_rects[t.key] = Geom:new{ x = x, y = ty, w = tw + self.key_shadow, h = self.tab_h + self.key_shadow }
+        Look.button(bb, kx, ky, kw, self.tab_h, nil, { down = down, paint = function(b2, bx2, by2, bw2, bh2, ink)
+            local gs = S(22)
+            Glyphs[t.glyph](b2, bx2 + math.floor((bw2 - gs) / 2), by2 + S(9), gs, ink)
+            Look.label(b2, t.label, bx2, by2 + S(9) + gs + S(3), bw2, bh2 - gs - S(16), 11, { align = "center", color = ink })
+        end })
+        self.nav_rects[t.key] = Geom:new{ x = kx, y = ky, w = kw + self.key_shadow, h = self.tab_h + self.key_shadow }
     end
 
-    -- GLIMPSE · PIN · STATS, each with its figure
-    self:paintRow(bb, page)
+    -- Glimpse · 3 of 12   Pin · 2 pinned   Stats · …
+    self:paintRow(bb, page, x, ky + self.tab_h + self.key_shadow + S(14), w)
 end
 
 --- What a key says under its name (nil: nothing to say).
@@ -406,57 +346,41 @@ function ReadingToolbar:rowFigure(id, page)
     end
 end
 
-function ReadingToolbar:paintRow(bb, page)
-    local W, H = self.screen_w, self.screen_h
-    local ry = H - self.row_h
-    bb:paintRect(0, ry, W, Look.LINE, BLACK)
+function ReadingToolbar:paintRow(bb, page, x, y, w)
     local cells = {}
     for _i, b in ipairs(self.plugin:getButtons()) do
         if ROW_BUTTONS[b.id] then table.insert(cells, b) end
     end
+    self.button_rects = {}
     if #cells == 0 then return end
     self.figures = self.figures or {}
-    local cw = math.floor(W / #cells)
-    local inner_y, inner_h = ry + Look.LINE, self.row_h - Look.LINE
-    local gs = S(26)
-    self.button_rects = {}
+    local cw = math.floor(w / #cells)
+    local h = self.row_h
     for i, b in ipairs(cells) do
         local spec = ROW_BUTTONS[b.id]
         if b.id == "pin" then
             local okP, Pins = pcall(require, "bos_pins")
             if okP and Pins.isPinned(self.ui, page) then spec = { label = _("Unpin"), glyph = "pin" } end
         end
-        local x = (i - 1) * cw
-        local w = i == #cells and (W - x) or cw
-        local on = self.open_button == b.id or self.pressed == "row_" .. b.id
-        if on then bb:paintRect(x, inner_y, w, inner_h, BLACK) end
-        -- a short divider between cells (not at the screen edges)
-        if i > 1 and not on and self.open_button ~= cells[i - 1].id then
-            bb:paintRect(x, inner_y + S(14), Look.LINE, inner_h - 2 * S(14), BLACK)
-        end
-        local ink = on and WHITE or BLACK
-        -- the figure is worked out once per opening (and after a tap on PIN)
+        -- the figure is worked out once per opening (and after a tap on Pin)
         local fig = self.figures[b.id]
         if fig == nil then
             local okF, res = pcall(self.rowFigure, self, b.id, page)
             fig = okF and res or false
             self.figures[b.id] = fig
         end
-        -- glyph | NAME
-        --       | figure
-        local name_h, fig_h = S(20), S(18)
-        local block_h = fig and (name_h + S(2) + fig_h) or name_h
-        local by = inner_y + math.floor((inner_h - block_h) / 2)
-        local tx = x + S(16) + gs + S(12)
-        local tw = x + w - S(10) - tx
-        local gx = x + S(16)
-        Glyphs[spec.glyph](bb, gx, inner_y + math.floor((inner_h - gs) / 2), gs, ink)
-        Look.label(bb, spec.label, tx, by, tw, name_h, 12, { color = ink })
+        local cx = x + (i - 1) * cw
+        local on = self.open_button == b.id or self.pressed == "row_" .. b.id
+        local gs = S(18)
+        Glyphs[spec.glyph](bb, cx, y + math.floor((h - gs) / 2), gs, Look.INK)
+        local lx = cx + gs + S(8)
+        local lw = Look.label(bb, spec.label, lx, y, cw - gs - S(12), h, 11, { bold = true, keep_case = true }) or 0
+        if on then bb:paintRect(lx, y + h - S(3), lw, S(3), Look.INK) end
         if fig then
-            Look.label(bb, fig, tx, by + name_h + S(2), tw, fig_h, 10,
-                { color = ink, bold = false })
+            Look.label(bb, " \u{00B7} " .. fig, lx + lw, y, math.max(0, cw - gs - S(12) - lw), h, 10,
+                { color = Look.GRAY, keep_case = true })
         end
-        table.insert(self.button_rects, { rect = Geom:new{ x = x, y = ry, w = w, h = self.row_h }, button = b })
+        table.insert(self.button_rects, { rect = Geom:new{ x = cx, y = y - S(8), w = cw, h = h + S(16) }, button = b })
     end
 end
 
@@ -486,7 +410,7 @@ function ReadingToolbar:pillRect()
     local h = S(40)
     local w = Look.textWidth(text, 12) + isz + S(32)
     local x = math.floor((self.screen_w - w) / 2)
-    local y = self.screen_h - self.bottom_h - self.shadow - h - S(16)
+    local y = self.screen_h - self.bottom_h - h - S(16)
     return Geom:new{ x = x, y = y, w = w, h = h }, text, isz
 end
 
@@ -820,25 +744,8 @@ function ReadingToolbar:onTap(pos)
     end
     local ui = self.ui
     if inside(pos, self.top_dimen) then
-        if inside(pos, r.home) then
-            local plugin = self.plugin
-            self:press("home", r.home, function() self:closeThen(function() plugin:goBack() end) end)
-        elseif inside(pos, r.search) then
-            self:press("search", r.search, function()
-                self:closeAnd(function() ui:handleEvent(Event:new("ShowFulltextSearchInput")) end)
-            end)
-        elseif inside(pos, r.bookmark) then
-            self:toggleBookmark()
-        elseif inside(pos, r.card) then
-            self:openBookPage()
-        else
-            for _i, a in ipairs(r.also or {}) do
-                if inside(pos, a.rect) then
-                    local file = a.book.file
-                    self:closeThen(function() Reading.switchTo(ui, file) end)
-                    return
-                end
-            end
+        for _i, hh in ipairs(self.top_hits or {}) do
+            if inside(pos, hh.rect) then hh.fn() return end
         end
         return
     end
@@ -849,6 +756,7 @@ function ReadingToolbar:onTap(pos)
                 return
             end
         end
+        if inside(pos, r.card) then self:openBookPage() return end
         self:navAt(pos)
         return
     end
