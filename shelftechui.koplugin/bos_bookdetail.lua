@@ -685,16 +685,18 @@ end
 --- The cards' foot: words for the tabs at the left (o.tab), the page at the
 --- right (o.pg of pages), swipes aside.
 local function footTabs(page, bb, x, w, foot_y, key, labels, o, pages)
-    local ty2 = foot_y + math.floor((key - S(34)) / 2)
     local lx = x
-    for i, label in ipairs(labels) do
-        local lw = Look.label(bb, label, lx, ty2, S(160), S(34), 12,
-            { bold = i == o.tab, color = i == o.tab and Look.INK or Look.GRAY }) or S(60)
-        if i == o.tab then bb:paintRect(lx, ty2 + S(31), lw, S(3), Look.INK) end
-        page:hit(Geom:new{ x = lx - S(6), y = foot_y, w = lw + S(12), h = key }, function(p)
-            if o.tab ~= i then o.tab, o.pg = i, 1 p:refresh("ui") end
-        end)
-        lx = lx + lw + S(20)
+    if #labels > 0 then
+        local cells = {}
+        for i, label in ipairs(labels) do cells[i] = { key = i, text = label } end
+        local tw = math.min(w - S(200), #labels * S(180))
+        local rects = require("bos_page").tabs(bb, x, foot_y + math.floor((key - S(38)) / 2), tw, S(38), cells, o.tab, 12)
+        for i, rr in pairs(rects) do
+            page:hit(Geom:new{ x = rr.x, y = foot_y, w = rr.w, h = key }, function(p)
+                if o.tab ~= i then o.tab, o.pg = i, 1 p:refresh("ui") end
+            end)
+            lx = math.max(lx, rr.x + rr.w)
+        end
     end
     if pages > 1 then
         local kw = S(40)

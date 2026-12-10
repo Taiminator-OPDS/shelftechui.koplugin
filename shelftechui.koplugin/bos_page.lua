@@ -26,6 +26,7 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
+local _ = require("gettext")
 local logger = require("logger")
 
 local Look = require("bos_look")
@@ -483,6 +484,54 @@ function Page.coverRow(bb, books, x, y, w, cw, opts)
         bb:paintRect(x, sy + S(8), w, math.max(2, S(3)), BLACK)
     end
     return rects, ch + S(8) + (opts.no_shelf and 0 or S(12))
+end
+
+--- Tabs as words (the book cards' About · Reviews · Quotes, the reader's
+--- Contents · Notebook · Pages · X-Ray): the chosen one bold and
+--- underlined; they share the width, a long one cut short. cells:
+--- { { key, text } … }. Returns { key = rect }.
+function Page.tabs(bb, x, y, w, h, cells, selected, size)
+    local rects = {}
+    local gap = S(22)
+    local each = math.floor((w - gap * (#cells - 1)) / math.max(1, #cells))
+    local cx = x
+    for _i, c in ipairs(cells) do
+        local sel = c.key == selected
+        local lw = Look.label(bb, tostring(c.text), cx, y, each, h - S(4), size or 12,
+            { bold = sel, color = sel and Look.INK or Look.GRAY }) or S(40)
+        if sel then bb:paintRect(cx, y + h - S(5), lw, S(3), Look.INK) end
+        rects[c.key] = Geom:new{ x = cx - S(8), y = y, w = lw + S(16), h = h }
+        cx = cx + lw + gap
+    end
+    return rects
+end
+
+--- A question in a card, as every window here: the words, then Cancel and
+--- the answer at the foot. spec: caption, text, ok_text, ok, cancel_text.
+function Page.ask(spec)
+    local page
+    local W = Screen:getWidth()
+    local tw = math.min(W - 2 * S(24), S(640)) - 2 * S(20)
+    local th = Page.wrap(nil, spec.text, Page.serif(15), 0, 0, tw, 14, S(23))
+    page = Page:new{
+        caption = spec.caption or "",
+        card = { w = S(640), h = Page.HEADER_H + S(8) + S(20) + th + S(24) + S(50) + S(30) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            Page.wrap(bb, spec.text, Page.serif(15), x, y, w, 14, S(23))
+            local ky = r.y + r.h - S(16) - S(50)
+            local gap = S(12)
+            local kw = math.floor((w - gap - Look.SHADOW_SMALL) / 2)
+            local rc = Look.button(bb, x, ky, kw, S(46), spec.cancel_text or _("Cancel"), { size = 12, keep_case = true })
+            self:hit(rc, function(p) p:onClose() end)
+            local ro = Look.button(bb, x + kw + gap, ky, kw, S(46), spec.ok_text or _("OK"), { size = 12, on = true, keep_case = true })
+            self:hit(ro, function(p) p:onClose() if spec.ok then UIManager:nextTick(spec.ok) end end)
+            return r.y + r.h - S(20)
+        end,
+    }
+    page:show()
+    return page
 end
 
 --- A small section title, grey caps with a dotted leader; `right` on the right.

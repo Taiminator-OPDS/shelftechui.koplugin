@@ -1731,45 +1731,16 @@ end
 function GlimpseTabSwitcher:paintTo(bb, x, y)
     local w, h = self._w, self.height
     self.dimen = Geom:new{ x = x, y = y, w = w, h = h }
-
-    paint_drop_shadow(bb, x, y, w, h, self.radius,
-        Screen:scaleBySize(2), Screen:scaleBySize(2), 0.3, 0.5)
-    if not self._wrap_bb then
-        self._wrap_bb = make_rounded_stencil(w, h, self.radius,
-            self.stroke, 0xFF, 0x00)
+    -- (ShelfTechUI) Gallery · 0   Ignored · 1 as words, the chosen one bold
+    -- and underlined, as every tab row of the reader's screens
+    local cells = {}
+    for i, seg in ipairs(self.segments) do
+        cells[i] = { key = i, text = seg.label .. " \u{00B7} " .. tostring(seg.count) }
     end
-    bb:alphablitFrom(self._wrap_bb, x, y, 0, 0, w, h)
-
-    local seg_h = h - 2 * self.pad
-    if not self._active_bb then
-        self._active_bb = make_rounded_stencil(self._seg_w, seg_h,
-            self.active_radius, self.stroke, 0x00, 0x00)
-    end
-    bb:alphablitFrom(self._active_bb,
-        x + self.pad + (self.active - 1) * self._seg_w, y + self.pad,
-        0, 0, self._seg_w, seg_h)
-
-    self._badge_bb = self._badge_bb or {}
+    local rects = require("bos_page").tabs(bb, x, y, w, h, cells, self.active, 12)
     for i = 1, #self.segments do
-        local seg_x = x + self.pad + (i - 1) * self._seg_w
-        self._seg_dimens[i] = Geom:new{ x = seg_x, y = y, w = self._seg_w, h = h }
-        local lbl, cnt = self._lbl[i], self._cnt[i]
-        local lsz, csz = lbl:getSize(), cnt:getSize()
-        local bw = self._badge_w[i]
-        local cx = seg_x + math.floor(
-            (self._seg_w - (lsz.w + self.label_gap + bw)) / 2)
-        lbl:paintTo(bb, cx, y + math.floor((h - lsz.h) / 2))
-        local bx = cx + lsz.w + self.label_gap
-        local by = y + math.floor((h - self.badge_h) / 2)
-        if not self._badge_bb[i] then
-            local col = (i == self.active) and self.border_active
-                or self.border_inactive
-            self._badge_bb[i] = make_rounded_stencil(bw, self.badge_h,
-                self.badge_radius, self.badge_stroke, nil, col)
-        end
-        bb:alphablitFrom(self._badge_bb[i], bx, by, 0, 0, bw, self.badge_h)
-        cnt:paintTo(bb, bx + math.floor((bw - csz.w) / 2),
-            by + math.floor((self.badge_h - csz.h) / 2))
+        local r = rects[i]
+        self._seg_dimens[i] = r and Geom:new{ x = r.x, y = y, w = r.w, h = h } or nil
     end
 end
 
@@ -4720,27 +4691,6 @@ function GlimpseViewer:_buildGallery()
         band_top + math.floor((th1 - csz.h) / 2),
     }
     addHead(count_wg)
-    -- pinstripes between the title and the count (the retro title strip)
-    do
-        local tw_ = title_wg:getSize().w
-        local x0 = m.pad + tw_ + Screen:scaleBySize(12)
-        local x1 = m.area_w - m.pad - csz.w - Screen:scaleBySize(12)
-        if x1 - x0 > Screen:scaleBySize(20) then
-            local sh = math.max(Screen:scaleBySize(8), th1 - Screen:scaleBySize(10))
-            local stripes = Widget:new{ dimen = Geom:new{ w = x1 - x0, h = sh } }
-            function stripes:getSize() return self.dimen end
-            function stripes:free() end
-            function stripes:paintTo(bb, x, y)
-                local line = math.max(1, Screen:scaleBySize(1))
-                for yy = y, y + self.dimen.h - line, Screen:scaleBySize(3) do
-                    bb:paintRect(x, yy, self.dimen.w, line, Blitbuffer.COLOR_BLACK)
-                end
-            end
-            stripes.overlap_offset = { x0, band_top + math.floor((th1 - sh) / 2) }
-            addHead(stripes)
-        end
-    end
-
     if pages > 1 then
         local page_wg = TextWidget:new{
             text = string.format("%d / %d", self._gallery_page or 1, pages),

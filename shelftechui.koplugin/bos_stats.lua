@@ -251,14 +251,25 @@ end
 
 --- Paints the panel at y0 (full width). Returns the tap areas:
 --- { prev = Geom, next = Geom, chart = Geom }.
-function M.paint(bb, ui, page, y0, view)
+function M.paint(bb, ui, page, y0, view, card)
     local W = Screen:getWidth()
     local H = M.height()
-    bb:paintRect(0, y0, W, H, WHITE)
+    local margin = St.sidePad()
+    local right_edge = W - margin
+    if card then
+        -- (a card of its own under the nav row, as the book's at the foot)
+        local Look = require("bos_look")
+        local cm = S(18)
+        Look.box(bb, cm, y0 + S(12), W - 2 * cm - Look.SHADOW, H + S(16), { shadow = Look.SHADOW })
+        margin = cm + S(20)
+        right_edge = W - margin - Look.SHADOW
+        y0 = y0 + S(14)
+    else
+        bb:paintRect(0, y0, W, H, WHITE)
+    end
 
     local d = M.gather(ui, page)
-    local margin = St.sidePad()
-    local inner = W - 2 * margin
+    local inner = right_edge - margin
     local function X(frac) return margin + math.floor(inner * frac + 0.5) end
 
     local f_band, band_bold = Fonts.boldFace(12.5)
@@ -270,7 +281,7 @@ function M.paint(bb, ui, page, y0, view)
 
     local band_h = S(23)
     local left_x0, left_x1 = margin, X(0.648)
-    local right_x0, right_x1 = X(0.666), W - margin
+    local right_x0, right_x1 = X(0.666), right_edge
 
     -- Bookshelf section label: bold grey capitals over a hairline
     local function band(x0, x1, y, text)
@@ -434,9 +445,11 @@ function M.paint(bb, ui, page, y0, view)
     drawBase(bb, caption, f_caption, chart_x0, chart_bot + S(17.5), BLACK, chart_x1 - chart_x0)
     figure(right_x0 + S(8), chart_bot + S(11), right_num, right_label, right_x1 - S(4))
 
-    -- the panel's edge: black rule + Bookshelf's hard shadow under it
-    bb:paintRect(0, y0 + H - St.line(), W, St.line(), BLACK)
-    bb:paintRect(0, y0 + H, W, S(3), St.shadowGray())
+    -- the panel's edge (not as a card): black rule + a hard shadow under it
+    if not card then
+        bb:paintRect(0, y0 + H - St.line(), W, St.line(), BLACK)
+        bb:paintRect(0, y0 + H, W, S(3), St.shadowGray())
+    end
     return rects
 end
 

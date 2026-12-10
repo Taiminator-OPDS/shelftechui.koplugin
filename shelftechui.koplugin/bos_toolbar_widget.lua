@@ -105,7 +105,7 @@ function ReadingToolbar:init()
     self.top_dimen = Geom:new{ x = 0, y = 0, w = W, h = self.top_h }
     self.bottom_dimen = Geom:new{ x = 0, y = by - S(4), w = W, h = self.bottom_h + S(4) }
     -- the reading-stats panel hangs under the top panel
-    self.stats_dimen = Geom:new{ x = 0, y = self.panel_top_h, w = W, h = Stats.height() + self.shadow }
+    self.stats_dimen = Geom:new{ x = 0, y = self.panel_top_h, w = W, h = Stats.height() + S(30) + self.shadow }
     self.rects = {}
     -- STATS: the next figure, this time
     pcall(function() require("bos_rowdata").advance() end)
@@ -163,7 +163,7 @@ function ReadingToolbar:paintAll(bb)
     self.rects = {}
     self:paintTop(bb)
     if self.stats_open then
-        local ok, res = pcall(Stats.paint, bb, self.ui, self:currentPage(), self.panel_top_h, self:statsView())
+        local ok, res = pcall(Stats.paint, bb, self.ui, self:currentPage(), self.panel_top_h, self:statsView(), true)
         if ok then
             self.stats_rects = res
         else

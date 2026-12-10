@@ -33,7 +33,6 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
-local ConfirmBox = require("ui/widget/confirmbox")
 local askDownload
 
 local Look = require("bos_look")
@@ -855,9 +854,11 @@ function M.openList(ui, data)
             Look.label(bb, T(_("From %1"), table.concat(data.sources or {}, ", ")), x, y, w, S(18), 9, { color = Look.GRAY, keep_case = true })
             y = y + S(28)
             local cells = { { key = "people", text = T(_("People %1"), #data.people) }, { key = "places", text = T(_("Places %1"), #data.places) } }
-            local segs = Look.segments(bb, x, y, w - Look.SHADOW_SMALL, S(36), cells, o.tab, { size = 11, shadow = Look.SHADOW_SMALL })
+            local segs = Page.tabs(bb, x, y, w, S(36), cells, o.tab, 12)
             for key, r in pairs(segs) do self:hit(r, function() o.tab = key self:refresh("ui") end) end
-            y = y + S(36) + Look.SHADOW_SMALL + S(14)
+            y = y + S(36) + S(4)
+            bb:paintRect(x, y, w, math.max(1, S(1)), Look.LIGHT)
+            y = y + S(14)
             local items = data[o.tab] or {}
             local rh = S(72)
             local per = math.max(1, math.floor((H - y - S(60)) / rh))
@@ -1128,10 +1129,11 @@ askDownload = function(ui, word)
         notify(_("X-Ray is still downloading for this book."))
         return
     end
-    UIManager:show(ConfirmBox:new{
+    Page.ask{
+        caption = _("X-Ray"),
         text = _("Download X-Ray for this book?\n\nIts people and places, with what Open Library, Wikidata and Wikipedia know about them (and a fan wiki, if the book has one), are downloaded once; then every passage they're in is found in the book. It happens in the background while you read, and works without Wi-Fi after that."),
         ok_text = _("Download"),
-        ok_callback = function()
+        ok = function()
             require("ui/network/manager"):runWhenOnline(function()
                 local title = M.bookQuery(ui)
                 local finish
@@ -1142,14 +1144,15 @@ askDownload = function(ui, word)
                         notify(T(_("X-Ray ready for “%1”: %2 people, %3 places"), got.title or title, #got.people, #got.places))
                     elseif reason == "none" or reason == "absent" then
                         -- (not found by itself: the closest books, to choose from)
-                        UIManager:show(ConfirmBox:new{
+                        Page.ask{
+                            caption = _("X-Ray"),
                             text = reason == "absent" and _("X-Ray: the names found for this book aren't in it. Choose the book from a list of matches?")
                                 or T(_("X-Ray: no characters found for “%1” by itself. Choose the book from a list of matches?"), title),
                             ok_text = _("Choose"),
-                            ok_callback = function()
+                            ok = function()
                                 M.choose(ui, title ~= "" and title or (word or ""), _("Which book is this?"), finish)
                             end,
-                        })
+                        }
                     elseif reason == "closed" then
                         notify(_("X-Ray stopped: the book was closed. Try again from the dictionary."))
                     else
@@ -1160,7 +1163,7 @@ askDownload = function(ui, word)
                 M.download(ui, finish)
             end)
         end,
-    })
+    }
 end
 
 return M

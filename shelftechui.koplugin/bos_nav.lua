@@ -312,21 +312,22 @@ function Window:drawContents(a, bb, x, y)
         local depth = math.max(1, item.depth or 1)
         local is_current = i == self.current_index
         local pressed = a.pressed == i
-        local inv = is_current or pressed
+        local inv = pressed
         if inv then bb:paintRect(x + m - S(8), ry + S(3), w + S(16), self.row_h - S(6), BLACK) end
+        -- (where you are: a bar at the left and the title in bold)
+        if is_current and not inv then
+            bb:paintRect(x + m - S(8), ry + S(8), S(4), self.row_h - S(16), BLACK)
+        end
         local ink = inv and WHITE or BLACK
         local indent = (depth - 1) * S(22)
         local lx = x + m + indent
-        if is_current then
-            text(bb, "\u{25B8}", lx, ry, S(16), self.row_h, { face = mono(15), bold = true, color = WHITE })
-        end
         lx = lx + S(18)
         local ps = pageString(self.ui, item.xpointer or item.page)
         local pf = mono(14)
         local pw = textWidth(ps, pf, true)
         local tw_max = x + m + w - pw - S(30) - lx
         local face, bold
-        if depth == 1 then face, bold = UI.boldFace(18) else face = UI.face(17) end
+        if depth == 1 or is_current then face, bold = UI.boldFace(depth == 1 and 18 or 17) else face = UI.face(17) end
         local read = not is_current and item.page and item.page < cur
         local tw = text(bb, item.title or "", lx, ry, tw_max, self.row_h, { face = face, bold = bold,
             color = inv and WHITE or (read and GRAY or BLACK) })
@@ -1045,7 +1046,7 @@ function Window:draw(a, bb, x, y)
     local pct_text = pct .. "%"
     local pf = mono(14)
     local pw = textWidth(pct_text, pf, true) + S(18)
-    box(bb, x + m + w - pw, cy + S(12), pw, S(28), { border = math.max(1, S(1.5)) })
+    Look.box(bb, x + m + w - pw, cy + S(12), pw, S(28), { border = math.max(1, S(1.5)), round = true })
     text(bb, pct_text, x + m + w - pw, cy + S(12), pw, S(28), { face = pf, bold = true, align = "center" })
     local title_face, title_bold = UI.boldFace(20)
     text(bb, props.display_title or "", x + m, cy, w - pw - S(14), S(30), { face = title_face, bold = title_bold })
@@ -1067,9 +1068,10 @@ function Window:draw(a, bb, x, y)
     self.tab_cells = {}
     for _i, md in ipairs(MODES) do
         local label = md.text
-        if md.key == "notebook" and n_notes > 0 then label = label .. " (" .. n_notes .. ")" end
+        if md.key == "notebook" and n_notes > 0 then label = label .. " \u{00B7} " .. n_notes end
         table.insert(self.tab_cells, { key = md.key, text = label })
     end
+    table.insert(self.tab_cells, { key = "xray", text = _("X-Ray") })
     local tab_size = sw < S(560) and 11 or 12
     self.tab_rects = self:drawTabs(bb, x + m, cy, w, self.tabs_h, self.tab_cells, self.mode, a.pressed_tab, tab_size)
     cy = cy + self.tabs_h + S(10)
@@ -1095,7 +1097,7 @@ function Window:draw(a, bb, x, y)
         self:pagesHeading(bb, x + m, cy, w, self.filters_h)
         cy = cy + self.filters_h + S(8)
     end
-    bb:paintRect(x + m, cy, w, LINE, BLACK)
+    bb:paintRect(x + m, cy, w, math.max(1, S(1)), LIGHT)
     cy = cy + S(6)
     self.body_y = cy
     if self.mode == "contents" then self:drawContents(a, bb, x, cy)
@@ -1127,29 +1129,9 @@ function Window:drawPager(a, bb, x)
         { face = mono(15), bold = true, align = "center" })
 end
 
---- Segmented tabs; returns { key = rect }.
+--- Tabs as words (bos_page.tabs); a pressed one shows chosen. Returns { key = rect }.
 function Window:drawTabs(bb, x, y, w, h, cells, selected, pressed, size)
-    local b = math.max(1, S(1.5))
-    bb:paintRect(x, y, w, h, BLACK)
-    bb:paintRect(x + b, y + b, w - 2 * b, h - 2 * b, WHITE)
-    local n = #cells
-    local cw = math.floor((w - 2 * b - (n - 1) * b) / n)
-    local cx = x + b
-    local rects = {}
-    for i, c in ipairs(cells) do
-        local this_w = (i == n) and (x + w - b - cx) or cw
-        local sel = c.key == selected or pressed == c.key
-        if sel then bb:paintRect(cx, y + b, this_w, h - 2 * b, BLACK) end
-        text(bb, require("bos_look").case(tostring(c.text)), cx + S(3), y, this_w - S(6), h,
-            { face = mono(size or 13), bold = true, align = "center", color = sel and WHITE or BLACK })
-        rects[c.key] = Geom:new{ x = cx, y = y, w = this_w, h = h }
-        cx = cx + this_w
-        if i < n then
-            bb:paintRect(cx, y + b, b, h - 2 * b, BLACK)
-            cx = cx + b
-        end
-    end
-    return rects
+    return require("bos_page").tabs(bb, x, y, w, h, cells, pressed or selected, (size or 12) + 2)
 end
 
 function Window:refreshAll(mode)
@@ -1217,7 +1199,16 @@ function Window:onTapAt(a, pos)
         return true
     end
     for key, r in pairs(self.tab_rects or {}) do
-        if inside(pos, r) then self:setMode(key) return true end
+        if inside(pos, r) then
+            if key == "xray" then
+                local ui = self.ui
+                self:onClose()
+                UIManager:nextTick(function() require("bos_xray").openFull(ui) end)
+                return true
+            end
+            self:setMode(key)
+            return true
+        end
     end
     for key, r in pairs(self.filter_rects or {}) do
         if inside(pos, r) then self:setFilter(key) return true end
