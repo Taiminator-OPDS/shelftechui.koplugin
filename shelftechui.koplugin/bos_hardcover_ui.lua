@@ -760,6 +760,7 @@ function M.openBook(book, linked_to)
         end
     end
     local spec = o.spec()
+    spec.caption = "Hardcover"
     spec.on_close = function()
         -- your shelves may have changed: home's Hardcover shelves again
         if o.changed then pcall(function() require("bos_hardcover_library")._refresh() end) end

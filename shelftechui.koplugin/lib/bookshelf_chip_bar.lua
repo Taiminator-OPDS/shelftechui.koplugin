@@ -1342,14 +1342,16 @@ function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_
     -- The strip's outline. FrameContainer defaults its border to BLACK,
     -- which on a manually dark shelf is a black line on a black ground --
     -- the strip lost its edge entirely (maintainer, on device).
-    -- (rounded to the theme's corners: the end cells fill to the edge)
-    self[1] = require("bos_look").rounded(FrameContainer:new{
+    -- (rounded in every theme, as home's other chips: the end cells fill
+    -- to the edge)
+    local Look = require("bos_look")
+    self[1] = Look.rounded(FrameContainer:new{
         bordersize = Size.border.thin,
         color      = _stripInk(),
         margin     = 0,
         padding    = 0,
         row,
-    }, Size.border.thin, _stripInk())
+    }, Size.border.thin, _stripInk(), Look.S(Look.ROUND))
 end
 
 -- Navigate to a specific page. Rebuilds the chip row in place and marks

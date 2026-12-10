@@ -1258,6 +1258,7 @@ end
 
 function Store:bookWindow(v)
     local spec = self:bookSpec(v)
+    spec.caption = _("Store")
     spec.on_close = function()
         v.win = nil
         Search.cancel(v.session)

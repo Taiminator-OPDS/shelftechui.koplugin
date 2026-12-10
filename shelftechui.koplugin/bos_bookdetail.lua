@@ -35,6 +35,8 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
+local Screen = require("device").screen
+local _ = require("gettext")
 local logger = require("logger")
 
 local Look = require("bos_look")
@@ -226,11 +228,6 @@ end
 
 -- ---------------------------------------------------------------- one window
 
-local GLYPHS = {
-    description = "\xEE\xA7\xBC", -- nf-md-information-outline
-    reviews     = "\xEF\x83\xA5", -- fa-comment-o
-    quotes      = "\xEF\x84\x8D", -- fa-quote-left
-}
 
 local function esc(t)
     return (tostring(t or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
@@ -266,63 +263,163 @@ function M.htmlList(items, empty, is_quote)
     return table.concat(out)
 end
 
---- A book that isn't on the device, in the book window. spec:
+--- The book window's html as plain paragraphs (its body is a text box).
+local function plain(html)
+    local t = tostring(html or "")
+    t = t:gsub("<hr%s*/?>", "\n\u{2015}\n"):gsub("</?p[^>]*>", "\n"):gsub("<br%s*/?>", "\n")
+    t = t:gsub("<[^>]+>", "")
+    t = t:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&#39;", "'"):gsub("&nbsp;", " "):gsub("&amp;", "&")
+    t = t:gsub("[ \t]+\n", "\n"):gsub("\n\n\n+", "\n\n")
+    return (t:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- A book that isn't on the device, in a card in the middle of the screen,
+--- like every other window here. spec:
 ---   book   { title, author, cover_path }
 ---   line   what it is, under the author (where it's from, its year…)
 ---   tabs   { { id = "description" | "reviews" | "quotes", label, html } … }
----   pills  { { label, on_tap, on_hold, dim } … }
+---   pills  { { label, on_tap, on_hold, dim } … }: the first, the main key,
+---          across the card; the rest two to a row (a long label is cut
+---          short with …, never past the card)
 ---   on_close
 --- Returns a handle: :set{ book, line, tabs, pills } changes what shows,
 --- :close() closes it.
 function M.window(spec)
-    local BW = require("lib/bookshelf_widget")
-    local live = require("bos_shelf").shelfWidget()
-    local host = live or BW
-    local RM = require("lib/bookshelf_reviews_modal")
-    local h = { spec = spec }
-    local glyphs = {}
-    for _i, t in ipairs(spec.tabs) do glyphs[t.id] = GLYPHS[t.id] or GLYPHS.description end
-    local modal
-    modal = RM:new{
-        tabs = spec.tabs, no_zoom = true, no_footer = true, no_band = true,
-        binder = { glyphs = glyphs },
-        action_pills = spec.pills,
-        bw = live,
-        header_builder = function(w)
-            return BW._buildBookMenuHeader(host, h.spec.book, w, { line = h.spec.line })
+    local Page = require("bos_page")
+    local TextBoxWidget = require("ui/widget/textboxwidget")
+    local h = { spec = spec, tab = 1, pg = 1 }
+    local function tabs() return h.spec.tabs or {} end
+    local page
+    page = Page:new{
+        caption = spec.caption or _("Book"),
+        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.9) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            local sp = h.spec
+            local b = sp.book or {}
+            -- the cover, the title, who wrote it, what it is
+            local cw = math.min(S(130), math.floor(w * 0.3))
+            local ch = math.floor(cw * 1.5)
+            Look.box(bb, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, fill = Look.PAPER })
+            local okI, img = pcall(function()
+                return b.cover_path and require("ui/renderimage"):renderImageFile(b.cover_path, false, cw - 2 * Look.LINE, ch - 2 * Look.LINE)
+            end)
+            if okI and img then
+                bb:blitFrom(img, x + math.floor((cw - img:getWidth()) / 2), y + math.floor((ch - img:getHeight()) / 2),
+                    0, 0, img:getWidth(), img:getHeight())
+                img:free()
+            else
+                Page.wrap(bb, b.title or "", Page.serif(12, true), x + S(10), y + S(12), cw - S(20), 6, S(18))
+            end
+            local tx, tw = x + cw + S(18), w - cw - S(18)
+            local ty = y
+            ty = ty + Page.wrap(bb, b.title or "", Page.serif(19, true), tx, ty, tw, 3, S(27)) + S(4)
+            if b.author and b.author ~= "" then
+                ty = ty + Page.wrap(bb, b.author, Page.serif(15), tx, ty, tw, 2, S(22)) + S(8)
+            end
+            if sp.line and sp.line ~= "" then
+                ty = ty + Page.wrap(bb, sp.line, Look.mono(10), tx, ty, tw, 4, S(17), Look.GRAY)
+            end
+            y = math.max(y + ch + Look.SHADOW_SMALL, ty) + S(18)
+            -- the keys
+            local pills = sp.pills or {}
+            local gap = S(10)
+            local function key(p, kx, ky, kw, kh, main)
+                local on = main and not p.dim
+                Look.button(bb, kx, ky, kw - Look.SHADOW_SMALL, kh, p.label,
+                    { size = main and 13 or 12, on = on, enabled = not (p.dim and not p.on_tap), keep_case = true })
+                if p.on_tap or p.on_hold then
+                    self:hit(Geom:new{ x = kx, y = ky, w = kw, h = kh }, function() if p.on_tap then p.on_tap() end end,
+                        p.on_hold and function() p.on_hold() end or nil)
+                end
+            end
+            if pills[1] then
+                key(pills[1], x, y, w, S(48), true)
+                y = y + S(48) + gap
+            end
+            local half = math.floor((w - gap) / 2)
+            for i = 2, #pills do
+                local col = (i - 2) % 2
+                if col == 0 and i > 2 then y = y + S(42) + gap end
+                local last_alone = col == 0 and i == #pills
+                key(pills[i], x + col * (half + gap), y, last_alone and w or half, S(42))
+            end
+            if #pills > 1 then y = y + S(42) + gap end
+            y = y + S(8)
+            -- About · Reviews · Quotes, then the words, a page at a time
+            local list = tabs()
+            h.tab = math.max(1, math.min(h.tab, #list))
+            if #list > 1 then
+                local seg = {}
+                for i, t in ipairs(list) do seg[i] = { text = t.label, selected = i == h.tab, keep_case = true, size = 12 } end
+                local _k, rects = Look.segments(bb, x, y, w - Look.SHADOW_SMALL, S(40), seg, nil, { size = 12 })
+                for i, rr in ipairs(rects or {}) do
+                    self:hit(rr, function(p) if h.tab ~= i then h.tab, h.pg = i, 1 p:refresh("ui") end end)
+                end
+                y = y + S(40) + Look.SHADOW_SMALL + S(14)
+            elseif list[1] then
+                y = y + Page.heading(bb, list[1].label, x, y, w) + S(6)
+            end
+            local foot = S(40)
+            local bh = r.y + r.h - S(16) - foot - y
+            if bh < S(60) or not list[h.tab] then return y end
+            local tb = TextBoxWidget:new{ text = plain(list[h.tab].html), face = Page.serif(14), width = w,
+                height = bh, fgcolor = Look.INK, line_height = 0.25 }
+            local per = tb.lines_per_page or 1
+            local pages = math.max(1, math.ceil(#(tb.vertical_string_list or {}) / math.max(1, per)))
+            h.pg = math.max(1, math.min(h.pg, pages))
+            for _i = 2, h.pg do tb:scrollDown() end
+            tb:paintTo(bb, x, y)
+            tb:free()
+            h.pages = pages
+            if pages > 1 then
+                local fy = r.y + r.h - S(12) - foot
+                local kw = S(56)
+                local rp = Geom:new{ x = x, y = fy, w = kw, h = foot }
+                local rn = Geom:new{ x = x + w - kw, y = fy, w = kw, h = foot }
+                Look.label(bb, "\u{2039}", rp.x, fy, kw, foot, 16, { align = "left", color = h.pg > 1 and Look.INK or Look.LIGHT })
+                Look.label(bb, "\u{203A}", rn.x, fy, kw, foot, 16, { align = "right", color = h.pg < pages and Look.INK or Look.LIGHT })
+                Look.label(bb, h.pg .. " / " .. pages, x + kw, fy, w - 2 * kw, foot, 11, { align = "center", color = Look.GRAY })
+                self:hit(rp, function(p) if h.pg > 1 then h.pg = h.pg - 1 p:refresh("ui") end end)
+                self:hit(rn, function(p) if h.pg < pages then h.pg = h.pg + 1 p:refresh("ui") end end)
+            end
+            return r.y + r.h - S(20)
+        end,
+        on_swipe = function(self, dir)
+            -- (up/left: on through the words; down at the top: it goes)
+            if (dir == "north" or dir == "west") and h.pg < (h.pages or 1) then
+                h.pg = h.pg + 1 self:refresh("ui")
+            elseif (dir == "south" or dir == "east") and h.pg > 1 then
+                h.pg = h.pg - 1 self:refresh("ui")
+            elseif dir == "south" or dir == "east" then
+                self:onClose()
+            end
         end,
         on_close = function()
             h.closed = true
             if spec.on_close then spec.on_close() end
         end,
     }
-    h.modal = modal
     function h:set(t)
         if self.closed then return end
-        if t.book then self.spec.book = t.book end
-        if t.line then self.spec.line = t.line end
-        if t.book or t.line then modal:dropHeader() end
+        for _i, k in ipairs{ "book", "line", "pills" } do if t[k] then self.spec[k] = t[k] end end
         if t.tabs then
+            local old = self.spec.tabs or {}
             for _i, nt in ipairs(t.tabs) do
                 local found
-                for _j, ot in ipairs(modal._tabs) do
+                for _j, ot in ipairs(old) do
                     if ot.id == nt.id then ot.html, ot.label, found = nt.html, nt.label or ot.label, true end
                 end
-                if not found then
-                    modal._tabs[#modal._tabs + 1] = nt
-                    modal.binder.glyphs[nt.id] = GLYPHS[nt.id] or GLYPHS.description
-                end
+                if not found then old[#old + 1] = nt end
             end
+            self.spec.tabs = old
         end
-        if t.pills then modal.action_pills = t.pills end
-        -- (the header and the pills may be taller now: the body fits again)
-        modal:relayout()
-        modal:rebuildTab()
-        -- (its height may have changed: what was around it is drawn again)
-        UIManager:setDirty("all", "ui")
+        page:refresh("ui")
     end
-    function h:close() if not self.closed then modal:onClose() end end
-    UIManager:show(modal)
+    function h:close() if not self.closed then page:onClose() end end
+    h.page = page
+    page:show()
     return h
 end
 
@@ -358,7 +455,6 @@ function M.status(b)
         end)
     end
     if b.mine and b.mine.status then st.hc = b.mine.status end
-    local _ = require("gettext")
     HC_WORDS = HC_WORDS or { _("Want to read"), _("Reading"), _("Read"), _("Paused"), _("Did not finish") }
     local words = {}
     if st.fp then
@@ -404,7 +500,6 @@ function M.page(file, reader, opts)
     local Look = require("bos_look")
     local S = Look.S
     local T = require("ffi/util").template
-    local _ = require("gettext")
     local Repo = repo()
     local rec = Repo.buildBook(file) or { filepath = file }
     local title = rec.title or file:match("([^/]+)%.%w+$") or ""

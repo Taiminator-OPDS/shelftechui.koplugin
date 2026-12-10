@@ -265,21 +265,25 @@ end
 -- ------------------------------------------------------------ boxes
 
 --- The shadow under a box at x,y,w,h, `sh` deep, in the theme's way.
-function L.shadow(bb, x, y, w, h, sh, color)
+-- (round: whatever the theme, the rounding home's chips keep)
+L.ROUND = 12
+function L.shadow(bb, x, y, w, h, sh, color, round)
     if not sh or sh <= 0 then return end
     local s = th.shadow
+    local r = round and math.min(S(L.ROUND), math.floor(math.min(w, h) / 2))
     if s == "soft" then
-        bb:paintRoundedRect(x, y + sh, w, h, th.shade, S(th.radius))
+        bb:paintRoundedRect(x, y + sh, w, h, th.shade, r or S(th.radius))
     elseif s == "pages" then
         -- the page block: leaves behind, edge by edge
         for k = sh, 1, -1 do
-            bb:paintRect(x + k, y + k, w, h, k % 2 == 1 and th.shade or WHITE)
+            if r then bb:paintRoundedRect(x + k, y + k, w, h, k % 2 == 1 and th.shade or WHITE, r)
+            else bb:paintRect(x + k, y + k, w, h, k % 2 == 1 and th.shade or WHITE) end
         end
     end
 end
 
 --- A box: outline, fill, and the theme's shadow.
---- opts: border, fill, color, shadow
+--- opts: border, fill, color, shadow, round (rounded whatever the theme)
 function L.box(bb, x, y, w, h, opts)
     opts = opts or {}
     local b = opts.border or L.LINE
@@ -289,10 +293,10 @@ function L.box(bb, x, y, w, h, opts)
     if fill == WHITE then fill = th.paper elseif fill == BLACK then fill = th.press end
     local c = opts.color or th.ink
     if c == BLACK then c = th.ink end
-    local f = th.frame
-    if sh > 0 then L.shadow(bb, x, y, w, h, sh) end
+    local f = opts.round and "round" or th.frame
+    if sh > 0 then L.shadow(bb, x, y, w, h, sh, nil, opts.round) end
     if f == "round" then
-        local r = math.min(S(th.radius), math.floor(math.min(w, h) / 2))
+        local r = math.min(S(opts.round and L.ROUND or th.radius), math.floor(math.min(w, h) / 2))
         if b > 0 then
             bb:paintRoundedRect(x, y, w, h, c, r)
             bb:paintRoundedRect(x + b, y + b, w - 2 * b, h - 2 * b, fill, math.max(0, r - b))
@@ -597,8 +601,8 @@ end
 --- Round a widget's corners to the theme's (a strip whose cells fill to its
 --- edge, which a FrameContainer's radius can't cut): what was under each
 --- corner comes back outside the arc, then the outline is drawn rounded.
-function L.rounded(widget, line, color)
-    local r = L.RADIUS
+function L.rounded(widget, line, color, radius)
+    local r = radius or L.RADIUS
     if r <= 0 then return widget end
     local paint = widget.paintTo
     function widget:paintTo(bb, x, y)

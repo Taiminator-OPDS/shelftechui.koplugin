@@ -95,9 +95,10 @@ function StatusBar:paintChip(bb, c, x, y, w)
     if sel then
         x, y = x + sh, y + sh
     else
-        require("bos_look").shadow(bb, x, y, w, h, sh)
+        require("bos_look").shadow(bb, x, y, w, h, sh, nil, true)
     end
-    require("bos_look").box(bb, x, y, w, h, { border = UI.line(), fill = sel and BLACK or WHITE })
+    -- (home's chips stay rounded in every theme)
+    require("bos_look").box(bb, x, y, w, h, { border = UI.line(), fill = sel and BLACK or WHITE, round = true })
     local glyph = glyphOf(c)
     local glyph_w = glyph and math.floor(h * 0.5) or 0
     local text, f, b = self:chipText(c)
@@ -156,8 +157,8 @@ function StatusBar:paintField(bb, c, x, y, w)
     local h = self.chip_h
     local sel = self.pressed == c
     local sh = self.shadow
-    if sel then x, y = x + sh, y + sh else Look.shadow(bb, x, y, w, h, sh) end
-    Look.box(bb, x, y, w, h, { border = UI.line(), fill = sel and BLACK or WHITE })
+    if sel then x, y = x + sh, y + sh else Look.shadow(bb, x, y, w, h, sh, nil, true) end
+    Look.box(bb, x, y, w, h, { border = UI.line(), fill = sel and BLACK or WHITE, round = true })
     local ink = sel and WHITE or BLACK
     local t = TextWidget:new{ text = UI.GLYPH.search, face = UI.symbolFace(UI.ptForPx(math.floor(h * 0.38))), fgcolor = ink }
     local sz = t:getSize()
