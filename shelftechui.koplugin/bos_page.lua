@@ -510,12 +510,30 @@ end
 --- { { key, text } … }. Returns { key = rect }.
 function Page.tabs(bb, x, y, w, h, cells, selected, size)
     local rects = {}
+    -- (every word whole: the type and the gaps come down until they fit;
+    -- only past the smallest size is a word cut short)
+    size = size or 12
     local gap = S(22)
-    local each = math.floor((w - gap * (#cells - 1)) / math.max(1, #cells))
+    local function total(sz, g)
+        local t = g * (#cells - 1)
+        for _i, c in ipairs(cells) do t = t + Look.textWidth(Look.case(tostring(c.text)), sz, true) end
+        return t
+    end
+    while total(size, gap) > w and (size > 9 or gap > S(10)) do
+        if gap > S(12) then gap = gap - S(4) else size = size - 1 end
+        if size <= 9 and gap <= S(10) then break end
+    end
+    -- (room to spare: the words spread out, up to twice the gap)
+    if #cells > 1 then
+        local spare = w - total(size, gap)
+        if spare > 0 then gap = gap + math.min(gap, math.floor(spare / (#cells - 1))) end
+    end
     local cx = x
     for _i, c in ipairs(cells) do
         local sel = c.key == selected
-        local lw = Look.label(bb, tostring(c.text), cx, y, each, h - S(4), size or 12,
+        local nat = Look.textWidth(Look.case(tostring(c.text)), size, true)
+        local each = math.max(S(20), math.min(nat + S(2), x + w - cx))
+        local lw = Look.label(bb, tostring(c.text), cx, y, each, h - S(4), size,
             { bold = sel, color = sel and Look.INK or Look.GRAY }) or S(40)
         if sel then bb:paintRect(cx, y + h - S(5), lw, S(3), Look.INK) end
         rects[c.key] = Geom:new{ x = cx - S(8), y = y, w = lw + S(16), h = h }

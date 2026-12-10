@@ -553,28 +553,23 @@ function Redesign.tabName(tab, idx)
 end
 
 -- Screen · Margins · Page · Text · Contrast · More as words (bos_page.tabs),
--- the chosen one bold and underlined; × at the right.
+-- the chosen one bold and underlined; a tap outside the sheet closes it.
 function Redesign.buildStrip(dialog, w)
     local opts = dialog.config_options
     local h = STYLE.strip_h
-    local close_w = S(44)
     local cells = {}
     for i, tab in ipairs(opts) do cells[i] = { key = i, text = Redesign.tabName(tab, i) } end
     local strip = WidgetContainer:new{ dimen = Geom:new{ w = w, h = h } }
     function strip:getSize() return Geom:new{ w = w, h = h } end
     function strip:paintTo(bb, x, y)
         self.dimen = Geom:new{ x = x, y = y, w = w, h = h }
-        local Look = require("bos_look")
-        self.rects = require("bos_page").tabs(bb, x, y, w - close_w - S(10), h, cells, dialog.panel_index, 13)
-        Look.label(bb, "\u{00D7}", x + w - close_w, y, close_w, h, 20, { align = "center", keep_case = true })
-        self.close_rect = Geom:new{ x = x + w - close_w, y = y, w = close_w, h = h }
+        self.rects = require("bos_page").tabs(bb, x, y, w, h, cells, dialog.panel_index, 15)
     end
     return Tap:new{
         width = w, height = h,
         callback = function(ges)
             local p = ges.pos
             local function inside(r) return r and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h end
-            if inside(strip.close_rect) then return dialog:closeDialog() end
             for i, r in pairs(strip.rects or {}) do
                 if inside(r) then
                     if dialog.panel_index ~= i then
