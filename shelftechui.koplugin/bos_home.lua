@@ -109,20 +109,6 @@ function Home.install()
         return unpack(res, 1, res.n)
     end
 
-    -- the footer's tinted panel (wallpaper) must not grow by the bar's height
-    if type(BW._footerPanelRectRaw) == "function" then
-        local orig_panel = BW._footerPanelRectRaw
-        BW._footerPanelRectRaw = function(self, ...)
-            local r = table.pack(orig_panel(self, ...))
-            local bh = Home.h or 0
-            if bh > 0 and r[2] and r[4] then
-                r[2] = r[2] + bh
-                r[4] = math.max(1, r[4] - bh)
-            end
-            return unpack(r, 1, r.n)
-        end
-    end
-
     -- the shelf rows' last gap is measured from the footer's icons, which the
     -- layout finds half way down the (now taller) reserve: take the bar's
     -- share back out, or the last row's titles run under the footer keys

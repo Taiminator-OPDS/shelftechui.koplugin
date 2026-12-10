@@ -285,8 +285,6 @@ end
 -- build, and each listBooks reads the plugin's whole library.
 local _list_memo, _list_at = nil, 0
 local LIST_TTL = 30
-function M._dropListMemo() _list_memo, _list_at = nil, 0 end
-
 -- recordForCachePath(fp) -> a fresh copy of the Kobo record a decrypted
 -- copy's path belongs to, or nil (not a copy, no plugin, unknown book).
 function M.recordForCachePath(fp)
@@ -308,18 +306,6 @@ function M.recordForCachePath(fp)
         end
     end
     return nil
-end
-
--- True if this filepath is one of the plugin's virtual paths (used to guard the
--- book menu / file-ops, and to route opening). Falls back to the is_kobo marker.
-function M.isKoboPath(filepath)
-    if not filepath then return false end
-    local vl = M._virtualLibrary()
-    if type(vl) == "table" and type(vl.isVirtualPath) == "function" then
-        local ok, res = pcall(function() return vl:isVirtualPath(filepath) end)
-        if ok then return res == true end
-    end
-    return false
 end
 
 return M

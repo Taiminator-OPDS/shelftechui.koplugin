@@ -19,7 +19,6 @@ The reading-stats panel, shown under the toolbar by the STATS button
 
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
-local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local TextWidget = require("ui/widget/textwidget")
 local logger = require("logger")

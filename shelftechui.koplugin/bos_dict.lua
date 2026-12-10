@@ -875,13 +875,6 @@ function W.has(word)
     end) or false
 end
 
---- How many are due now (home's pull-down asks; one small query).
-function W.dueCount()
-    return wordsDB(function(conn)
-        return tonumber(conn:rowexec("SELECT count(*) FROM vocabulary WHERE due_time <= " .. os.time() .. ";")) or 0
-    end) or 0
-end
-
 local function learned(it) return it.streak >= 5 end
 local function isDue(it, now) return it.due <= now end
 

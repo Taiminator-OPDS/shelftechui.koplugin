@@ -44,17 +44,6 @@ local _pacman_seq = 0
 
 local ColorRGB32_t = ffi.typeof("ColorRGB32")
 
--- Helper: resolve a text/symbol colour table ({grey=N} or {hex=H}) to a
--- Blitbuffer colour object on the current screen. Returns nil when v is
--- nil/false. Uses `not v` rather than `v == nil` because under LuaJIT an
--- ffi.metatype equality check routes through __eq, and Blitbuffer's __eq
--- indexes the other operand unconditionally — so `bb_color == nil` would
--- crash. `not v` never calls __eq.
-local function resolveTextColor(v)
-    if not v then return nil end
-    return Colour.parseColorValue(v, Screen:isColorEnabled())
-end
-
 -- Blitbuffer's plain paintRect / paintRoundedRect / paintBorder always flatten
 -- their colour argument to luminance via getColor8(), so painting a ColorRGB32
 -- through them renders as grey on a colour buffer. KOReader exposes parallel

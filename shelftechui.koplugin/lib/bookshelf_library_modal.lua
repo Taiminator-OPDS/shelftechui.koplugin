@@ -469,15 +469,6 @@ function LibraryModal:onTapDismissKeyboard(_arg, ges)
     return false
 end
 
--- rowsForShare(share) -> a rows_per_page whose grid area is about that share
--- of the screen's height: the modal's grid is rows_per_page cards of 64dp,
--- so a fixed count is a different share at every DPI and screen size.
-function LibraryModal.rowsForShare(share)
-    local Screen = Device.screen
-    local unit = Screen:scaleBySize(64) + MARGIN
-    return math.max(2, math.floor(Screen:getHeight() * share / unit))
-end
-
 function LibraryModal:_buildFrame()
     local Screen = Device.screen
     -- Modal width: 85% of screen. Less wide than the 90% it was — visible
@@ -1269,7 +1260,6 @@ function LibraryModal:refreshCell(item)
 end
 
 function LibraryModal:_renderPagination(content_width)
-    local Button = require("ui/widget/button")
     local HorizontalGroup = require("ui/widget/horizontalgroup")
     local LineWidget = require("ui/widget/linewidget")
     local T = require("ffi/util").template

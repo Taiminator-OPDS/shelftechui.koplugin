@@ -29,7 +29,6 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
 local Look = require("bos_look")
-local Glyphs = require("bos_glyphs")
 local Screen = Device.screen
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
 local S = Look.S

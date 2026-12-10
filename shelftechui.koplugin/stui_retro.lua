@@ -253,7 +253,6 @@ function M.installChrome()
     -- details) in the monospaced face
     patch("chrome font", function()
         local BFont = require("lib/bookshelf_fonts")
-        local Font = require("ui/font")
         local orig = BFont.getFace
         BFont.getFace = function(self, face_name, size, opts)
             if face_name == "infofont" and M.on() then

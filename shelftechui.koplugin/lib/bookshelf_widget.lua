@@ -958,77 +958,18 @@ function BookshelfWidget:_afterChipEdit(info)
     UIManager:setDirty(self, "ui")
 end
 
--- _syncShelfTheme() -> true when the shelf about to be built looks different
--- from the last one: it may wear its own theme (bookshelf_theme_pack). Named
--- FIRST in _rebuild, so every colour, wallpaper and plank read of this build
--- is the shelf's; a different look bumps the settings generation (the caches
--- keyed on it rebuild) and asks for a whole-screen refresh, the wallpaper and
--- chrome having changed under the whole screen: "ui" (AUTO on a PW5), no
--- flash (maintainer). "full" flashed; "partial" (REAGL) still flashed and
--- left obvious ghosting (PW5 trial).
-function BookshelfWidget:_syncShelfTheme()
-    local ok, TP = pcall(require, "lib/bookshelf_theme_pack")
-    if not (ok and TP and TP.setShelf) then return false end
-    local changed = TP.setShelf(self.chip)
-    if changed and self._shelf_theme_seen then
-        self._ground_memo = nil
-        -- The Theme library still makes a full one as it closes, after a
-        -- theme was chosen (TL.previewing).
-        UIManager:setDirty("all", "ui")
-    end
-    self._shelf_theme_seen = true
-    return changed
-end
-
 function BookshelfWidget:_rebuild()
-    self:_syncShelfTheme()
     -- The night state this tree is baked for, and so no night rebuild is
     -- pending any more (see _followScreenNight).
     self._built_night = Screen.night_mode and true or false
     self._night_rebuild_pending = nil
-    self._ground_memo = nil
-    -- FIRST, before anything is built. The list row is opaque-by-default and read a MODULE-LEVEL flag at build time, so
-    -- a flag set later in this function is set too late to matter: the rows
-    -- were already made. That is exactly what shipped for one build -- list
-    -- cards came up white and only went transparent once pagination rebuilt
-    -- them through _swapShelvesInPlace, which ran after the assignment.
-    --
-    -- Cheap to ask here: _wallpaperWidget serves a cached widget, so the
-    -- later call for the actual paint costs a table lookup.
-    do
-        local on = self:groundIsPainted()
-        pcall(function()
-            local LR = require("lib/bookshelf_list_row")
-            -- A row paints its own paper and ink, and both have to follow the
-            -- shelf's theme -- it is the one surface that cannot rely on the
-            -- frame inversion, because the theme can be dark while the frame
-            -- is not.
-            local CP = require("lib/bookshelf_cover_progress")
-            local ok_c, colors = pcall(CP.resolvedColors)
-            if ok_c and colors and LR.setTheme then
-                -- On a painted ground the list sits on the panel, so its ink
-                -- is the panel's (Colors > Panel text, or the text a panel
-                -- colour brings), as the hero's and the tag pills' are. The
-                -- shelf's own ink is for the page: search results listed on
-                -- a coloured panel came out black on brown (maintainer, PW5).
-                local row_ink = colors.ink
-                if on and CP.panelInk then row_ink = CP.panelInk() or row_ink end
-                LR.setTheme(colors.panel_bg, row_ink)
-            end
-            -- And whether there is a ground under us at all. A row that keeps
-            -- painting its own card over the scrim leaves the picture showing
-            -- only between rows; told here, because it reads the flag at
-            -- build time.
-            if LR.setOverGround then LR.setOverGround(on) end
-        end)
-        -- What "behind" IS, for the three painters that put real pixels back.
-        -- nil when the shelf is plain paper, which is what keeps their
-        -- historical no-picture path.
-        pcall(function()
-            require("lib/bookshelf_wallpaper").setGround(
-                on and not self:hasWallpaper() and self:_pageGroundColor() or nil)
-        end)
-    end
+    -- FIRST, before anything is built: a list row paints its own paper and
+    -- ink, read at build time, and both follow the shelf's theme.
+    pcall(function()
+        local LR = require("lib/bookshelf_list_row")
+        local ok_c, colors = pcall(require("lib/bookshelf_cover_progress").resolvedColors)
+        if ok_c and colors and LR.setTheme then LR.setTheme(colors.panel_bg, colors.ink) end
+    end)
     -- Drop the list-geometry memo. Everything it caches -- the band, the row
     -- height, the one-line minimum -- is derived from settings and screen
     -- geometry, and every path that changes either comes through a rebuild:
@@ -1690,17 +1631,6 @@ function BookshelfWidget:_rebuild()
         #self._drilldown_path))
     local chips = not hide_chip_bar and ChipBar:new{
         chips             = active_chips,
-        -- The CHOICE, not the fact: a chip has a perfectly good opaque look
-        -- and only gives it up if the reader asked.
-        has_wallpaper     = self:wallpaperButtonsTransparent(),
-        -- The FACT of a painted ground, for the tap flash's refresh mode.
-        painted_ground    = self:groundIsPainted(),
-        -- The bar is left out only when the reader chose Shelf menu
-        -- background: Transparent. Panel shading is the panels' and no
-        -- longer clears it too (maintainer, 2026-10-09: Transparent shading
-        -- made the bar transparent though it was not set to be; a reader
-        -- who had that look keeps it, migration step 5).
-        solid_ground      = require("lib/bookshelf_theme_pack").partRead("chip_bar_transparent") ~= true,
         active            = root_chip or self.chip,
         selected_key      = root_chip or self.chip,   -- seeds the chip page (infinite-chips)
         focused_key       = self._chip_cursor_key,
@@ -2089,16 +2019,7 @@ function BookshelfWidget:_rebuild()
         -- Page background is plain white (matches e-ink unprinted paper);
         -- placeholder card has a faint grey tint to set it apart from the page.
         -- Same rule as the main screen; see there for why this is an if.
-        local empty_wallpaper = self:_wallpaperWidget()
-        -- Whole screen here: an empty library has no hero, shelves or footer
-        -- to band. Cleared explicitly because the background widget is CACHED
-        -- and would otherwise still carry the last shelf's bands.
-        if empty_wallpaper then empty_wallpaper.bands = nil end
         local paper_bg = self:_pageGroundColor()
-        if empty_wallpaper then
-            empty_wallpaper.ground = paper_bg
-            paper_bg = nil
-        end
         local card_bg  = Blitbuffer.gray(0.07)
 
         -- Split the placeholder text into headline + sub on the bullet
@@ -2233,18 +2154,6 @@ function BookshelfWidget:_rebuild()
             }
         end
         self._hero_parent = empty_vgroup        -- hero lives at index 1
-        -- The same panel the shelf gets behind its top band. An empty CHIP
-        -- still shows the hero and the chip bar, and without this they stood
-        -- on the bare wallpaper: unreadable, and showing whatever the last
-        -- frame had left there (issue 423). The gap here is a plain PAD span,
-        -- not hero_chip_pad, so the band is measured from what is actually in
-        -- this group.
-        self:_attachTopPanel(empty_vgroup, {
-            band_h    = hero_h + (hide_chip_bar and 0 or (PAD + chip_h)),
-            content_w = content_w,
-            PAD       = PAD,
-            list_full = false,
-        })
         local empty_frame = FrameContainer:new{
             bordersize = 0,
             padding    = PAD,
@@ -2264,9 +2173,6 @@ function BookshelfWidget:_rebuild()
             dimen           = Geom:new{ w = self.width, h = self.height },
             allow_mirroring = false,
         }
-        if empty_wallpaper then
-            empty_overlap[#empty_overlap + 1] = empty_wallpaper
-        end
         empty_overlap[#empty_overlap + 1] = empty_frame
         -- Always build the footer on an empty tab: it hosts the start-menu
         -- hamburger (and, in selection mode, the bucket+✕ bar). The gate
@@ -2331,31 +2237,7 @@ function BookshelfWidget:_rebuild()
     -- (0 = white, 1 = black per Blitbuffer.gray), which produced a near-black
     -- page on first render.
     --
-    -- A wallpaper REPLACES this rather than sitting behind it: an opaque white
-    -- frame filling the screen would erase whatever was painted underneath.
-    -- nil makes FrameContainer skip its fill entirely (`if self.background`).
-    local wallpaper = self:_wallpaperWidget()
-
-    -- The page ground: a setting now, not always white, and it is what shows
-    -- through any band the picture is kept out of. So the frame KEEPS its fill
-    -- whenever the wallpaper is banded, and only drops it when the image
-    -- covers the whole screen and filling first would be invisible work.
-    --
-    -- Getting this wrong is not a cosmetic bug: a band with no picture AND no
-    -- fill paints nothing at all, so the previous frame's pixels survive and
-    -- the screen becomes a patchwork of stale and fresh areas.
-    --
-    -- NOT `x and nil or COLOR_WHITE`: in Lua that always yields COLOR_WHITE,
-    -- because nil is falsy and the `or` takes over.
-    -- When there is a wallpaper the BACKGROUND WIDGET owns the whole screen --
-    -- picture in the enabled bands, ground colour in the rest -- so this frame
-    -- must not fill at all. It is screen-sized, so any fill here would paint
-    -- over the bands beneath it.
     local paper_bg = self:_pageGroundColor()
-    if wallpaper then
-        wallpaper.ground = paper_bg
-        paper_bg = nil
-    end
 
     -- Layout order: titlebar / hero / chips / shelf1 / shelf2 / footer-label.
     -- Pagination label moved BELOW the shelves so the shelves dominate the
@@ -2363,64 +2245,20 @@ function BookshelfWidget:_rebuild()
     -- separators between sections give the home screen breathing room.
     local VerticalSpan = require("ui/widget/verticalspan")
 
-    -- Inner content gets horizontal padding only; the titlebar above does
-    -- not, so it spans the full screen width. Vertical PADs come from the
-    -- VerticalSpan separators in the inner VerticalGroup. When the chip
-    -- strip is hidden, the chip widget and one of its surrounding PAD
-    -- spans drop out — the remaining PAD keeps the hero from butting
-    -- straight against the top shelf row.
-    -- Build the inner vgroup as a list so we can splice in N shelf rows
-    -- (2 or 3) without separate hide_chip_bar × n_shelves branches.
-    -- Expanded mode uses Size.padding.default between strip and chips
-    -- (rather than the larger PAD) — the strip + chip strip already give
-    -- visual separation, so just a tight standard pad keeps proportions
-    -- without eating shelf height.
     local inner_vgroup = VerticalGroup:new{ align = "left", hero }
-    local hero_chip_pad = self:_heroChipPad(PAD)
-    -- The list's top margin (see _listBandPlan). The plan wants the STANDARD
-    -- pad above row 1 -- which is the span this layout already carries there --
-    -- so top_extra is 0 in every case a device can reach, and this line exists
-    -- for the one case it is not. Nothing is added to the vgroup -- the
-    -- existing span just gets wider or narrower -- so _swapShelvesInPlace's
-    -- stride-of-2 walk from shelf_first_idx is untouched, and the layout_slack
-    -- absorber at the bottom takes the surplus without being told about any of
-    -- this. That surplus IS the bottom margin, and it is meant to be larger
-    -- than the top one when there is not room for another row.
-    --
-    -- Zero in cover mode, where the hero already absorbs the leftover and the
-    -- two gaps are both PAD.
-    --
-    -- SIGNED. base_top_pad below is the span the layout already carries above
-    -- row 1 -- PAD with the chip strip up, the hero->chips gap without it --
-    -- and the plan's top_extra is the difference between that and the top gap
-    -- it wants, so `base + extra` is plan.top_gap exactly, in both branches. It
-    -- is negative only when the band cannot afford base_top_pad at both ends,
-    -- and then the span has to be able to SHRINK or the bottom margin pays for
-    -- a top margin the screen has not got (see _listBandPlan). Never negative
-    -- as a width: base + (top_gap - base) is top_gap, which is >= 0.
+    -- The list's top margin (see _listBandPlan): the difference between the
+    -- span this layout already carries above row 1 and the top gap the plan
+    -- wants. Nothing is added to the vgroup -- the existing span just gets
+    -- wider or narrower -- so _swapShelvesInPlace's stride-of-2 walk from
+    -- shelf_first_idx is untouched, and the layout_slack absorber below takes
+    -- the surplus. Zero in cover mode.
     local list_top_extra = 0
     if self:_isListMode() then
         list_top_extra = self:_listBandPlan(self._expanded, hide_chip_bar).top_extra
     end
-    -- ── The top panel, decided once ─────────────────────────────────────
-    -- Painted below (see "The top panel"), but DECIDED here, because the gap
-    -- split that follows has to know whether a panel will bleed down over
-    -- the space above row 1. One decision, two uses; deciding twice is how
-    -- the two drift.
-    local panel_strength, panel_colors, PanelWallpaper, top_panel_bleed =
-        self:_topPanelPlan(PAD)
-    -- ── The grid's outer gaps ───────────────────────────────────────────
-    -- One PAD above row 1 and one after every row looked bottom-heavy on
-    -- every device: the panel bleeds over the top gap, the footer's icons sit
-    -- inside their reserve, and the floor() remainder was parked under the
-    -- last row. GridMargins.split keeps the spend and moves it so the VISIBLE
-    -- gaps match; in expanded mode it also deals the screen slack into every
-    -- gap including the top one, where the old bonus went only below rows.
-    -- Covers and spines; list mode has its own symmetric margin above.
-    --
-    -- Nothing is added to the vgroup for this: the spans that already sit
-    -- above row 1 and after each row just get other widths, so
-    -- _swapShelvesInPlace's stride-of-2 walk is untouched.
+    -- The grid's outer gaps: GridMargins.split keeps the spend and moves it
+    -- so the VISIBLE gaps match (the footer's icons sit inside their
+    -- reserve); in expanded mode it deals the screen slack into every gap.
     local grid_top_extra, grid_between, grid_last = 0, row_gap, row_gap
     if not self:_isListMode() and n_shelves >= 1 then
         local GridMargins = require("lib/bookshelf_grid_margins")
@@ -2428,29 +2266,15 @@ function BookshelfWidget:_rebuild()
         local base_sum = PAD + label_h + hero_h + hero_chip_pad
                        + ((not hide_chip_bar) and (chip_h + PAD) or 0)
                        + n_shelves * shelf_h + n_shelves * row_gap
-        -- With a footer panel the footer's visible top IS the reserve's top;
-        -- without one the eye lands on the icons, which are centred in it.
-        local foot_offset = self:footerPanelRect() and 0
-                            or math.floor((label_h - Screen:scaleBySize(32)) / 2)
-        -- What hangs below the last row must still clear the footer: a spine
-        -- row's section badge drops below its plank, and the balanced split
-        -- had trimmed the last gap under it (maintainer: "at least 1px
-        -- separation"). A little air on top of the drop.
-        local last_min = 0
         local s = GridMargins.split{
             pad = row_gap, top_base = top_base, n_rows = n_shelves,
-            top_bleed = top_panel_bleed, foot_offset = foot_offset,
+            top_bleed = 0,
+            foot_offset = math.floor((label_h - Screen:scaleBySize(32)) / 2),
             extra = self.height - base_sum, spread = self._expanded,
-            last_min = last_min,
+            last_min = 0,
         }
         grid_top_extra, grid_between, grid_last = s.top - top_base, s.between, s.last
     end
-    -- Where a page's first row hangs its top-anchored pieces from: the bottom
-    -- of the top panel, the visible gap above row 1 (maintainer). The panel's
-    -- bleed covers part of the span; with no panel the chip strip's frame
-    -- paints 2 x border below what it declares.
-    local hang_top_gap = (hide_chip_bar and hero_chip_pad or PAD) + grid_top_extra
-        - math.max(top_panel_bleed or 0, (not hide_chip_bar) and 2 * Size.border.thin or 0)
     inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
         width = hero_chip_pad + (hide_chip_bar and (list_top_extra + grid_top_extra) or 0) }
     if not hide_chip_bar then
@@ -2458,51 +2282,11 @@ function BookshelfWidget:_rebuild()
         inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
             width = PAD + list_top_extra + grid_top_extra }
     end
-    -- Everything above row 1, plus the reserved footer. list_top_extra and
-    -- grid_top_extra count: wipe_rows_top is derived from this and is the
-    -- screen-y the rows really start at, which anchors the page-turn wipe and
-    -- the scoped refresh -- both of which would clip the top of row 1 if this
-    -- said the rows began where they used to.
-    local pre_rows_h      = PAD + label_h + hero_h + hero_chip_pad
-                          + ((not hide_chip_bar) and (chip_h + PAD) or 0)
-                          + list_top_extra + grid_top_extra
-    local rows_block_h    = n_shelves * shelf_h + n_shelves * row_gap
-    -- First shelf row index in the vgroup — stashed below for
-    -- _swapShelvesInPlace's fast-path swap.
-    -- ── The top panel ───────────────────────────────────────────
-    --
-    -- One panel behind the hero, the gap under it, AND the shelf menu, rather
-    -- than one each: two abutting panels show a seam wherever their rounded
-    -- corners meet, and the pair reads as two objects when the reader is
-    -- looking at one band of chrome.
-    --
-    -- Attached to inner_vgroup, not to the hero, and that is load-bearing.
-    -- The hero is swapped in place (_swapHeroInPlace) and comes in three
-    -- shapes -- card, expanded strip, micro -- so a paintTo on the hero would
-    -- be dropped by the next swap and would need re-attaching in three
-    -- places. The group outlives every one of them, and painting from it puts
-    -- the panel down before any child draws over it.
-    do
-        local band_h = hero_h
-        if not hide_chip_bar then
-            band_h = band_h + hero_chip_pad + chip_h
-        end
-        self:_attachTopPanel(inner_vgroup, {
-            band_h    = band_h,
-            content_w = content_w,
-            PAD       = PAD,
-            -- LIST MODE takes one panel behind everything, down to and
-            -- including the footer. A list row is text on a thin rule, with
-            -- none of a cover's own ground to carry it, so over a picture the
-            -- whole shelf fades to the point of being unreadable -- far worse
-            -- than covers or spines, which bring their own opaque card.
-            -- Panelling just the rows would then leave the gaps between them
-            -- on bare picture, so the panel runs the whole way, exactly as the
-            -- full-screen micro-module view does.
-            -- And Covers, when the reader asks (Panel shading, issue 483).
-            list_full = self:_fullPanel(),
-        })
-    end
+    -- Everything above row 1, plus the reserved footer: wipe_rows_top is
+    -- derived from this and anchors the page-turn wipe and scoped refresh.
+    local pre_rows_h = PAD + label_h + hero_h + hero_chip_pad
+                     + ((not hide_chip_bar) and (chip_h + PAD) or 0)
+                     + list_top_extra + grid_top_extra
 
     local shelf_first_idx = #inner_vgroup + 1
     local list_rows = self:_isListMode()
@@ -2592,7 +2376,6 @@ function BookshelfWidget:_rebuild()
         allow_mirroring = false,
     }
     -- FIRST child, so every other thing paints on top of it.
-    if wallpaper then overlap_group[#overlap_group + 1] = wallpaper end
     overlap_group[#overlap_group + 1] = main_frame
     -- Build the footer row and anchor it.
     local footer_row = self:_buildFooterRow(content_w, self._total_pages, FOOTER_H)
@@ -3734,118 +3517,9 @@ function BookshelfWidget:_groupDisplayMode()
     return tab and tab.group_display or nil
 end
 
--- ── Wallpaper ──────────────────────────────────────────────────────────────
---
--- One library-wide picture, with an optional second one for full screen
--- shelves; see lib/bookshelf_wallpaper.lua for the three-state rule on that
--- second image. Everything here is best-effort and answers nil on any
--- failure: a wallpaper is decoration, and a library whose backdrop cannot be
--- decoded must still open.
-
--- _wallpaperName() -> the file this shelf should show, or nil.
-function BookshelfWidget:_wallpaperName()
-    local ok, name = pcall(function()
-        local Wallpaper = require("lib/bookshelf_wallpaper")
-        -- self._expanded is the full screen shelves view, which can carry its
-        -- own image: see Wallpaper.resolveFor for the precedence. That is the
-        -- ONLY thing that can change the picture now -- the per-shelf override
-        -- is gone, so moving between chips never changes what is behind them.
-        local full = self._expanded and true or false
-        -- The shelf's theme's wallpaper, else the reader's own; a pack's
-        -- picture picks its variant for this view (full screen, dark)
-        -- (bookshelf_theme_pack.shownWallpaper).
-        local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-        if ok_t and TP and TP.shownWallpaper then
-            local dark = require("lib/bookshelf_cover_progress").theme()
-            return TP.shownWallpaper(full, dark and true or false)
-        end
-        return Wallpaper.resolveFor(BookshelfSettings.read(Wallpaper.FULL_SETTING),
-                                    BookshelfSettings.read(Wallpaper.SETTING), full)
-    end)
-    return ok and name or nil
-end
-
--- _wallpaperWidget() -> a screen-sized ImageWidget, or nil.
---
--- Screen.night_mode, not the night_mode SETTING: ImageWidget pre-inverts from
--- the former, so that is what a cached bitmap is valid for. The two can drift
--- (see lib/bookshelf_night_mode_sync.lua), and keying on the wrong one would
--- serve a bitmap inverted the wrong way round.
-function BookshelfWidget:_wallpaperWidget()
-    local w = self:_wallpaperWidgetRaw()
-    -- What is behind the shelf on screen, for whatever puts it back (the
-    -- cover opening, ring erases, wipes): the picture kept from another
-    -- shelf is not, and was flashed behind a picture-less shelf's row (PW5).
-    pcall(function() require("lib/bookshelf_wallpaper").setShowing(w ~= nil) end)
-    return w
-end
-
-function BookshelfWidget:_wallpaperWidgetRaw()
-    local name = self:_wallpaperName()
-    if not name then return nil end
-    local ok, w = pcall(function()
-        local Wallpaper = require("lib/bookshelf_wallpaper")
-        -- preInvert: whether the cached picture holds the file's negative --
-        -- the frame's own inversion undone, and one more when the reader
-        -- asked for the picture inverted at night (Wallpaper.showsNegative).
-        -- A pack's DARK variant was drawn for the night look: show it as drawn,
-        -- so only the frame's own inversion is undone and the reader's
-        -- invert-at-night is not applied on top.
-        local pre = Wallpaper.preInvert(Screen.night_mode and true or false)
-        local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-        if ok_t and TP and TP.isDarkName(name) then pre = Screen.night_mode and true or false end
-        return Wallpaper.bg(name, self.width, self.height, pre)
-    end)
-    return ok and w or nil
-end
-
--- _pageGroundColor() -> what the page is where no picture covers it.
---
--- White unless the reader has set otherwise. Stored in the same shape as every
--- other Bookshelf colour, including the day/night key suffix, so editing it in
--- night mode does not clobber the day value.
+-- _pageGroundColor() -> the page colour: white, or the palette's page_bg
+-- on a shelf whose look and frame disagree (_themeFlips).
 function BookshelfWidget:_pageGroundColor()
-    local ok, c = pcall(function()
-        local Wallpaper     = require("lib/bookshelf_wallpaper")
-        local CoverProgress = require("lib/bookshelf_cover_progress")
-        local suffix = CoverProgress.modeSuffix and CoverProgress.modeSuffix() or ""
-        -- As the shelf paints every colour (bookshelf_theme_pack.colour):
-        -- Plain's default ground, the theme's page colour, the reader's
-        -- edit (unset is the default ground) or their own.
-        local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-        local raw
-        if ok_t and TP and TP.colour then
-            raw = TP.colour(Wallpaper.BG_SETTING .. suffix)
-        else
-            raw = BookshelfSettings.read(Wallpaper.BG_SETTING .. suffix)
-        end
-        if type(raw) ~= "table" then return nil end
-        -- grey is stored in PAINT space already (the picker's % black helper
-        -- does the night-mode flip on the way in), so it is used as-is.
-        if raw.grey then return Blitbuffer.gray(raw.grey / 0xFF) end
-        if raw.hex then
-            local r = tonumber(raw.hex:sub(2, 3), 16)
-            local g = tonumber(raw.hex:sub(4, 5), 16)
-            local b = tonumber(raw.hex:sub(6, 7), 16)
-            if r and g and b then
-                -- A colour is stored for its slot's frame like every other
-                -- colour pick (the night slot pre-inverted), so it takes the
-                -- palette's correction when the shelf theme is pinned against
-                -- the frame. The grey branch above keeps its own convention.
-                if self:_themeFlipsRaw() then r, g, b = 255 - r, 255 - g, 255 - b end
-                return Blitbuffer.ColorRGB32(r, g, b, 0xFF)
-            end
-        end
-        return nil
-    end)
-    if ok and c then return c end
-    -- No explicit choice. White is right everywhere except a manually dark
-    -- shelf, where the page is the one surface the themed ink cannot be read
-    -- on: the chrome all went white and then sat on white paper (maintainer,
-    -- on device, with the wallpaper turned off). panel_bg carries the same
-    -- day/night pair every other ground does -- white in day, black when the
-    -- shelf is dark and nothing is inverting -- so this follows the palette
-    -- rather than inventing a second opinion about what "dark" means.
     if self:_themeFlips() then
         -- page_bg, NOT panel_bg. Borrowing the panel's colour here meant
         -- changing the Panel background setting repainted the whole screen,
@@ -3858,21 +3532,6 @@ function BookshelfWidget:_pageGroundColor()
         return Blitbuffer.COLOR_BLACK
     end
     return Blitbuffer.COLOR_WHITE
-end
-
--- wallpaperButtonsTransparent() -> may chrome show the image through it?
---
--- Separate from the ground being painted on purpose: a ground being there is
--- a fact, letting the chips and tag pills go see-through is a CHOICE, and it
--- is off by default because it reads well over a plain texture and poorly
--- over a busy photograph. The surfaces that have no legible alternative --
--- the shelf planks, the list rows, the hero text -- are not gated on it.
-function BookshelfWidget:wallpaperButtonsTransparent()
-    if not self:groundIsPainted() then return false end
-    local ok, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    if not ok then return false end
-    -- Part of the theme on screen, with Panel shading (Wallpaper.partRead).
-    return Wallpaper.transparentButtons(Wallpaper.partRead)
 end
 
 -- _chromeInk() -> the colour hand-painted chrome glyphs should use.
@@ -3890,19 +3549,12 @@ function BookshelfWidget:_chromeInk()
     return ink or Blitbuffer.COLOR_WHITE
 end
 
--- _panelInk() -> Colors > Panel text, or the ink a panel colour brings; nil
--- when the panels have neither (CP.panelInk).
-function BookshelfWidget:_panelInk()
-    local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-    return ok and CP and CP.panelInk and CP.panelInk() or nil
-end
-
 -- _themeFlips() -> is the shelf dark while the PANEL is not inverting?
 --
 -- The only case chrome has to recolour itself. In device night mode the frame
 -- inversion does it for free, which is why none of this has ever been needed.
 function BookshelfWidget:_themeFlips()
-    return self:_groundState().flips
+    return self:_themeFlipsRaw()
 end
 
 -- _themeFlipsRaw() -> do the LOOK and the FRAME disagree?
@@ -3941,10 +3593,8 @@ function BookshelfWidget:_themeButton(btn)
     local lw = btn.label_widget
     if not lw then return btn end
     if lw.is_icon then
-        -- Icons are handled by Wallpaper.recolourIcons AFTER unfill has run:
-        -- ImageWidget's `invert` looked like the obvious lever and is not --
-        -- it inverts the icon's whole RECT, flipping the panel behind the
-        -- glyph as well, which is the pale box every chevron grew.
+        -- Left alone: ImageWidget's `invert` flips the icon's whole RECT,
+        -- the panel behind the glyph included.
         return btn
     elseif type(lw.fgcolor) ~= "nil" then
         -- type(), NOT `~= nil`. A Blitbuffer colour is an ffi.metatype with an
@@ -3957,181 +3607,11 @@ function BookshelfWidget:_themeButton(btn)
     return btn
 end
 
--- _groundKey(self) -> the memo key for every ground question below.
---
--- Settings generation (wallpaper choice, theme, scrim level, page colour),
--- the device's night flag, the expanded state (which picture is up) and the
--- screen size (the footer rect). Nothing these helpers answer can change
--- without one of those changing, and each of those already ends in a
--- rebuild -- the memo is belt and braces on top of that.
-local function _groundKey(self)
-    return table.concat({
-        tostring(BookshelfSettings.generation and BookshelfSettings.generation() or 0),
-        Screen.night_mode and "n" or "d",
-        self._expanded and "x" or "-",
-        tostring(self.width), tostring(self.height),
-    }, "|")
-end
-
--- _sameColour(a, b) -> do two blitbuffer colours paint the same pixel?
--- They are cdata, so `==` is identity, not value.
-local function _sameColour(a, b)
-    if type(a) == "nil" or type(b) == "nil" then return false end
-    local ok, same = pcall(function()
-        local ca, cb = a:getColorRGB32(), b:getColorRGB32()
-        return ca:getR() == cb:getR() and ca:getG() == cb:getG()
-           and ca:getB() == cb:getB()
-    end)
-    return ok and same or false
-end
-
--- _groundState() -> the one table the five questions below read from.
---
---   has_wallpaper   a picture is up
---   flips           the look and the frame disagree (see _themeFlipsRaw)
---   painted         anything at all behind the chrome (picture, dark, colour)
---   strength        the chrome scrim, 0 when nothing is painted
---   panel_redundant the scrim would blend the panel colour over a page of
---                   the same colour (dark theme, no picture: both black) --
---                   ~588k read-modify-write framebuffer pixels per paint
---                   that change nothing
---   footer          { x, y, w, h, radius, strength, colour } or nil
---
--- ONE computation per key. Counted before this existed: groundIsPainted ~7
--- times and _themeFlips ~17 times per rebuild, and footerPanelRect on every
--- paint of the footer, each call re-requiring two modules, re-reading
--- settings and, through Wallpaper.pathFor, stat-ing the picture file -- from
--- inside a paintTo, on a filesystem measured at 64ms a stat.
---
--- The table is published BEFORE the footer is derived: _layoutPrimitives and
--- _pageGroundColor may ask one of the questions above on the way, and they
--- must find the answers already in place rather than recurse.
-function BookshelfWidget:_groundState()
-    local key = _groundKey(self)
-    local m = self._ground_memo
-    if m and m.key == key then return m end
-    m = { key = key, strength = 0, painted = false, panel_redundant = false }
-    self._ground_memo = m
-    m.has_wallpaper = self:_wallpaperWidget() ~= nil
-    m.flips         = self:_themeFlipsRaw()
-    m.painted       = m.has_wallpaper or m.flips or self:_pageColourStored()
-                      or self:_panelColourSet()
-    m.strength      = m.painted and self:_scrimStrengthRaw() or 0
-    if m.strength > 0 and not m.has_wallpaper then
-        local ok_cp, CP = pcall(require, "lib/bookshelf_cover_progress")
-        local colors = ok_cp and CP and CP.resolvedColors
-                       and select(2, pcall(CP.resolvedColors)) or nil
-        if colors and _sameColour(colors.panel_tint or colors.panel_bg, self:_pageGroundColor()) then
-            m.panel_redundant = true
-        end
-    end
-    if m.strength > 0 then
-        local f = { self:_footerPanelRectRaw(m.strength) }
-        if f[1] ~= nil then m.footer = f end
-    end
-    return m
-end
-
--- footerPanelRect() -> x, y, w, h, radius, strength, colour -- the footer's
--- panel in SCREEN coordinates, or nil when there is no panel to draw.
---
--- ONE definition, two painters: the shelf's footer row and the full-screen
--- micro-module overlay, which repaints the footer's buttons at their real
--- positions so that view keeps its furniture. A panel worked out separately in
--- each place drifted the moment either was touched -- which is how the
--- overlay's came to look different from the shelf's.
---
--- The height drops the hit extension: each footer button carries that much
--- padding BELOW it to widen its tap target, so the row is taller than anything
--- drawn and a panel matching the row leaves the glyphs against its top edge.
-function BookshelfWidget:footerPanelRect()
-    local f = self:_groundState().footer
-    if not f then return nil end
-    return f[1], f[2], f[3], f[4], f[5], f[6], f[7]
-end
-
--- _paintFooterPanel(bb) -- the footer's panel: the blurred picture when Blur
--- is on (Wallpaper.panel) and the tint, at footerPanelRect. Painted by the
--- footer row itself, AFTER the rows: the footer floats in front of the shelf.
--- (Behind it was tried for 5.4 and dropped: with a single shelf row the
--- bottom plank's design covered the footer entirely.)
---
--- INSET, where the top panel is OUTSET, and the asymmetry is the point.
--- The hero card's box is its CONTENT box, so its panel has to grow to put
--- a margin round it; the footer row is full-bleed and bottom-anchored, so its
--- panel has to shrink instead. Both land half the layout padding from the
--- screen edge, which is what makes the two panels' left edges line up. No
--- inset at the top: the layout reserves footer_h, so shelf content stops at
--- the row's top edge and the panel cannot tint the last book on the page.
---
--- Suppressed when the shelf's own panel already runs down over the footer
--- (list mode): those pixels are tinted once already, and a second pass
--- would leave the footer a darker band inside the panel.
-function BookshelfWidget:_paintFooterPanel(bb)
-    local ok_w, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    if not ok_w then return end
-    local strength = (self._panel_covers_footer or self:_groundState().panel_redundant) and 0
-                     or self:wallpaperScrimStrength()
-    local px, py, pw, ph, radius, _s, colour
-    if strength > 0 then px, py, pw, ph, radius, _s, colour = self:footerPanelRect() end
-    if not px then return end
-    Wallpaper.panel(bb, px, py, pw, ph, colour, strength, radius, self:hasWallpaper())
-end
-
--- _keepBurgerUnder(bb, x, y, w, h) -- copy what is on screen under the start
--- menu button BEFORE the footer's buttons paint, for the start menu's close X.
---
--- The X replaces the hamburger, so it has to erase it first, and over a
--- painted ground the eraser used to replay the picture and the panel's tint.
--- That is not the whole truth when the bottom shelf's plank design reaches
--- into the footer under the button (Cats' sofa fringe, by the left corner):
--- the replay wiped the tinted fringe and left a seam for as long as the menu
--- was open. A copy taken here, after the footer's panel and before its
--- buttons, is exactly the frame minus the buttons, the blur included. Small
--- (the side strip by the footer's height, ~180x90 on a PW5), one blit per
--- paint, buffer reused; only while a ground is painted, which is the only
--- time the start menu uses an eraser at all.
-function BookshelfWidget:_keepBurgerUnder(bb, x, y, w, h)
-    if not (bb and bb.getWidth) or w <= 0 or h <= 0 then return end
-    if bb:getWidth() ~= self.width or bb:getHeight() ~= self.height then return end
-    if not self:groundIsPainted() then self._burger_under = nil; return end
-    local s = self._burger_under
-    pcall(function()
-        if not (s and s.bb and s.w == w and s.h == h and s.bb:getType() == bb:getType()) then
-            if s and s.bb then s.bb:free() end
-            s = { bb = Blitbuffer.new(w, h, bb:getType()), w = w, h = h }
-        end
-        s.x, s.y = x, y
-        s.bb:blitFrom(require("lib/bookshelf_clip_bb").real(bb), 0, 0, x, y, w, h)
-        self._burger_under = s
-    end)
-end
-
--- burgerUnder(menu) -> { bb, x, y, w, h } from _keepBurgerUnder, or nil.
--- Only while the shelf is what the start menu opens over: the topmost window
--- other than the menu itself must be this widget. The full-screen
--- micro-module view opens the same menu over its own copy of the footer, and
--- the shelf's copy would paste the shelf over it.
-function BookshelfWidget:burgerUnder(menu)
-    local s = self._burger_under
-    if not (s and s.bb) then return nil end
-    local stack = UIManager._window_stack or {}
-    for i = #stack, 1, -1 do
-        local wd = stack[i] and stack[i].widget
-        if wd ~= menu then
-            return (wd == self) and s or nil
-        end
-    end
-    return nil
-end
-
 -- _paintRevealedFooterPanel(bb, x, y, h): Behavior > Footer bar > Hide gives
 -- the shelf the bar's space; while the bar is shown anyway (selecting, the
 -- keys in it) it stands over the bottom row, so it gets a solid panel in the
 -- panel colour, inset like the usual footer panel.
 function BookshelfWidget:_paintRevealedFooterPanel(bb, x, y, h)
-    local ok_w, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    if not (ok_w and Wallpaper and Wallpaper.panel) then return end
     local colour
     local ok_cp, CoverProgress = pcall(require, "lib/bookshelf_cover_progress")
     if ok_cp and CoverProgress and CoverProgress.resolvedColors then
@@ -4141,100 +3621,8 @@ function BookshelfWidget:_paintRevealedFooterPanel(bb, x, y, h)
     colour = colour or require("ffi/blitbuffer").COLOR_WHITE
     local PAD, content_w = self:_layoutPrimitives()
     local bleed = math.floor(math.floor((self.width - content_w) / 2) / 2)
-    pcall(Wallpaper.panel, bb, x + bleed, y, self.width - bleed * 2, h,
-        colour, 1, Space.radius.window, false)
-end
-
-function BookshelfWidget:_footerPanelRectRaw(strength)
-    if not strength or strength <= 0 then return nil end
-    local ok_cp, CoverProgress = pcall(require, "lib/bookshelf_cover_progress")
-    if not (ok_cp and CoverProgress and CoverProgress.resolvedColors) then return nil end
-    local ok_c, colors = pcall(CoverProgress.resolvedColors)
-    if not (ok_c and colors and colors.panel_bg) then return nil end
-
-    local PAD, content_w = self:_layoutPrimitives()
-    local pad      = math.floor((self.width - content_w) / 2)
-    local bleed    = math.floor(pad / 2)
-    local footer_h = _footerReserveH()
-    local h        = footer_h - Screen:scaleBySize(12)
-    if h <= 0 then return nil end
-    return bleed, self.height - footer_h, self.width - bleed * 2, h,
-           Space.radius.window, strength, colors.panel_tint or colors.panel_bg
-end
-
--- wallpaperScrimStrength() -> 0..1, how hard to tint the chrome strips.
---
--- Meaningful over ANY ground, which is the point of tinting rather than
--- filling: the panel colour composites with whatever is behind it, so a panel
--- over a picture, over a chosen page colour and over the dark theme are one
--- mechanism and not three (maintainer's call). Still zero on a default white
--- shelf, where the page already IS chrome_bg and a pass would paint nothing.
-function BookshelfWidget:wallpaperScrimStrength()
-    return self:_groundState().strength
-end
-
--- Panel shading is part of the theme on screen (2026-10-09): read through
--- the seam (Wallpaper.partRead), so a pack's own shading paints on its shelf.
-function BookshelfWidget:_scrimStrengthRaw()
-    local ok, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    if not ok then return 0 end
-    return Wallpaper.scrimStrength(Wallpaper.partRead)
-end
-
--- hasWallpaper() -> is there something behind the page right now?
---
--- The flag every opaque widget needs: a white background that is correct on
--- the page ground erases a wallpaper. Threaded rather than re-derived so one
--- paint cannot disagree with another about it.
-function BookshelfWidget:hasWallpaper()
-    return self:_groundState().has_wallpaper
-end
-
--- groundIsPainted() -> is there ANYTHING behind the chrome?
---
--- THE QUESTION THE GATES ACTUALLY WANT ASKED, and for a long time it was
--- spelled hasWallpaper() because a photograph was the only ground there was.
--- It is not: a reader can set a page colour, and the shelf's own dark theme is
--- a ground too. All three want the same thing from the chrome -- stop painting
--- your own paper and let what is behind show through -- and the composite path
--- already handles "anything behind", which is exactly why it is the one to use
--- for all of them (maintainer's call).
---
--- hasWallpaper() stays, and still means a real image. Three painters need
--- actual picture pixels to put back (the plank's chamfer, and the two tilts);
--- everything else is asking this.
---
--- FALSE for a default install -- no picture, no colour, light theme -- so a
--- plain white shelf keeps every historical path and pays none of the
--- compositing cost.
-function BookshelfWidget:groundIsPainted()
-    return self:_groundState().painted
-end
-
--- _panelColourSet() -> a theme panel colour counts as a painted ground: the
--- panel has to be drawn for the ink that comes with it to read.
-function BookshelfWidget:_panelColourSet()
-    local ok, set = pcall(function()
-        return require("lib/bookshelf_cover_progress").panelColourSet()
-    end)
-    return (ok and set) and true or false
-end
-
--- _pageColourStored() -> has the reader chosen a page colour for this mode?
-function BookshelfWidget:_pageColourStored()
-    local ok, set = pcall(function()
-        local Wallpaper = require("lib/bookshelf_wallpaper")
-        local CP        = require("lib/bookshelf_cover_progress")
-        local suffix    = CP.modeSuffix and CP.modeSuffix() or ""
-        -- The page colour the shelf on screen paints (bookshelf_theme_pack
-        -- .colour): its theme's, none on Plain, else the reader's own.
-        local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-        if ok_t and TP and TP.colour then
-            return type(TP.colour(Wallpaper.BG_SETTING .. suffix)) == "table"
-        end
-        return type(BookshelfSettings.read(Wallpaper.BG_SETTING .. suffix)) == "table"
-    end)
-    return (ok and set) and true or false
+    pcall(bb.paintRoundedRect, bb, x + bleed, y, self.width - bleed * 2, h,
+        colour, Space.radius.window)
 end
 
 -- _chipViewMode() -> ViewMode.COVERS | ViewMode.LIST | nil
@@ -5027,24 +4415,15 @@ function BookshelfWidget:_buildHero(content_w, hero_cover_w, hero_cover_h, hero_
                 local pill_size  = math.max(8, math.floor((tcfg.font_size or 14) * hero_scale + 0.5))
                 local max_rows = tonumber(tcfg.max_rows) or 2
                 if max_rows < 1 then max_rows = 1 end
-                -- Over a painted ground the pills go unfilled, in the theme
-                -- ink (see _buildPillGroup).
-                local ink
-                if bw:groundIsPainted() then
-                    local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-                    ink = ok and CP and ((CP.panelInk and CP.panelInk()) or (CP.ink and CP.ink())) or nil
-                end
                 return bw:_buildPillGroup(pill_specs, pill_w + (tonumber(extra_w) or 0), max_rows, pill_size,
                     tcfg.alignment or "left", nil,
                     -- +N opens the combined book-detail popup (pills + description).
-                    function() bw:_showBookDetail(book, { active = "tags" }) end,
-                    ink)
+                    function() bw:_showBookDetail(book, { active = "tags" }) end)
             end
         end
     end
     local card = HeroCard:new{
         book         = current,
-        has_wallpaper = self:groundIsPainted(),
         width        = content_w,
         height       = hero_h,
         cover_w      = hero_cover_w,
@@ -5612,17 +4991,6 @@ end
 
 function BookshelfWidget:_isListMode()
     return ViewMode.isList(self:_viewMode())
-end
-
--- _fullPanel() -> does the top panel run on behind the shelf and the footer?
--- Always in list mode (its rows have no ground of their own); on Covers
--- shelves when the theme on screen has Wallpaper > "Panel behind Covers
--- shelves" ticked (issue 483); never on spines, which stand on their planks.
-function BookshelfWidget:_fullPanel()
-    if self:_isListMode() then return true end
-    if self:_viewMode() ~= ViewMode.COVERS then return false end
-    local ok, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    return (ok and Wallpaper and Wallpaper.coversPanel()) and true or false
 end
 
 -- _flipViewMode() -- the footer-hold gesture: pin THIS CHIP to the other mode.
@@ -6597,37 +5965,6 @@ function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
         margin     = bm("last"), bordersize = bs("last"), radius = br("last"),
         enabled    = can_step_forward, show_parent = self,
     })
-    -- A wallpaper turns every one of these into a white card floating over the
-    -- image. Their fill is only there to separate them from the page, and with
-    -- something behind them the border does that job on its own.
-    -- hasWallpaper, NOT the transparent-buttons choice. That setting is about
-    -- chrome which has a perfectly good opaque look to keep -- a chip is a
-    -- card, a tag is a pill. A footer chevron is an icon sitting on the page,
-    -- and its white frame is not an affordance, it is just a white box over
-    -- the picture. There is nothing to opt into here.
-    --
-    -- A pack's plank design counts too: its lower band hangs under the last
-    -- row, into the footer, and on a plain page the fills showed as white
-    -- boxes over it (maintainer, on device).
-    local under = self:groundIsPainted()
-    require("lib/bookshelf_wallpaper").unfill(under and true or false,
-        first, prev, page_text, next_btn, last)
-    -- AFTER unfill, which is what turns the icons into alpha bitmaps and
-    -- wraps the disabled ones. This recolours the enabled ones for a manually
-    -- dark shelf; disabled stay the dim grey unfill gave them, which reads on
-    -- either ground.
-    if self:_themeFlips() or self:_panelInk() then
-        require("lib/bookshelf_wallpaper").recolourIcons(true, self:_chromeInk(),
-            first, prev, page_text, next_btn, last)
-    end
-    -- LAST, and not gated on the theme at all: this one is about the device's
-    -- night mode, which inverts the whole frame underneath whatever the shelf
-    -- decided to look like. Anything recolourIcons masked is already a flat
-    -- ink and is skipped; what is left is a user's own coloured icon, which
-    -- would otherwise display as its negative.
-    require("lib/bookshelf_wallpaper").nightProofIcons(
-        Screen.night_mode and true or false,
-        first, prev, page_text, next_btn, last)
     -- Extend each button's hit zone downward by hit_extension. Two
     -- mutations are needed:
     --
@@ -7054,31 +6391,15 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
             }
         end
     end
-    -- The footer's own panel, matching the top panel's (_paintFooterPanel).
-    --
-    -- Wrapped as a paintTo on the instance rather than in a FrameContainer:
-    -- callers read row.dimen and swap the row in place, and an extra container
-    -- would change that contract for a fill.
-    --
-    -- The panel goes down first, over whatever of the bottom row reaches into
-    -- the footer, then the copy under the start menu button, then the buttons.
-    local burger_side = (not self._selection:isActive())
-        and self:_startMenuPosition() or "off"
-    local side_w = math.floor((self.width - math.floor(content_w * 0.75)) / 2)
-    local inner = row.paintTo
-    row.paintTo = function(slf, bb, x, y)
-        if mode == "hide" then
-            -- Shown over the foot of the shelf (selecting, the keys): a solid
-            -- panel under it, or the buttons sit on the bottom row's titles.
+    -- Shown over the foot of the shelf (Footer bar > Hide while selecting,
+    -- the keys): a solid panel under it, or the buttons sit on the bottom
+    -- row's titles.
+    if mode == "hide" then
+        local inner = row.paintTo
+        row.paintTo = function(slf, bb, x, y)
             self:_paintRevealedFooterPanel(bb, x, y, footer_h)
+            return inner(slf, bb, x, y)
         end
-        self:_paintFooterPanel(bb)
-        if burger_side == "left" or burger_side == "right" then
-            self:_keepBurgerUnder(bb,
-                burger_side == "right" and (x + self.width - side_w) or x, y,
-                side_w, footer_h)
-        end
-        return inner(slf, bb, x, y)
     end
     -- Behavior > Footer bar > Invisible buttons: painted unseen, so every
     -- button keeps its hit box in its usual place (maintainer).
@@ -8372,25 +7693,16 @@ function BookshelfWidget:_paintOpeningEffect(fp)
     -- A selected book wears the thick ring (BorderOverlay) just outside the
     -- card, which visually cages the flex - the 3D lift can't extend past
     -- it. Erase the ring band in the same frame, so the cover pops free of
-    -- its highlight as it opens, with what is BEHIND it: the wallpaper (and
-    -- its panel shading) or the theme's ground, through Wallpaper.restore,
-    -- else plain white. White alone left a white frame around the opening
-    -- cover over a wallpaper (maintainer, 2026-10-11). Band thickness
-    -- mirrors SELECTED_BORDER (= SHADOW_OFFSET, 4dp) plus rounding slack.
+    -- its highlight as it opens, in white. Band thickness mirrors SELECTED_BORDER (= SHADOW_OFFSET, 4dp) plus rounding slack.
     local ringed = spine.is_selected or spine.is_bulk_selected
     -- The ring's own width (it follows the shadow, which no longer grows
-    -- with a DPI override): a fixed 4dp erased past a thinner ring, whiting
-    -- out the wallpaper around the cover.
+    -- with a DPI override).
     local ring_t = (SpineWidget.SELECTED_BORDER or Space.px(4)) + 2
     if ringed and Screen.bb then
         local bb = Screen.bb
         local W = Blitbuffer.COLOR_WHITE
-        local ok_wp, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-        -- ground(x, y, w, h): put back what lies behind that rect.
         local function ground(x, y, w, h)
             if w <= 0 or h <= 0 then return end
-            if ok_wp and Wallpaper and Wallpaper.restore
-                    and Wallpaper.restore(bb, x, y, w, h) then return end
             require("lib/bookshelf_color").paintRect(bb, x, y, w, h, W)
         end
         -- Full-band erase; badge glyphs that overhang into the bands are
@@ -8869,122 +8181,6 @@ function BookshelfWidget:_needsReaderReturnShelfRefresh()
         return Repo.getSortKey(chip) == "latest_read"
     end
     -- Unknown chip: refresh to be safe.
-    return true
-end
-
--- Rebuild the hero from current state and swap it into _hero_parent[1].
--- Shared between _previewBook (synchronous swap on user tap) and the async
--- cover-load completion path. No-op if there's no live tree to swap into.
---
--- Must mirror _rebuild's expanded/collapsed dispatch — building a full
--- HeroCard while we're in expanded mode would slot a tall widget into a
--- slot sized for the thin expanded strip. The previous build's hero pixels
--- (cover image + title) then bleed through the chip strip area on the next
--- BIM-poll repaint, which is what the user sees as "the hero card reappears
--- behind the listing" after swiping up while covers are still loading.
--- _topPanelPlan(PAD) -> strength, colors, Wallpaper, bleed
---
--- Whether the shelf puts a panel behind its top band, and in what colour.
--- Decided in one place because two callers need the same answer: _rebuild's
--- gap split has to know whether a panel will bleed down over the space above
--- row 1, and the painter below has to tint exactly that band.
-function BookshelfWidget:_topPanelPlan(PAD)
-    local strength = self:wallpaperScrimStrength()
-    -- The dark theme with no picture: panel and page are both black, and
-    -- blending one over the other is a full-band read-modify-write of the
-    -- framebuffer, every paint, for no visible change.
-    if self:_groundState().panel_redundant then strength = 0 end
-    if strength <= 0 then return 0, nil, nil, 0 end
-    local ok_cp, CoverProgress = pcall(require, "lib/bookshelf_cover_progress")
-    local ok_wp, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    local colors = ok_cp and CoverProgress.resolvedColors
-        and select(2, pcall(CoverProgress.resolvedColors)) or nil
-    if not (ok_wp and colors and colors.panel_bg) then return 0, nil, nil, 0 end
-    -- PAD - floor(PAD/2), not floor(PAD/2): this puts the panel edge at
-    -- floor(PAD/2) from the SCREEN edge, which is where the footer panel puts
-    -- its own, so the two line up on an odd padding too.
-    return strength, colors, Wallpaper, PAD - math.floor(PAD / 2)
-end
-
--- _attachTopPanel(vgroup, opts) -> true when a panel was attached
---
--- One panel behind the hero, the gap under it, AND the shelf menu, rather
--- than one each: two abutting panels show a seam wherever their rounded
--- corners meet, and the pair reads as two objects when the reader is looking
--- at one band of chrome.
---
--- Attached to the GROUP, not to the hero, and that is load-bearing. The hero
--- is swapped in place (_swapHeroInPlace) and comes in three shapes -- card,
--- expanded strip, micro -- so a paintTo on the hero would be dropped by the
--- next swap and would need re-attaching in three places. The group outlives
--- every one of them, and painting from it puts the panel down before any
--- child draws over it.
---
--- Both tree builders call this. The empty-chip branch used to return before
--- the panel was painted, on the reasoning that an empty library has no hero
--- to band -- but an empty CHIP still shows the hero and the chip bar, and
--- over a wallpaper they were left standing on the bare picture with whatever
--- the last frame had put there showing through (issue 423).
-function BookshelfWidget:_attachTopPanel(vgroup, opts)
-    local strength, colors, Wallpaper, bleed = self:_topPanelPlan(opts.PAD)
-    if strength <= 0 or not colors then
-        self._panel_covers_footer = false
-        return false
-    end
-    local content_w = opts.content_w
-    -- Colors > Panel color, else the theme's paper (CoverProgress panel_tint).
-    local ground    = colors.panel_tint or colors.panel_bg
-    local pw        = content_w + bleed * 2
-    local ph        = opts.band_h + bleed * 2
-    local radius    = Space.radius.window
-    local list_full = opts.list_full and true or false
-    -- The footer's own scrim is suppressed in list mode (see _buildFooterRow):
-    -- the area is already tinted here, and tinting it twice would leave the
-    -- footer a darker band inside the panel.
-    self._panel_covers_footer = list_full
-    local inner_paint = vgroup.paintTo
-    vgroup.paintTo = function(slf, bb, x, y)
-        local px, py = x - bleed, y - bleed
-        local w2, h2 = pw, ph
-        -- Kept for the gap below: the footer's top edge, which only exists
-        -- as a boundary while this one panel covers it. The gap runs the
-        -- panel's full width.
-        local rule_y
-        if list_full then
-            -- Width and bottom from the footer's own definition, so this
-            -- panel cannot drift from the one the shelf draws.
-            local fx, fy, fw, fh = self:footerPanelRect()
-            if fx then
-                px, w2 = fx, fw
-                h2 = (fy + fh) - py
-                rule_y = fy
-            end
-        end
-        -- Clamp rather than trust the blitter: it bounds the rect it is
-        -- handed, but the corner spans are computed BEFORE that, so a
-        -- negative origin rounds the wrong pixels.
-        if px < 0 then w2 = w2 + px; px = 0 end
-        if py < 0 then h2 = h2 + py; py = 0 end
-        -- The blurred picture under the tint when Blur is on and a picture
-        -- is what is behind it (Wallpaper.panel).
-        local frost = self:hasWallpaper()
-        Wallpaper.panel(bb, px, py, w2, h2, ground, strength, radius, frost)
-        -- A 1px gap across the panel where the footer begins: the picture
-        -- (or the page colour) shows through, so the footer reads as its own
-        -- bar without a second panel (maintainer, 2026-10-04: in place of
-        -- the hairline rule this used to draw). Put back bare
-        -- (restoreBare), and registered with the panel below, so a later
-        -- restore does not tint it again.
-        if rule_y then
-            Wallpaper.restoreBare(bb, px, rule_y, w2, 1)
-        end
-        -- Tell restore() where the tint is. Anything that puts the picture
-        -- back inside this rect has to put the TINTED picture back, or it
-        -- punches a bright hole in the panel -- which is what the hero
-        -- cover's rounded corners were doing. The gap row stays bare.
-        Wallpaper.setPanel(px, py, w2, h2, ground, strength, radius, rule_y, frost)
-        return inner_paint(slf, bb, x, y)
-    end
     return true
 end
 
@@ -9728,22 +8924,10 @@ end
 -- toggle became three or four visible changes (maintainer). So the first
 -- deferred tick rebuilds, once, and nothing else paints: the rebuild fixes
 -- every baked colour, the glyphs and the status strip included.
---
--- The wallpaper is still flipped on THIS tick, before the deferral. The panel
--- inverts what is on screen, so the backdrop shows as a negative from the
--- instant the toggle lands until the rebuild paints; flipping the cached
--- buffer in place is one C pass over a buffer we already hold, against a
--- full decode for the same pixels. It also removes a use-after-free: with the
--- key flipped to match, the rebuild's M.bg call is a cache HIT, so the old
--- buffer is never freed while its widget is still in the live tree.
-local function _scheduleNightModeRebuild(self, target_night)
+local function _scheduleNightModeRebuild(self)
     -- A night rebuild is coming: the paint-time check (_followScreenNight)
     -- must not schedule a second one for the same change.
     self._night_rebuild_pending = true
-    pcall(function()
-        local Wallpaper = require("lib/bookshelf_wallpaper")
-        if Wallpaper.flipNight then Wallpaper.flipNight(Wallpaper.preInvert(target_night)) end
-    end)
     -- Next tick: DeviceListener has flipped the screen and saved night_mode
     -- by then (it runs later in the same broadcast), so the rebuild reads the
     -- right theme. One paint.
@@ -9766,16 +8950,11 @@ end
 -- The events are not the only way night mode changes. Another plugin can do
 -- what DeviceListener's handler does -- flip the screen,
 -- UIManager:ToggleNightMode, save the setting, a full refresh -- without
--- broadcasting the change, so neither
--- handler above ran and the wallpaper cache was never flipped: replayed
--- verbatim on the desktop rig, the panel came out right (its colours already
--- follow the screen) and the wallpaper as a NEGATIVE of itself -- the "half
--- half" of issue 426.
+-- broadcasting the change, so neither handler above runs.
 --
 -- Called from paintTo, which is the collate_mixed idiom there: a change that
 -- arrives with no event still ends in a paint, and the check is two boolean
--- reads. It schedules the SAME rebuild the events do, which flips the
--- wallpaper at once, so the frame being painted already has the right one.
+-- reads. It runs the SAME rebuild the events do.
 -- Once per change: the event path marks its own rebuild pending, and so does
 -- this, and every _rebuild settles the flag. Before the first rebuild there is
 -- nothing to compare with.
@@ -9794,25 +8973,9 @@ end
 function BookshelfWidget:_followScreenNight()
     local now = Screen.night_mode and true or false
     if self._built_night == nil or self._built_night == now then return end
-    if not self._night_rebuild_pending then
-        -- No event said so: the wallpaper has not been flipped yet.
-        pcall(function()
-            local Wallpaper = require("lib/bookshelf_wallpaper")
-            if Wallpaper.flipNight then Wallpaper.flipNight(Wallpaper.preInvert(now)) end
-        end)
-    end
     self:_rebuild()
 end
 
--- The two events differ in what they promise, so they work the target out
--- differently. ToggleNightMode always changes state, and this runs BEFORE
--- DeviceListener flips the screen (measured: the shelf is a window above the
--- file manager and a broadcast walks the stack top down), so the target is
--- the opposite of what the screen holds now. SetNightMode carries the wanted
--- state as its argument and may ask for the state we are already in, which is
--- the case that used to invert the backdrop for nothing -- see
--- Wallpaper.flipNight. The rebuild stays unconditional either way: it is
--- self-correcting, and a wasted one is slow where a missed one is wrong.
 -- "Menu search" did nothing as a start-menu item (issue 438).
 --
 -- KOReader's row is one line -- `UIManager:sendEvent(Event:new("ShowMenuSearch"))`
@@ -9859,10 +9022,10 @@ function BookshelfWidget:onShowMenuSearch()
 end
 
 function BookshelfWidget:onToggleNightMode()
-    _scheduleNightModeRebuild(self, not (Screen.night_mode and true or false))
+    _scheduleNightModeRebuild(self)
 end
-function BookshelfWidget:onSetNightMode(night_mode_on)
-    _scheduleNightModeRebuild(self, night_mode_on and true or false)
+function BookshelfWidget:onSetNightMode()
+    _scheduleNightModeRebuild(self)
 end
 
 -- Sleep / wake hooks: stop the timer entirely on suspend so the device
@@ -10005,13 +9168,6 @@ end
 -- (pin_after_idx: the item it stands after), so it is a stop of its own,
 -- _cursor_orn, held beside the item index. Press does what a tap does, the
 -- hold chord what a long-press does: their menus, from the keys.
-
--- _paintKeyRing(bb, x, y, size): the keys' ring over a module, inside its
--- edge, inverting what is under it so it shows on any ground.
-function BookshelfWidget:_paintKeyRing(bb, x, y, size)
-    local Kit = require("lib/bookshelf_popup_kit")
-    Kit.invertRing(bb, x, y, size.w, size.h, Kit.focusWidth(), Space.px(8))
-end
 
 function BookshelfWidget:_moveCursor(delta)
     local items = self._page_items
@@ -10974,12 +10130,6 @@ function BookshelfWidget:_isShelfSwipe(ges)
 end
 
 local TALL_RATIO = 0.65   -- width/height below which the screen is "phone-tall"
-
--- _isTallScreen() — true when the device aspect ratio is phone-like.
--- Computed from self.width / self.height which are fixed at init time.
-function BookshelfWidget:_isTallScreen()
-    return self.width / self.height < TALL_RATIO
-end
 
 -- paintTo override: if screen dimensions changed since the last _rebuild()
 -- (e.g. the user rotated while the widget was already open), rebuild before
@@ -18624,7 +17774,6 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
     if not status_only and modal and modal._meta_edit then
         return self:_buildBookMetadataEditor(book, modal, avail_w, avail_h)
     end
-    local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
     local FrameContainer      = require("ui/widget/container/framecontainer")
     local ReadCollection      = require("readcollection")
     local TextWidget          = require("lib/bookshelf_colour_text")
@@ -22534,63 +21683,6 @@ function BookshelfWidget:_subShelfMemberFps(tab)
         end
     end
     walk(tab, 0)
-    return out
-end
-
--- _subShelfSpill(tab) -> a shelf of shelves as a spine shelf shows it: the
--- books of every shelf inside it, each shelf in its own order and with its
--- own filters, as a run labelled with its name (the section tag every spine
--- run reads), then the "+" tile. A shelf of shelves inside it spills its
--- shelves the same way, in place. A grouped shelf's groups are flattened in
--- their order: the run is the shelf, not its groups.
---
--- Every record is a COPY before it is tagged: several sources hand out
--- shared, memoised records, and a section tag left on one would label that
--- book on every other shelf that shows it.
-function BookshelfWidget:_subShelfSpill(tab)
-    local TabModel = require("lib/bookshelf_tab_model")
-    local out = {}
-    local function add(rec, label, id)
-        if type(rec) ~= "table" or type(rec.filepath) ~= "string" then return end
-        local src = rec
-        -- A group's members can be bare { filepath } stubs.
-        if rec.title == nil and Repo.lightMetaFor then
-            src = Repo.lightMetaFor(rec.filepath) or rec
-        end
-        local b = {}
-        for k, v in pairs(src) do b[k] = v end
-        b.cover_bb           = nil
-        b.shelf_section      = label
-        b.shelf_section_path = nil
-        b.shelf_subshelf     = id
-        out[#out + 1] = b
-    end
-    local function spill(t, depth)
-        if depth > 8 then return end
-        for _i, c in ipairs(TabModel.childrenOf(t.id)) do
-            if TabModel.isShelves(c) then
-                spill(c, depth + 1)
-            else
-                local label = c.label or ""
-                if c.icon and c.icon ~= "" then label = c.icon .. " " .. label end
-                local ok, items = pcall(Repo.getBySource, c.source, c.filter,
-                    c.sort_priority, 0, ALL_LIMIT, { lazy_cover = true })
-                if ok and type(items) == "table" then
-                    for _j, it in ipairs(items) do
-                        if type(it) == "table" and type(it.books) == "table" and not it.filepath then
-                            for _m, b in ipairs(it.books) do add(b, label, c.id) end
-                        else
-                            add(it, label, c.id)
-                        end
-                    end
-                end
-            end
-        end
-    end
-    spill(tab, 0)
-    if not tab.hide_add_tile then
-        out[#out + 1] = { kind = "folder", label = "+ " .. _("Add shelf"), add_subshelf = true }
-    end
     return out
 end
 

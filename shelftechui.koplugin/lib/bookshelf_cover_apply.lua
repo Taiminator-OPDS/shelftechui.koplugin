@@ -19,7 +19,6 @@
 -- ("cover_choices") of only the books this feature has customised; the
 -- repository consults the map first and only probes disk for entries in it.
 
-local DataStorage = require("datastorage")
 local lfs         = require("libs/libkoreader-lfs")
 local logger      = require("logger")
 local Store       = require("lib/bookshelf_settings_store")

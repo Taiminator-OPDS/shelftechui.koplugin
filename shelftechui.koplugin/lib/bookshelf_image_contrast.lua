@@ -2,29 +2,22 @@
 --
 -- Image contrast (Settings > Image contrast):
 --
---   Contrast boost        covers, spines and ornaments (the foreground):
---                         deeper shadows and mid-tones, highlights kept.
---   Wallpaper contrast    the wallpaper around its own median, -100..100
---   Wallpaper brightness  the wallpaper toward white or black, -100..100
+--   Contrast boost        covers: deeper shadows and mid-tones, highlights
+--                         kept.
 --
--- Each is applied ONCE to a picture the shelf already decodes and keeps (a
--- scaled cover entering ScaledCoverCache, an ornament render, the decoded
--- wallpaper), never per paint: blending on a Kindle framebuffer is slow
+-- Applied ONCE to a picture the shelf already decodes and keeps (a scaled
+-- cover entering ScaledCoverCache), never per paint: blending on a Kindle framebuffer is slow
 -- memory (~650 ms full screen on a PW5 against ~23 ms in a copy). The disk
 -- copies stay raw, so a change needs no cache rebuild, only the copies in
--- memory dropped (flushForeground; the wallpaper's key changes by itself).
+-- memory dropped (flushForeground).
 --
--- All values are day-mode pixels: covers and ornaments are inverted for
--- night after this, and the wallpaper's night inversion runs after it too.
+-- All values are day-mode pixels: covers are inverted for night after this.
 
 local M = {}
 
 M.BOOST_KEY = "image_contrast_boost"         -- 0..100, default 0
-M.WP_CONTRAST_KEY = "wallpaper_contrast"     -- -100..100, default 0
-M.WP_BRIGHTNESS_KEY = "wallpaper_brightness" -- -100..100, default 0
 
--- The store is required on use: the wallpaper and ornament modules load
--- this one, and nothing here may cost them a settings read at load.
+-- The store is required on use: nothing here may cost a settings read at load.
 local function pct(key, lo)
     local ok, S = pcall(require, "lib/bookshelf_settings_store")
     local v = ok and S and S.read and tonumber(S.read(key, 0)) or 0
@@ -33,19 +26,6 @@ end
 
 -- boost() -> 0..1
 function M.boost() return pct(M.BOOST_KEY, 0) end
-
--- wallpaper() -> brightness, contrast (each -1..1)
-function M.wallpaper()
-    return pct(M.WP_BRIGHTNESS_KEY, -100), pct(M.WP_CONTRAST_KEY, -100)
-end
-
--- wallpaperKey() -> "" when the wallpaper is shown as it is, else a suffix
--- for every cache of the adjusted picture (the decoded copy, its blurs).
-function M.wallpaperKey()
-    local b, c = M.wallpaper()
-    if b == 0 and c == 0 then return "" end
-    return string.format("|wb%d,%d", math.floor(b * 100 + 0.5), math.floor(c * 100 + 0.5))
-end
 
 -- ── Curves (pure) ─────────────────────────────────────────────────────────
 
@@ -89,32 +69,11 @@ function M.boostLUT(lo, med, hi, s)
     return lut
 end
 
--- wallpaperLUT(med, b, c) -> lut: contrast c scales each grey's distance from
--- the picture's median (c = -1 is one flat grey, so a dark picture stays
--- dark as it goes quiet); brightness b then moves every grey that share of
--- the way to white (b > 0) or black (b < 0).
-function M.wallpaperLUT(med, b, c)
-    local lut = {}
-    local k = 1 + c
-    for i = 0, 255 do
-        local v = math.max(0, math.min(255, med + (i - med) * k))
-        if b > 0 then v = v + (255 - v) * b else v = v * (1 + b) end
-        lut[i] = math.floor(v + 0.5)
-    end
-    return lut
-end
-
 -- shiftRGB(r, g, b, lut) -> r, g, b: a colour pixel moved in brightness only.
 -- A curve per channel also spreads the channels apart (more saturation) and
 -- clips them unevenly (hue shifts): yellows went acid on the colour rig.
 local function luma(r, g, b) return math.floor((r * 77 + g * 150 + b * 29) / 256) end
 local function clamp(v) return v < 0 and 0 or (v > 255 and 255 or v) end
-function M.shiftRGB(r, g, b, lut)
-    local y = luma(r, g, b)
-    local d = lut[y] - y
-    return clamp(r + d), clamp(g + d), clamp(b + d)
-end
-
 -- ── Buffers (KOReader's ffi) ──────────────────────────────────────────────
 
 local BPP = { [1] = 1, [2] = 2, [4] = 3, [5] = 4 }   -- BB8, BB8A, RGB24, RGB32
@@ -231,28 +190,6 @@ end
 -- black with the ceiling fixed (spreading it both ways sent the lighter
 -- half to the ceiling, all one grey); r, g, b scale together, hue kept.
 local spread = setmetatable({}, { __mode = "k" })
-function M.spineLook(look, max_luma)
-    local s = M.boost()
-    if s <= 0 or type(look) ~= "table" or not look.r then return look end
-    local hit = spread[look]
-    if hit and hit._boost == s then return hit end
-    local top, lo, floor = max_luma or 110, 55, 18
-    local L = 0.299 * look.r + 0.587 * look.g + 0.114 * look.b
-    local stretched = floor + (L - lo) * (top - floor) / math.max(1, top - lo)
-    local L2 = math.max(floor, math.min(top, L + (stretched - L) * s))
-    local f = (L > 1) and (L2 / L) or 1
-    local out = {}
-    for k, v in pairs(look) do out[k] = v end
-    local function ch(v)
-        if L <= 1 then v = L2 else v = v * f end
-        return math.floor(math.max(0, math.min(255, v)) + 0.5)
-    end
-    out.r, out.g, out.b = ch(look.r), ch(look.g), ch(look.b)
-    out._boost = s
-    spread[look] = out
-    return out
-end
-
 -- flushForeground(): drop what holds boosted pictures in memory, so the
 -- next paint makes them again at the current strength from the raw disk
 -- copies. Called when the boost changes.

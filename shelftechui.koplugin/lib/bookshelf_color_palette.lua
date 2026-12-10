@@ -34,7 +34,6 @@ local UIManager         = require("ui/uimanager")
 local VerticalGroup     = require("ui/widget/verticalgroup")
 local VerticalSpan      = require("ui/widget/verticalspan")
 local WidgetContainer   = require("ui/widget/container/widgetcontainer")
-local Font              = require("ui/font")
 local BFont             = require("lib/bookshelf_fonts")
 local Space             = require("lib/bookshelf_space")
 local Screen            = Device.screen

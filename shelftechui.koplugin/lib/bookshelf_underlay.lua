@@ -328,8 +328,6 @@ end
 
 --- restoring() -> true during a close that put the shelf back.
 function M.restoring() return _restoring end
-function M._setRestoring(v) _restoring = v and true or false end
-
 --- shelfPainted(): the shelf painted the whole of itself to the screen.
 function M.shelfPainted() _wiped = false end
 
@@ -376,8 +374,6 @@ function M.install(bw)
         end
     end
 end
-
-function M._debugPieces() return _pieces end
 
 function M._reset()
     dropPieces(); _over = {}; _valid = true; _restoring = false; _bw = nil; _wiped = false

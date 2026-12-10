@@ -19,11 +19,8 @@
 
 local Blitbuffer      = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
-local FrameContainer  = require("ui/widget/container/framecontainer")
-local Font            = require("ui/font")
 local BFont           = require("lib/bookshelf_fonts")
 local Geom            = require("ui/geometry")
-local Size            = require("ui/size")
 local TextWidget      = require("lib/bookshelf_colour_text")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")

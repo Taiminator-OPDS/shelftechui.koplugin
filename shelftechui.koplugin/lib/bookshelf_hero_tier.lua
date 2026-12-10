@@ -84,13 +84,6 @@ local function _evictIfNeeded(self)
     end
 end
 
-function HeroTier:setBudget(bytes)
-    if type(bytes) == "number" and bytes > 0 then
-        self._budget = bytes
-        _evictIfNeeded(self)
-    end
-end
-
 -- noteSource(fp, src_bb): the caller holds a freshly decoded full-size
 -- source cover. Stash a hero-height scaled COPY (aspect preserved) unless
 -- one is already here or the target height isn't known yet. Never takes

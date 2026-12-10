@@ -19,7 +19,6 @@
 --   Store.isTrue("chip_flex_widths")
 --   Store.nilOrTrue("show_close_msg")
 
-local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local logger      = require("logger")
 local lfs         = require("libs/libkoreader-lfs")
@@ -237,11 +236,6 @@ end
 local _generation = 0
 
 function Store.generation() return _generation end
-
--- bump(): a new generation with nothing written. For a change that lives in
--- memory only (the shelf on screen wears another theme), so every cache keyed
--- on the generation is rebuilt without a settings write.
-function Store.bump() _generation = _generation + 1 end
 
 function Store.read(key, default)
     local sub = subStoreFor(key)

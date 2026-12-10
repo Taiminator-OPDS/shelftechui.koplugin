@@ -609,28 +609,6 @@ end
 
 -- ---------------------------------------------------------------- a book
 
---- What a book's body draws; shared by the book page and the book
---- window's tab. `o`: { book (as known so far), full (once fetched), err,
---- section, pg, compact }.
---- A review or quote of a book, whole: in KOReader's text viewer, its
---- author (and rating, likes) as the title.
-function M.showWhole(it, is_quote, b)
-    local who = it.who and (it.who.name ~= "" and it.who.name or it.who.username) or nil
-    local bits = {}
-    if it.rating then bits[#bits + 1] = "\u{2605} " .. (string.format("%.1f", it.rating):gsub("%.0$", "")) end
-    if who then bits[#bits + 1] = who end
-    if (it.likes or 0) > 0 then bits[#bits + 1] = T(it.likes == 1 and _("%1 like") or _("%1 likes"), it.likes) end
-    local title = #bits > 0 and table.concat(bits, "  ·  ")
-        or (is_quote and _("Quote") or _("Review"))
-    local text = tostring(it.text or ""):gsub("<[^>]+>", ""):gsub("\r", "")
-    if b and b.title then text = text .. "\n\n— " .. b.title .. (b.author and (", " .. b.author) or "") end
-    UIManager:show(require("ui/widget/textviewer"):new{
-        title = title,
-        text = text,
-        justified = false,
-    })
-end
-
 local function fetchBook(o, redraw)
     HC.book(o.book.id, function(full, why)
         if full then

@@ -7,7 +7,6 @@ needs a long-press to pick, which nobody finds.)
 --]]
 
 local Geom = require("ui/geometry")
-local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
 local T = require("ffi/util").template

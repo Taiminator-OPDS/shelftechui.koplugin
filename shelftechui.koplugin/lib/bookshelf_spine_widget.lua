@@ -17,8 +17,6 @@ local HeroTier         = require("lib/bookshelf_hero_tier")
 local BFont           = require("lib/bookshelf_fonts")
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
-local BottomContainer = require("ui/widget/container/bottomcontainer")
-local RightContainer  = require("ui/widget/container/rightcontainer")
 local OverlapGroup    = require("ui/widget/overlapgroup")
 local ImageWidget     = require("ui/widget/imagewidget")
 local Widget          = require("ui/widget/widget")
@@ -55,30 +53,6 @@ local _               = require("lib/bookshelf_i18n").gettext
 -- _paintBorder, applied here too so the card border can finally show a
 -- real color, not just luminance.
 local ColorRGB32_t = ffi.typeof("ColorRGB32")
-
--- The wallpaper module, or nil when it will not load. Declared here, above
--- every caller: Lua binds the upvalue that exists when a body is compiled,
--- and a helper put in below its first use reads nil at paint time.
-local _wpm, _wpm_looked = nil, false
-local function _wallpaperModule()
-    -- Looked up once. RoundedCornerCard wraps every cover tile and asks on
-    -- every paint; a pcall(require) per tile per frame was the cost.
-    if not _wpm_looked then
-        _wpm_looked = true
-        local ok, W = pcall(require, "lib/bookshelf_wallpaper")
-        _wpm = ok and W or nil
-    end
-    return _wpm
-end
--- The flat page ground, when one is set and there is no picture. nil on a
--- plain paper shelf, which keeps every historical path.
-local function _wallpaperGround()
-    local W = _wallpaperModule()
-    if not (W and W.ground) then return nil end
-    local ok, g = pcall(W.ground)
-    if not ok or type(g) == "nil" then return nil end
-    return g
-end
 
 -- #217: bb:paintBorder's rounded-corner arc only takes its fast, invert-safe
 -- Color8 path -- a ColorRGB32 border (any color screen, e.g. Android) falls
@@ -396,96 +370,12 @@ local ShadowRect = Widget:extend{
     width  = nil,
     height = nil,
     radius = nil,
-    -- The card's offset from this shadow (SHADOW_OFFSET). Over a picture the
-    -- card, painted after, hides all of the shadow but an L-shaped margin
-    -- this wide, so only that margin is blended. nil: the whole rect.
-    exposed = nil,
 }
 function ShadowRect:init()
     self.dimen = Geom:new{ w = self.width, h = self.height }
 end
--- _shadowShade() -> 0..1, how hard to darken what is behind the shadow.
---
--- Derived from the shadow COLOUR, so the reader's setting still means what it
--- meant: the figure is the darkness that colour would have shown on a plain
--- page. Night is read from the painted value's other side, because a night
--- shadow is painted LIGHT so it displays dark.
--- Resolved once and remembered: ShadowRect:paintTo runs for EVERY cover on
--- screen, on every paint, and both of these were being redone each time -- a
--- pcall + require and a palette walk per card, twenty-odd times a frame.
---
--- require() on a loaded module is only a table lookup, but the pcall wrapper
--- around it allocates a closure, and that is per cover per paint.
-local _wp_mod, _wp_looked = nil, false
-local function _wallpaperMod()
-    if not _wp_looked then
-        _wp_looked = true
-        local ok, m = pcall(require, "lib/bookshelf_wallpaper")
-        _wp_mod = ok and m or nil
-    end
-    return _wp_mod
-end
-
--- Memoised on the settings generation and the mode, which is exactly what the
--- answer depends on -- the same two keys resolvedColors caches itself on.
-local _shade_v, _shade_gen, _shade_night = nil, nil, nil
-local function _shadowShade(night)
-    local gen = BookshelfSettings.generation and BookshelfSettings.generation() or 0
-    if _shade_v and _shade_gen == gen and _shade_night == night then
-        return _shade_v
-    end
-    local ok, c = pcall(function() return _shadowGray():getColor8().a end)
-    if not ok or type(c) ~= "number" then c = night and 0x26 or 0x80 end
-    local displayed = night and (255 - c) or c
-    _shade_v, _shade_gen, _shade_night = 1 - (displayed / 255), gen, night
-    return _shade_v
-end
-
 function ShadowRect:paintTo(bb, x, y)
     local radius = self.radius or CARD_RADIUS
-    -- Over a wallpaper the shadow DARKENS the picture instead of painting a
-    -- colour on top of it.
-    --
-    -- A fixed grey is a shadow on white paper and a HIGHLIGHT over a dark
-    -- wallpaper -- it is lighter than the thing it is supposed to be a shadow
-    -- on. Blending toward black (toward white at night, which displays as
-    -- black) is relative to whatever is behind, so it darkens anything.
-    --
-    -- KNOWN GAP: the rounded card's BR corner mask (below) still paints the
-    -- shadow grey opaquely where it overlaps this. On a plain page the two
-    -- agree; over a wallpaper that corner can read slightly flatter than the
-    -- rest of the shadow. Converting it means blending inside the per-pixel
-    -- corner loop -- see issue #93 for why that mask resolves its colour live.
-    local Wallpaper = _wallpaperMod()
-    if Wallpaper and Wallpaper.isShowing and Wallpaper.isShowing() then
-        local night = Screen.night_mode and true or false
-        local off = tonumber(self.exposed) or 0
-        local ok
-        if off > 0 and Wallpaper.shadeClipped then
-            -- The margin the card leaves showing: a strip down the right, a
-            -- strip along the bottom, and the squares behind the card's own
-            -- rounded corners where the picture would otherwise show through
-            -- unshaded. Disjoint by construction.
-            local w, h, r = self.width, self.height, radius
-            local clips = {
-                { x = x + w - off,     y = y,             w = off, h = h - off },
-                { x = x,               y = y + h - off,   w = w,   h = off },
-                { x = x + w - off - r, y = y + h - off - r, w = r, h = r },
-            }
-            if r > off then
-                clips[#clips + 1] = { x = x + w - off - r, y = y, w = r, h = r - off }
-                clips[#clips + 1] = { x = x, y = y + h - off - r, w = r - off, h = r }
-            end
-            ok = Wallpaper.shadeClipped(bb, x, y, w, h, _shadowShade(night), night,
-                                        radius, clips)
-        else
-            ok = Wallpaper.shade(bb, x, y, self.width, self.height,
-                                 _shadowShade(night), night, radius)
-        end
-        if ok then
-            return
-        end
-    end
     CoverProgress.paintRoundedRect(bb, x, y, self.width, self.height,
                                    _shadowGray(), radius)
 end
@@ -718,23 +608,14 @@ function RoundedCornerCard:paintTo(bb, x, y)
     if self.radius and self.radius > 0 then
         local r       = self.radius
         local w, h    = self.width, self.height
-        -- WHAT IS BEHIND THE CORNER, which for a long time could only be the
-        -- page and so could only be white. Over a ground it is not: the four
-        -- masked corners came out as white teeth on a dark shelf, and over a
-        -- picture they punched holes in it (maintainer, on device).
-        --
-        -- `fill` tries the real thing first -- Wallpaper.restore puts the
-        -- picture's own pixels back, and answers false when there is no image
-        -- or the target is not the screen -- and otherwise paints a colour:
-        -- the caller's bg_color if it set one (the selection ring matches its
-        -- own backdrop), else the flat ground, else page white.
+        -- WHAT IS BEHIND THE CORNER: the kept pixels (CornerKeep), else the
+        -- caller's bg_color (the selection ring matches its own backdrop),
+        -- else page white.
         --
         -- One call per corner ROW, not per pixel: the mask already emits a
         -- single strip per row, so this is ~4r calls per card and not 4r².
         local bg = self.bg_color
-        if type(bg) == "nil" then bg = _wallpaperGround() end
         if type(bg) == "nil" then bg = Blitbuffer.COLOR_WHITE end
-        local _wp = (type(self.bg_color) == "nil") and _wallpaperModule() or nil
         -- type(), never `== nil` or `or`, on anything that may hold a
         -- Blitbuffer colour: they are ffi cdata, and `a or b` on one is not
         -- the guard it looks like. paintRect indexes the colour it is handed,
@@ -745,10 +626,6 @@ function RoundedCornerCard:paintTo(bb, x, y)
             local restorable = (type(colour) == "nil")
             -- The pixels that were there, when they were kept.
             if keep and restorable and keep:putRow(bb, cx, cy, cw) then return end
-            if _wp and restorable and _wp.restore
-                    and _wp.restore(bb, cx, cy, cw, 1) then
-                return
-            end
             local c = colour
             if type(c) == "nil" then c = bg end
             if type(c) == "nil" then c = Blitbuffer.COLOR_WHITE end
@@ -1332,7 +1209,6 @@ function SpineWidget:_renderShadowedCard(inner)
                 width   = card_w,
                 height  = card_h,
                 radius  = self:_squareCorners() and 0 or CARD_RADIUS,
-                exposed = SHADOW_OFFSET,
             },
         }
     end
@@ -2091,47 +1967,6 @@ function SpineWidget:_ratingBadge(rating, card_w, glyph_h, halo_w, shadow_d, col
         group[#group + 1] = w
     end
     return group, width
-end
-
--- Status decoration for a completed series box. Reuse the cover's
--- actual status compositor, without decoding a cover or borrowing its status.
-function SpineWidget.finishedDecoration(card_w)
-    local proxy = SpineWidget:extend{
-        width = card_w, height = card_w,
-        book = { status = "finished" },
-        show_progress = false, show_status = true, flat_thumb = true,
-        suppress_favorite_badge = true, suppress_number_badges = true,
-    }
-    local indicators = proxy:_statusIndicators()
-    -- OverlapGroup measures all children at init, including this blank card.
-    -- A bare Widget has no size, even if its parent has an explicit dimen.
-    local layer = proxy:_renderShadowedCard(Widget:new{dimen = Geom:new{w = card_w, h = card_w}})
-    -- Flat/status-only composition: the empty card, then one glyph frame.
-    -- Discard its cover-relative padding; the caller positions the mark.
-    local mark = layer[2] and layer[2][1]
-    local size
-    if mark then
-        local measured = mark:getSize()
-        size = { w = measured.w, h = measured.h }
-        if indicators.glyph == "complete_bookmark" then
-            -- Halo groups declare nominal font-size bounds, but their framed
-            -- children include the real line height and shadow offsets.
-            for _, child in ipairs(mark) do
-                local actual = child:getSize()
-                size.w, size.h = math.max(size.w, actual.w), math.max(size.h, actual.h)
-            end
-        elseif indicators.glyph == "complete_tickbox" then
-            local check = mark[1][1][2]
-            mark._bs_recolour = function(self, roles)
-                self.background, self.color, check.fgcolor = roles.bg, roles.border, roles.fg
-            end
-            CoverProgress.registerRecolour(mark, function(c)
-                return { bg = c.badge_bg, border = c.border, fg = c.badge_fg }
-            end)
-        end
-    end
-    local fade = indicators.on_hold_fade and ON_HOLD_FADE or nil
-    return mark, size, fade
 end
 
 -- Computed card dimensions taking the in-progress glyph's dangle into
@@ -3396,57 +3231,5 @@ function SpineWidget.alignTopCoverHeight(img_w, book, img_h, min_img_h)
     return h
 end
 
-
--- repaintOverhangGlyphs(spine, bb)
--- Paint the cover's overhanging status glyphs (the in-progress ribbon and the
--- finished tick hanging below the card, the favourite mark above it) once
--- more, at the positions they were just painted at. Whatever was painted over
--- them since -- a label plate under the cover, the ring erase and flex of the
--- open-cover effect -- ends up beneath them again. The frames stamp their
--- dimen when painted, so a glyph that has not been painted yet has none and
--- is skipped. Tolerant of a spine that recorded no glyphs.
-function SpineWidget.repaintOverhangGlyphs(spine, bb)
-    local glyphs = spine and spine._overhang_glyph_widgets
-    if type(glyphs) ~= "table" then return end
-    for _i, gw in ipairs(glyphs) do
-        local gd = gw.dimen
-        if gd and gd.x and gd.y and gd.w and gd.w > 0 then
-            pcall(gw.paintTo, gw, bb, gd.x, gd.y)
-        end
-    end
-end
-
--- badgeOverhang(card_w) -> how far the status glyphs (favourite above, the
--- bookmarks and tick below) can reach past a card of that width, at the
--- reader's Cover badge size. For a caller drawing a cover with no room around
--- it, such as a micro-module card that clips to what it returns.
-function SpineWidget.badgeOverhang(card_w)
-    return math.ceil(CoverProgress.badgeSize(_glyphSize(card_w)) * 0.6)
-end
-
--- What a card on the cover shelf stands on, for something that is not a
--- book but sits among them (a shelf module): its card is the slot less
--- SHADOW_OFFSET each way, like a cover's (_cardDimensions), and this is
--- painted behind it -- the selection ring when selected, else the drop
--- shadow, else nothing when the reader turned shadows off. The ring is the
--- covers' own backdrop technique (BorderOverlay), so its inner edge is the
--- card's own rounded edge and no corner shows between them.
-SpineWidget.SHADOW_OFFSET = SHADOW_OFFSET
-SpineWidget.CARD_RADIUS = CARD_RADIUS
--- bare: the thing has no card (an ornament): just the ring, no fill.
-function SpineWidget.cardBackdrop(card_w, card_h, selected, bare)
-    if selected then
-        return BorderOverlay:new{ width = card_w, height = card_h,
-                                  thickness = SELECTED_BORDER, radius = CARD_RADIUS,
-                                  ring_only = bare or nil }
-    end
-    if BookshelfSettings.read("cover_no_shadow", false) == true then return nil end
-    return FrameContainer:new{
-        bordersize = 0, padding = 0,
-        padding_top = SHADOW_OFFSET, padding_left = SHADOW_OFFSET,
-        ShadowRect:new{ width = card_w, height = card_h,
-                        radius = CARD_RADIUS, exposed = SHADOW_OFFSET },
-    }
-end
 
 return SpineWidget

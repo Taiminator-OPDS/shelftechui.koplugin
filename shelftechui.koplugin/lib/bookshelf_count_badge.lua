@@ -15,7 +15,6 @@
 local FrameContainer = require("ui/widget/container/framecontainer")
 local TextWidget     = require("lib/bookshelf_colour_text")
 local Size           = require("ui/size")
-local Font           = require("ui/font")
 local BFont          = require("lib/bookshelf_fonts")
 local Screen         = require("device").screen
 local Space          = require("lib/bookshelf_space")

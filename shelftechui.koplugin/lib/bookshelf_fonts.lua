@@ -82,8 +82,6 @@ function M.getUIFontFace()
     end
     return _ui_face_ok and v or nil
 end
-function M.isFollow() return M.getUIFontFace() == nil end
-
 -- Persist the chosen UI font face. nil / FOLLOW / "" -> follow KOReader.
 function M.setUIFontFace(face)
     if face == nil or face == M.FOLLOW or face == "" then

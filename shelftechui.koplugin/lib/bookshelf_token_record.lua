@@ -155,11 +155,6 @@ local function readHistoryMap()
     return map
 end
 
--- Exposed for the tests, and for anything that swaps ReadHistory underneath us.
-function TokenRecord.forgetReadHistory()
-    _rh_map, _rh_print = nil, nil
-end
-
 -- ── Resolvers ──────────────────────────────────────────────────────────────
 --
 -- Each entry resolves ONE key. `fill` returns a table of every key the same

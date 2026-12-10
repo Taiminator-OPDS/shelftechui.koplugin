@@ -41,7 +41,6 @@ local Widget         = require("ui/widget/widget")
 local Geom           = require("ui/geometry")
 local GestureRange   = require("ui/gesturerange")
 local Size           = require("ui/size")
-local Font           = require("ui/font")
 local BFont          = require("lib/bookshelf_fonts")
 local Blitbuffer     = require("ffi/blitbuffer")
 local UIManager      = require("ui/uimanager")
@@ -150,22 +149,9 @@ end
 
 local function _chipThemeFlips() return _memoised("theme_flips", _chipThemeFlipsRaw) end
 
--- _panelChipInk() -> Colors > Panel text (or the text a panel colour
--- brings) when the shelf menu has no bar, so its labels stand on the panel;
--- nil with the bar, whose own colour (Shelf menu background) they stand on.
-local function _panelChipInk()
-    local ok_tp, TP = pcall(require, "lib/bookshelf_theme_pack")
-    if not (ok_tp and TP and TP.partRead) then return nil end
-    if TP.partRead("chip_bar_transparent") ~= true then return nil end
-    local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-    return ok and CP and CP.panelInk and CP.panelInk() or nil
-end
-
 local function _chipInkRaw()
     local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
     if not (ok and CP and CP.theme and CP.ink) then return Blitbuffer.COLOR_BLACK end
-    local panel = _panelChipInk()
-    if panel then return panel end
     local ok_t, dark, inverting = pcall(CP.theme)
     if not ok_t then return Blitbuffer.COLOR_BLACK end
     if (dark and true or false) == (inverting and true or false) then
@@ -179,11 +165,8 @@ local function _chipInk() return _memoised("chip_ink", _chipInkRaw) end
 -- ── SVG/PNG icons in a label (GitHub issue 469) ────────────────────────────
 -- "[icon=NAME]" (TextSegments) draws KOReader's icon of that name -- the
 -- reader's own koreader/icons folder first, as IconWidget looks -- a square
--- the height of the label's text. Black line art takes the label's ink, so it
--- reads as the text does on every chip (the selected chip's inversion, a
--- custom chip colour, a dark shelf); a coloured icon keeps its colours, in
--- the selected chip and in night mode alike (maintainer: never invert a
--- coloured SVG's colours). A name with no file draws nothing.
+-- the height of the label's text, inverted with it on the selected chip. A
+-- name with no file draws nothing.
 local _side_memo = {}
 local function _iconSide(size)
     if _side_memo[size] then return _side_memo[size] end
@@ -196,10 +179,7 @@ local function _iconSide(size)
     return side
 end
 
--- inverted: the chip paints this and then inverts its own rect (the default
--- selected chip, InvertedFrame), so a coloured icon is pre-inverted to come
--- out as drawn.
-local function _imageSegment(name, size, ink, inverted)
+local function _imageSegment(name, size)
     local side = _iconSide(size)
     local IconWidget = require("ui/widget/iconwidget")
     local ok, icon = pcall(function()
@@ -208,29 +188,6 @@ local function _imageSegment(name, size, ink, inverted)
     if not ok or type(icon) ~= "table" or type(icon.file) ~= "string"
             or (icon.file:find("notice%-warning") and name ~= "notice-warning") then
         return HorizontalSpan:new{ width = 0 }
-    end
-    local ok_w, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-    if not ok_w then return icon end
-    if Wallpaper.iconHasColour and Wallpaper.iconHasColour(icon) then
-        -- The panel inverts in night mode as the chip does when selected;
-        -- once each, or not at all, and the colours land as drawn.
-        local night = Screen.night_mode and true or false
-        if (inverted and true or false) ~= night then
-            pcall(function()
-                if not icon._bb then icon:_render() end
-                local copy = icon._bb:copy()
-                copy:invertRect(0, 0, copy:getWidth(), copy:getHeight())
-                if icon._bb_disposable then icon._bb:free() end
-                icon._bb = copy
-                icon._bb_disposable = true
-            end)
-        end
-        return icon
-    end
-    -- Line art in black ink is already the label's colour (the selected chip
-    -- inverts it with the text); any other ink tints it.
-    if ink and ink ~= Blitbuffer.COLOR_BLACK and Wallpaper.mask then
-        return Wallpaper.mask(true, icon, ink)
     end
     return icon
 end
@@ -248,7 +205,7 @@ local function _buildLabelContent(label, size, max_w, ink, inverted, own_case, f
         }
     end
     if #segments == 1 and segments[1].class == "image" then
-        return _imageSegment(segments[1].name, size, ink, inverted)
+        return _imageSegment(segments[1].name, size)
     end
     if #segments == 1 then
         local one_face, one_bold
@@ -304,7 +261,7 @@ local function _buildLabelContent(label, size, max_w, ink, inverted, own_case, f
             seg_face, seg_bold = _iconFace(size)
         end
         if seg.class == "image" then
-            hg[#hg + 1] = _imageSegment(seg.name, size, ink, inverted)
+            hg[#hg + 1] = _imageSegment(seg.name, size)
         else
         hg[#hg + 1] = TextWidget:new{
             text      = seg.text,
@@ -388,10 +345,8 @@ local function _readBarColor(base_key)
     -- Night overrides do NOT inherit the day value (same reasoning as
     -- _readModeColor in bookshelf_cover_progress): inheriting a day colour
     -- into night showed the inverted day appearance, not the night theme.
-    local k = base_key .. _modeSuffix()
-    local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-    if ok_t and TP and TP.colour then return TP.colour(k) end
-    return BookshelfSettings.read(k)
+    -- Colour picks went in 1.3.1: the defaults.
+    return nil
 end
 
 -- Returns fill, ink (Blitbuffer colours) or nil when the chip should invert.
@@ -502,16 +457,6 @@ end
 local function _activeChipColors()
     local fill, ink = _selectedChipColors()
     if type(fill) ~= "nil" then return fill, ink end
-    -- No bar, on a coloured panel: the panel's ink as fill, lettered in the
-    -- panel's colour (the bar's colour was black on black over a pale one).
-    local panel_ink = _panelChipInk()
-    if type(panel_ink) ~= "nil" then
-        local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-        local ok_c, colors = pcall(function() return CP.resolvedColors() end)
-        if ok and ok_c and colors and type(colors.panel_tint) ~= "nil" then
-            return panel_ink, colors.panel_tint
-        end
-    end
     if not _chipThemeFlips() then return nil end
     local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
     if not (ok and CP and CP.resolvedColors) then return nil end
@@ -521,14 +466,6 @@ local function _activeChipColors()
 end
 
 local ChipBar = InputContainer:extend{
-    -- Set by the shelf when something is painted behind the strip.
-    has_wallpaper = false,
-    -- Paint an opaque ground behind the strip? See ChipBar:paintTo.
-    solid_ground = false,
-    -- Is anything painted behind the shelf at all (a wallpaper, a page
-    -- colour, the top panel's tint)? The FACT, where has_wallpaper is the
-    -- reader's choice of transparent buttons. See flashPending.
-    painted_ground = false,
     chips             = nil,   -- list of { key, label } (chips mode)
     active            = nil,   -- key of the currently-selected chip
     selected_key      = nil,   -- the active chip key for pagination; defaults to self.active
@@ -786,14 +723,10 @@ end
 -- chrome_bg is 0xFF in both modes and night inverts the frame, so this is a
 -- white bar by day and a black one at night, with no branch here.
 --
--- Skipped when Shelf menu background is Transparent (solid_ground false),
--- which means "let the picture through": a solid bar is exactly what that
--- reader asked not to have. Panel shading no longer decides it.
 -- Shared with the page wipe, which composes into its OWN buffer and paints
 -- self[1] directly rather than going through paintTo -- so a ground that
 -- lived only in paintTo vanished for the length of every swipe.
 function ChipBar:_paintGround(bb, x, y, w, h)
-    if not self.solid_ground then return false end
     -- Breadcrumb mode has it too, since 2026-09-19. It used to be chips-only,
     -- on the grounds that a breadcrumb is an icon, a pill or two and a folder
     -- name, and a ground for that is a mostly-empty slab. But with the two
@@ -1463,22 +1396,9 @@ function ChipBar:_gotoPage(p)
             -- the buffer is never read.
             local new_bb = Blitbuffer.new(Screen.bb:getWidth(), Screen.bb:getHeight(),
                                           Screen.bb:getType())
-            -- Blitbuffer.new callocs, so this starts BLACK, and the strip does
-            -- not cover every pixel of the region the wipe reveals. That never
-            -- showed while chips were opaque white cards on a white page; over
-            -- a wallpaper it swiped the bar to black. Lay the backdrop down
-            -- first -- the wallpaper if there is one, the page ground if not.
-            local ok_wp, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-            if not (ok_wp and Wallpaper.backdrop and Wallpaper.backdrop(new_bb, region)) then
-                new_bb:paintRect(region.x, region.y, region.w, region.h,
-                                 Blitbuffer.COLOR_WHITE)
-            end
-            -- Then the strip's own ground, exactly as paintTo lays it down.
-            -- The backdrop above is the raw wallpaper; without this the bar
-            -- loses its fill for the length of the swipe and the chips wipe
-            -- across bare picture. Over the whole REGION, not just the strip:
-            -- the region runs 2*border wider on each side, and filling only
-            -- the strip would leave that band a different colour mid-wipe.
+            -- Blitbuffer.new callocs, so this starts BLACK: the strip's own
+            -- ground first, over the whole REGION (it runs 2*border wider on
+            -- each side than the strip).
             self:_paintGround(new_bb, region.x, region.y, region.w, region.h)
             self[1]:paintTo(new_bb, self.dimen.x, self.dimen.y)
             PageWipe.run(Screen, new_bb, region, p > old_page, anim_steps)
@@ -1689,7 +1609,7 @@ function ChipBar:_initBreadcrumb()
             fgcolor = (function()
                 local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
                 if ok and CP and CP.ink then
-                    local c = (CP.panelInk and CP.panelInk()) or _panelChipInk() or CP.ink()
+                    local c = (CP.panelInk and CP.panelInk()) or CP.ink()
                     if c then return c end
                 end
                 return Blitbuffer.COLOR_BLACK
@@ -1863,58 +1783,15 @@ function ChipBar:flashPending(key)
     -- The chip's cell plus the border band around it: a button's outline is
     -- drawn a border outside the cell and a region scoped to the cell alone
     -- left it unrepainted.
-    -- And no further: "fast" is A2 -- two tones, nothing in between -- and
-    -- that is only safe over the strip's own solid ground (over the wallpaper
-    -- above it, it came back as a white block on a PW5).
+    -- And no further: "fast" is A2, two tones, over the strip's own ground.
     local b = Size.border.thin
-    -- "fast" is A2: two tones, nothing in between. Over plain paper that is
-    -- the point -- the ring is pure black -- but over a wallpaper, a page
-    -- colour or the panel's tint, the chip's own interior is in the refreshed
-    -- rect too, and A2 snaps its greys to black and white until the rebuild
-    -- repaints them (maintainer: "with wallpaper, taps on the shelf bar does
-    -- a flash glitch ... inside the border flashes"). The framebuffer is
-    -- right the whole time; it is the waveform. So A2 only where the strip
-    -- behind the chip is plain black or white, "ui" (greys kept) otherwise.
-    local mode = "fast"
-    if self.painted_ground then
-        local plain = false
-        if self.solid_ground then
-            local ok, lum = pcall(function() return _stripGround():getColor8().a end)
-            plain = ok and (lum == 0xFF or lum == 0x00)
-        end
-        if not plain then mode = "ui" end
-    end
-    UIManager:setDirty(self.show_parent, mode, Geom:new{
+    UIManager:setDirty(self.show_parent, "fast", Geom:new{
         x = self.dimen.x + d.x,          -- cell x, less the outline's border
         y = self.dimen.y,                -- the strip's own top edge
         w = d.w + 2 * b,
         h = self.height + 2 * b,         -- ...to its painted bottom
     })
     UIManager:forceRePaint()
-end
-
--- Rebuild the strip in place after a bar-wide colour change: same chips, same
--- page, same geometry -- only the paint decisions differ. The colours resolve at
--- BUILD time (_selectedChipColors, from _buildChipRow), so a plain repaint won't
--- pick them up; but asking the shelf for a full _rebuild() re-reads the library
--- and re-renders every cover, which is what made the colour nudges crawl (each
--- -/+ press was a whole regrid for a change confined to one strip).
---
--- Returns the strip's screen rect so the caller can scope its refresh to it, or
--- nil when there is no strip to recolour (caller should fall back to a rebuild).
-function ChipBar:recolour()
-    if self.breadcrumb_path and #self.breadcrumb_path > 0 then
-        self:_initBreadcrumb()
-    elseif self.chips and #self.chips > 0 then
-        self:_buildChipRow()
-    else
-        return nil
-    end
-    -- dimen carries the painted position (InputContainer:paintTo stamps x/y),
-    -- so it is only trustworthy once the strip has been on screen.
-    local d = self.dimen
-    if not (d and d.x and d.w and d.w > 0) then return nil end
-    return Geom:new{ x = d.x, y = d.y, w = d.w, h = d.h }
 end
 
 function ChipBar:focusCursor(key)

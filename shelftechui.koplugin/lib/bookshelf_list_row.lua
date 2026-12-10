@@ -25,7 +25,6 @@ local RightContainer  = require("ui/widget/container/rightcontainer")
 local TopContainer    = require("ui/widget/container/topcontainer")
 local TextWidget      = require("lib/bookshelf_colour_text")
 local TextBoxWidget   = require("ui/widget/textboxwidget")
-local TransparentTextBox = require("lib/bookshelf_transparent_text")
 local RenderText      = require("ui/rendertext")
 local Widget          = require("ui/widget/widget")
 local GestureRange    = require("ui/gesturerange")
@@ -48,7 +47,6 @@ local TextSegments    = require("lib/bookshelf_text_segments")
 local InlineStyle     = require("lib/bookshelf_inline_style")
 local ListGeom        = require("lib/bookshelf_list_geom")
 local Space           = require("lib/bookshelf_space")
-local BookshelfSettings = require("lib/bookshelf_settings_store")
 local BandMetrics     = require("lib/bookshelf_band_metrics")
 local Repo            = require("lib/bookshelf_book_repository")
 local _gettime        = require("lib/bookshelf_gettime")
@@ -504,23 +502,6 @@ end
 -- gets and what every existing caller saw.
 ListRow.ROW_BG = Blitbuffer.COLOR_WHITE
 ListRow.ROW_FG = Blitbuffer.COLOR_BLACK
-
--- Is the shelf painting a ground behind us (a wallpaper, or a background
--- colour) with its chrome scrim over it? Then the row paints NO paper of its
--- own: that scrim panel is the surface the listing sits on, and a plate per
--- row covered it, leaving the picture showing only in the gutters between
--- rows (maintainer, on device: "listing rows already sit on the scrim panel,
--- they don't need an extra background panel for each row").
---
--- ROW_BG is deliberately left alone. It stays the NOTIONAL paper -- the
--- muted-ink blend below works out its greys from it, and the focus ring is
--- drawn in it -- and this flag only decides whether it is ever filled in.
--- Module-level and read at BUILD time, like the spine renderer's own flag, so
--- the shelf has to set it before it builds anything.
-ListRow.OVER_GROUND = false
-function ListRow.setOverGround(on)
-    ListRow.OVER_GROUND = on and true or false
-end
 
 -- setTheme(bg, fg): the paper and ink a row paints, from the shelf's palette.
 -- Either may be nil to keep the default.
@@ -1444,30 +1425,6 @@ local function balancedFirstLine(i, line, flat, box_w)
 end
 
 local function wrapBox(line, flat, inner_w, height)
-    -- Over a ground this cannot be a TextBoxWidget at all. It fills its own
-    -- background whatever the card does (textboxwidget.lua:50), so every
-    -- wrapping paragraph would punch the row's plate back through the scrim a
-    -- line at a time. TransparentTextBox composites the same glyphs as an
-    -- alpha mask in a single ink instead -- the hero column's solution, see
-    -- lib/bookshelf_transparent_text.lua. Only paragraphs need it: the
-    -- single-line TextWidget paints glyphs and no paper.
-    if ListRow.OVER_GROUND then
-        return TransparentTextBox:new{
-            text      = flat,
-            face      = line.box_face or line.face,
-            bold      = (line.box_bold ~= nil) and line.box_bold or line.bold,
-            -- fgcolor, not ink: TransparentTextBox takes its ink FROM fgcolor
-            -- at init and overwrites the field, so passing `ink` hands it
-            -- nothing and it falls back to black. That shipped for one build
-            -- and put black descriptions on the dark shelf (maintainer: "the
-            -- listing ink is still black in places on a dark background").
-            fgcolor   = line.fgcolor or ListRow.ROW_FG,
-            width     = inner_w,
-            height    = height,
-            height_overflow_show_ellipsis = canEllipsis(line.face, inner_w),
-            alignment = line.alignment or "left",
-        }
-    end
     return TextBoxWidget:new{
         text      = flat,
         -- box_face, not face: a paragraph is one face, so a [font=] tag that
@@ -2417,35 +2374,14 @@ function ListRow.new(opts)
     -- through it. The row's frame stays (it is the background and the ring
     -- reservation) and simply never colours in.
     local marks_itself = fill_tile ~= nil
-    -- Over a ground the card is a frame around nothing: no paper, and no
-    -- border either, because the border is drawn in ROW_BG when the row is
-    -- unfocused and would outline the very plate we are not painting. The
-    -- border's width is the focus ring's reservation, so its space is handed
-    -- to the padding instead -- drop it and every row in the band loses two
-    -- ring widths of height. A focused row still draws its ring, at the same
-    -- geometry as always.
-    --
-    -- Assigned through a branch rather than `over and nil or ROW_BG`, which
-    -- is ROW_BG every time: `nil` cannot survive an `and`/`or` chain.
-    local over_ground = ListRow.OVER_GROUND
-    local ring        = focused and not marks_itself
-    local card_bg     = ListRow.ROW_BG
-    local card_border = BORDER
-    local card_pad    = INNER
-    if over_ground then
-        card_bg = nil
-        if not ring then
-            card_border = 0
-            card_pad    = INNER + BORDER
-        end
-    end
+    local ring = focused and not marks_itself
     local content = FrameContainer:new{
-        bordersize = card_border,
+        bordersize = BORDER,
         radius     = RADIUS,
         color      = ring and ListRow.ROW_FG or ListRow.ROW_BG,
-        background = card_bg,
+        background = ListRow.ROW_BG,
         margin     = OUTER,
-        padding    = card_pad,
+        padding    = INNER,
         group,
     }
     -- Its border in the row ink on every colour screen (Color.colourBorder).
@@ -2457,24 +2393,6 @@ function ListRow.new(opts)
     -- see ListGeom.ROW_RING_DP, where that reservation is what lets the row be
     -- packed to the height of its own text.
     local card = content
-    -- A row is an opaque white card by design (see ROW_BG above: it draws its
-    -- own paper so a %spacer's elastic gap shows page white). With a wallpaper
-    -- behind the shelf that reasoning inverts -- the paper is exactly what
-    -- must stop being drawn -- but the row cannot simply go transparent,
-    -- because every TextBoxWidget inside it fills its own background too.
-    -- So the whole card composites as an alpha mask instead; one wrap covers
-    -- the frame and all its text at once. See lib/bookshelf_wallpaper.lua.
-    -- NO MASK. The card used to composite as an alpha mask so its opaque
-    -- white paper would stop covering the wallpaper. That works for text and
-    -- is wrong for everything else in the row: a mask has ONE colour and uses
-    -- luminance as coverage, so the cover inside it came out as a silhouette
-    -- -- and once the ink went white for the dark theme, an inverted one
-    -- (maintainer).
-    --
-    -- The row does not need inverting or masking. It needs its paper and its
-    -- ink to follow the theme, which is what ROW_BG and ROW_FG now do
-    -- (maintainer: "we just need to make the text white"). The cover is then
-    -- simply painted, as a picture should be.
     -- Centring a (content_w, content_h) card inside the full (width, row_h)
     -- box leaves exactly RING on every side.
     local positioned = CenterContainer:new{

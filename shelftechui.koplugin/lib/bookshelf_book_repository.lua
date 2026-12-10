@@ -1484,25 +1484,6 @@ function Repo.getCoverBB(filepath)
     return info.cover_bb
 end
 
--- coverKnownAbsent(filepath) -> true when KOReader looked for this book's
--- cover and found none: a settled answer, from the batched rows already in
--- memory (no per-book query, no blob). Lets a caller keep a fallback (a
--- spine's colour) instead of asking BIM again on every rebuild, which a
--- coverless library paid per book per shelf switch. false whenever unsure:
--- not looked yet, no batched row, a cached cover (the row is stale, issue
--- 451), or a getBookInfo wrapper that supplies covers (issue 500).
-function Repo.coverKnownAbsent(filepath)
-    if type(filepath) ~= "string" or _isRemotePath(filepath) then return false end
-    local info = _batchInfoFor and _batchInfoFor(filepath)
-    if type(info) ~= "table" then return false end
-    if _recordHasCover(info.has_cover, info) ~= false then return false end
-    local ok_scc, SCC = pcall(require, "lib/bookshelf_scaled_cover_cache")
-    if ok_scc and SCC and SCC.has and SCC:has(filepath) then return false end
-    local bim = getBookInfoMgr()
-    if bim and _hookedCoverFor(bim, filepath, info) then return false end
-    return true
-end
-
 -- Exported so the widget's own BIM reads (extraction queueing, the
 -- post-extraction poll) share this recovery and its throttled log rather
 -- than each carrying a bare pcall. Returns info, err -- err is set only when
@@ -2227,46 +2208,6 @@ local function _capInsert(cache, order, key, value)
     return not existed
 end
 
--- Test seam: live-entry counts for the three session-long caches flagged by
--- the 2026-09-16 memory inventory as having no size bound (_all_cache,
--- _bySource_cache, _meta_record_cache). Lets tests assert the LRU cap holds
--- and that invalidation actually empties the meta-record cache, without
--- reaching into this file's local state directly.
-function Repo._shapeCacheCounts()
-    local function _count(t)
-        local n = 0
-        for _k in pairs(t) do n = n + 1 end
-        return n
-    end
-    return {
-        all       = _count(_all_cache),
-        by_source = _count(_bySource_cache),
-        meta      = _count(_meta_record_cache),
-    }
-end
-
--- Test seam: drive the same capped-insert helper the production fill sites
--- use (Repo.getAll's MISS branch for "all", Repo.getBySource's MISS branch
--- for "by_source"), so a test can fill 48+ distinct keys without contriving
--- that many real folder/sort combinations through the public API. `which`
--- is "all" or "by_source". Returns the same true/false _capInsert does.
-function Repo._shapeCachePut(which, key, value)
-    if which == "all" then
-        return _capInsert(_all_cache, _all_cache_order, key, value)
-    elseif which == "by_source" then
-        return _capInsert(_bySource_cache, _bySource_cache_order, key, value)
-    end
-    return nil
-end
-
--- Test seam: non-mutating read of a cached shape entry (companion to
--- Repo._shapeCachePut), so a test can confirm exactly which keys survived
--- an eviction round without the side effect of touching insertion order.
-function Repo._shapeCacheGet(which, key)
-    if which == "all" then return _all_cache[key] end
-    if which == "by_source" then return _bySource_cache[key] end
-    return nil
-end
 -- Light-meta cache: filepath → light record (output of _buildLightMetaFromInfo).
 -- Populated once per (home, depth) by a single batch BIM SELECT that replaces
 -- the per-book prepared-statement loop. Three walk consumers — getSeriesGroups
@@ -6099,12 +6040,6 @@ _applyFilter = function(meta_list, filter)
     return out
 end
 
--- Repo.applyFilter(books, filter) -> the books that pass a chip's filter, as
--- the group hydrators apply it; the list itself is unchanged. For a group
--- drill the widget has to re-filter: a return from a book can rebuild its
--- payload from the group's full membership (GitHub issue 479).
-function Repo.applyFilter(books, filter) return _applyFilter(books, filter) end
-
 -- Repo.filterMembers(books, filter) -> a group's members that pass a chip's
 -- filter, tested on their real records. A stack's members are { filepath }
 -- stubs apart from its lead book, and the filter reads genres, languages and
@@ -6314,52 +6249,6 @@ _statusForFp = function(fp)
     if not _hasSidecar(fp) then return "unread" end
     local _pct, status = Repo.readProgress(fp)
     return _normalizeStatus(status)
-end
-
--- Public tally for the whole walked library, used by the "Shelf size" module.
--- Returns: total book count, and a per-status table keyed by the canonical
--- bookshelf states. Built on _statusForFp, so unopened books (no sidecar)
--- cost nothing beyond the walk, and opened ones hit the progress cache.
-function Repo.countByStatus()
-    local _done, total, counts = Repo.countByStatusStepper()(nil)
-    return total, counts
-end
-
--- Repo.countByStatusStepper() -> step(n) -> done, total, counts
--- The same tally in pieces: each step(n) classifies up to n more books (nil:
--- all of them) and returns done=false until the last, then true with the
--- totals. A cold tally reads every opened book's sidecar, which froze the
--- first full-screen micro-modules open for 3 seconds on a PW5; the Shelf
--- size module runs these steps between UI ticks instead. No UIManager here:
--- the caller owns the scheduling. A finished stepper keeps returning its
--- answer.
-function Repo.countByStatusStepper()
-    local counts = { unread = 0, reading = 0, on_hold = 0, finished = 0 }
-    local paths = Repo.getAllFilepaths()
-    local i, total = 0, nil
-    return function(n)
-        if total then return true, total, counts end
-        local stop = n and math.min(#paths, i + n) or #paths
-        for j = i + 1, stop do
-            local s = _statusForFp(paths[j])
-            counts[s] = (counts[s] or 0) + 1
-        end
-        i = stop
-        if i < #paths then return false end
-        total = #paths
-        -- getAllFilepaths is the WALKED library, which is not the whole shelf:
-        -- the Kindle library is on it too, and a user with a Kindle chip was
-        -- shown a "shelf size" that left out roughly a third of the books
-        -- they can see.
-        local k_counts, k_total = _librarySourceStatusCounts()
-        if k_counts then
-            for status, c in pairs(k_counts) do
-                counts[status] = (counts[status] or 0) + c
-            end
-            total = total + k_total
-        end
-        return true, total, counts
-    end
 end
 
 local function _buildGroups(group_kind, key_fn, multi, records)

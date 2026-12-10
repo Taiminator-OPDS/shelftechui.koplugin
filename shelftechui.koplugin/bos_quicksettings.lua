@@ -23,7 +23,6 @@ press Back to close.
 --]]
 
 local Device = require("device")
-local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")

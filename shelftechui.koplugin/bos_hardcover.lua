@@ -914,25 +914,6 @@ function M.tags(cb)
     end)
 end
 
---- Books with a genre or a mood (`key`: "genre" | "mood"), the most read first.
-function M.byTag(key, name, cb)
-    local kind = M.KINDS[key]
-    if not (kind and name and name ~= "") then return cb({}) end
-    local ck = "tag:" .. key .. ":" .. name:lower()
-    local hit = cached(ck, 3600)
-    if hit then return cb(hit) end
-    call([[query ($t: jsonb!) {
-      books(where: {cached_tags: {_contains: $t}}, order_by: {users_read_count: desc_nulls_last}, limit: 48) { ]] .. BOOK .. [[ }
-    }]], { t = { [kind] = { { tag = name } } } }, function(data, why)
-        if not data then return cb(nil, why) end
-        cb(remember(ck, data))
-    end, function(data)
-        local out = {}
-        for _i, b in ipairs(data.books or {}) do out[#out + 1] = bookOf(b) end
-        return out
-    end)
-end
-
 function M.search(q, cb)
     q = tostring(q or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if q == "" then return cb({}) end
@@ -1736,28 +1717,6 @@ local function shrink(path)
     return ok
 end
 M._shrink = shrink
-
---- Covers fetched before they were made small: made small, a few at a
---- time in the background (once a session).
-function M.shrinkOld()
-    if M._shrunk then return end
-    M._shrunk = true
-    local lfs = require("libs/libkoreader-lfs")
-    local dir = coverDir()
-    local big = {}
-    for f in lfs.dir(dir) do
-        if f:match("^%d+%.jpg$") and (lfs.attributes(dir .. "/" .. f, "size") or 0) >= 60000 then
-            big[#big + 1] = dir .. "/" .. f
-            if #big >= 60 then break end
-        end
-    end
-    if #big == 0 then return end
-    Async().run(function()
-        local n = 0
-        for _i, p in ipairs(big) do if shrink(p) then n = n + 1 end end
-        return n
-    end, function() end, 120)
-end
 
 --- Fetch the covers of these books that aren't here yet (a few at a time,
 --- in the background); done() when something new arrived.

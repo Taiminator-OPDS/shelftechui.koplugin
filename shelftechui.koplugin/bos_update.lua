@@ -200,7 +200,6 @@ local Offer
 
 local function offerClass()
     if Offer then return Offer end
-    local Blitbuffer = require("ffi/blitbuffer")
     local Device = require("device")
     local Geom = require("ui/geometry")
     local GestureRange = require("ui/gesturerange")

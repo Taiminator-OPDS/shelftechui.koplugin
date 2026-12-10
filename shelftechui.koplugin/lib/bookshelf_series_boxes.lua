@@ -111,12 +111,6 @@ function M.prepare(items, light_meta, want)
     return out
 end
 
-function M.displayCount(item)
-    if M.isBox(item) then return 1 end
-    local books = item._series_display_books or item.books
-    return books and #books > 0 and #books or 1
-end
-
 -- Page maps and entry caches must notice a different compacted membership,
 -- even when a parent group's total number of books has not changed.
 function M.signature(item)

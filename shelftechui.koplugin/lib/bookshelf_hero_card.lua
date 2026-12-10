@@ -57,24 +57,6 @@ local function _ink()
     return v
 end
 
--- Which text-block widget the column builds with. Over a painted ground (a
--- wallpaper, or the dark theme's own page) a stock TextBoxWidget blits an
--- opaque box, so the column used to be rendered a second time through
--- Wallpaper.mask as one single-colour stencil. TransparentTextBox composites
--- through its own render instead, per block, so the second render of the
--- text is gone (the stencil survives only around the progress bar, see
--- HeroCard.buildStatusRow). On a plain page the stock widget's straight blit is the
--- cheaper of the two and there is nothing to show through anyway.
---
--- Module state, set at the top of every _buildRightColumn from the card's
--- has_wallpaper. A build that throws leaves it as it was, and the worst that
--- does to the NEXT build is a transparent render over a plain page, which
--- looks identical.
-local TransparentTextBox = require("lib/bookshelf_transparent_text")
-local _over_ground = false
-local function textBoxClass()
-    return _over_ground and TransparentTextBox or TextBoxWidget
-end
 local SpineWidget     = require("lib/bookshelf_spine_widget")
 local Tokens          = require("lib/bookshelf_tokens")
 local Regions         = require("lib/bookshelf_hero_regions")
@@ -87,8 +69,6 @@ local HC_HALF_STAR  = "\xef\x84\xa3" -- nf-fa-star_half_empty (U+F123)
 local HC_EMPTY_STAR = "\xef\x80\x86" -- nf-fa-star_o          (U+F006)
 
 local HeroCard = InputContainer:extend{
-    -- Set by the shelf when something is painted behind the card.
-    has_wallpaper = false,
     book                = nil,
     width               = nil,
     height              = nil,
@@ -229,7 +209,7 @@ function HeroCard:_renderEmpty()
         padding    = 0,
         CenterContainer:new{
             dimen = Geom:new{ w = self.width, h = self.height },
-            (self.has_wallpaper and TransparentTextBox or TextBoxWidget):new{
+            TextBoxWidget:new{
                 text      = require("lib/bookshelf_i18n").gettext("Welcome · Tap a cover to start reading"),
                 face      = fontFace("infofont", 14),
                 fgcolor   = _ink(),
@@ -357,7 +337,7 @@ local function buildText(text, region, width, max_height)
             return LeftContainer:new{ dimen = dimen, hg }
         end
     end
-    return textBoxClass():new{
+    return TextBoxWidget:new{
         text        = rendered,
         face        = face,
         bold        = is_bold,
@@ -704,15 +684,6 @@ buildLine = function(expanded, region, width, book, max_height, single_line)
                 elastic_w * ListGeom.relativeBarFraction(book and book.page_count)))
             slack = elastic_w - bar_w
         end
-        -- A bar in picked colours on a colour screen keeps them over a
-        -- wallpaper too (see the mask below): the track is left see-through
-        -- unless one was picked, and the border takes the ink, which is what
-        -- the mask used to make of both. false = transparent to both painters.
-        local keeps_colour = colors ~= nil and Screen:isColorEnabled()
-        if keeps_colour and _over_ground then
-            if type(colors.bg) == "nil" then colors.bg = false end
-            if type(colors.border) == "nil" then colors.border = _ink() end
-        end
         elastic_widget = HeroBar:new{
             width      = bar_w,
             height     = bar_h,
@@ -720,21 +691,6 @@ buildLine = function(expanded, region, width, book, max_height, single_line)
             style      = style,
             colors     = colors,
         }
-        -- The bar is the one thing in the column that still goes through the
-        -- stencil. Its default track is a white fill, and over a wallpaper
-        -- there is no one colour to paint a track in; the stencil makes the
-        -- track nothing and the fill and border densities of the ink, which
-        -- is the look the whole column had when it was masked. It is a strip
-        -- a few thousand pixels big, so the second render costs nothing
-        -- worth measuring, unlike the text blocks it used to be wrapped with.
-        --
-        -- Except a bar in picked colours on a colour screen: a mask has ONE
-        -- colour, so it turned a red bar the grey of red (reported). Its
-        -- see-through track and ink border are set up above instead.
-        if _over_ground and not keeps_colour then
-            local ok, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-            if ok then elastic_widget = Wallpaper.mask(true, elastic_widget, _ink()) end
-        end
         if slack > 0 then
             local hg_bar = HorizontalGroup:new{ align = "center" }
             hg_bar[1] = elastic_widget
@@ -767,8 +723,6 @@ end
 -- preview path call this so renders stay structurally identical.
 -- _buildRightColumn(...) -> the column widget.
 function HeroCard:_buildRightColumn(book, regions, state, dimen)
-    -- Every text block built below picks its widget through textBoxClass().
-    _over_ground = self.has_wallpaper and true or false
     local right_w = dimen.w
     local cover_h = dimen.h
 
@@ -1238,7 +1192,7 @@ function HeroCard:_buildRightColumn(book, regions, state, dimen)
                         VerticalSpan:new{ width = gap }
                     total_h = total_h + gap
                 end
-                local pwid = textBoxClass():new{
+                local pwid = TextBoxWidget:new{
                     text                          = ptext,
                     face                          = desc_face,
                     bold                          = desc_bold,

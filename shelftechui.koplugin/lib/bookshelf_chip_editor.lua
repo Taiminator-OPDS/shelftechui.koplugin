@@ -10,7 +10,6 @@
 -- opts.bw is the BookshelfWidget instance; when present the dialog anchors
 -- just below the chip strip so the strip stays visible.
 
-local ButtonDialog   = require("ui/widget/buttondialog")
 local ConfirmBox     = require("ui/widget/confirmbox")
 local UIManager      = require("ui/uimanager")
 local Geom           = require("ui/geometry")
@@ -824,15 +823,12 @@ function Editor:editTab(tab_id, opts)
 
     -- Lazy-loaded widget constructors (avoids polluting the module-level scope).
     local FrameContainer    = require("ui/widget/container/framecontainer")
-    local CenterContainer   = require("ui/widget/container/centercontainer")
     local WidgetContainer   = require("ui/widget/container/widgetcontainer")
     local InputContainer    = require("ui/widget/container/inputcontainer")
     local MovableContainer  = require("ui/widget/container/movablecontainer")
     local VerticalGroup     = require("ui/widget/verticalgroup")
     local HorizontalGroup   = require("ui/widget/horizontalgroup")
     local TitleBar          = require("ui/widget/titlebar")
-    local ButtonTable       = require("ui/widget/buttontable")
-    local Button            = require("ui/widget/button")
     local InputDialog       = require("ui/widget/inputdialog")
     local GestureRange      = require("ui/gesturerange")
     local Blitbuffer        = require("ffi/blitbuffer")
@@ -2397,21 +2393,6 @@ function Editor:_pickGroupDisplay(draft, on_change, chrome)
     end, function() if chrome and chrome.show then chrome.show() end end)
 end
 
--- _coverTextRow(draft, on_change, close, reshow, bw) -> Shelf style's
--- "Cover captions: Title" button, opening its picker (_pickCoverText).
--- `close` takes Shelf style down, `reshow` brings it back.
-function Editor:_coverTextRow(draft, on_change, close, reshow, bw)
-    return {{
-        text_func = function()
-            return T(_("Cover captions: %1"), Editor._coverTextLabel(draft, draft.cover_text))
-        end,
-        callback = function()
-            close()
-            Editor:_pickCoverText(draft, on_change, reshow, bw)
-        end,
-    }}
-end
-
 -- The choices, laid out as a grid rather than a column of one per row (on
 -- the PW5 the column was seven rows for one question, maintainer
 -- 2026-10-10): what it follows and None, the line's contents, then Custom.
@@ -3502,19 +3483,6 @@ function Editor:_openSort(draft, on_change, on_arranged, on_back)
     }
     return d
 end
--- _pickIcon -- opens the bundled icons library (categorised glyph grid) for
--- the start-menu icon slot. Selection writes the chosen value into draft.icon.
--- Dynamic %tokens are excluded: the start-menu icon slot does not expand them.
--- SVG icons are enabled because the start-menu renderer turns [icon=NAME]
--- values into IconWidget images.
-function Editor:_pickIcon(draft, on_close)
-    local IconsLibrary = require("lib/bookshelf_icons_library")
-    IconsLibrary:show(function(value)
-        draft.icon = value and value ~= "" and value or nil
-        on_close()
-    end, { dynamic = false, svg = true })
-end
-
 -- Exposed for tests/_test_chip_editor.lua (config tables + the pure
 -- defaults-applier). Not referenced at runtime.
 Editor._test = {

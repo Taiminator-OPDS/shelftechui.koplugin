@@ -29,31 +29,6 @@ function M.count(fp)
     return n
 end
 
--- parentUI() -> the UI the browser hangs off: the file manager, or, when
--- the shelf is up over a book still open in the reader (no file manager
--- then), the reader -- KOReader opens the browser from both. nil with
--- neither, and the callers do nothing rather than hand it a nil parent.
-function M.parentUI()
-    local ok_fm, FileManager = pcall(require, "apps/filemanager/filemanager")
-    if ok_fm and FileManager and FileManager.instance then return FileManager.instance end
-    local ok_r, ReaderUI = package.loaded["apps/reader/readerui"] ~= nil, package.loaded["apps/reader/readerui"]
-    if ok_r and ReaderUI and ReaderUI.instance then return ReaderUI.instance end
-    return nil
-end
-
--- showBrowser(fp) -> KOReader's BookmarkBrowser, open on this book, or nil.
--- The files list is a SET keyed by path: getBookList iterates
--- `for file in pairs(files)` and uses the key.
-function M.showBrowser(fp)
-    if type(fp) ~= "string" then return nil end
-    local ok_bb, BookmarkBrowser = pcall(require, "ui/widget/bookmarkbrowser")
-    if not (ok_bb and BookmarkBrowser) then return nil end
-    local parent_ui = M.parentUI()
-    if not parent_ui then return nil end
-    BookmarkBrowser:show({ [fp] = true }, parent_ui)
-    return BookmarkBrowser
-end
-
 -- ─── The book modal's Highlights tab ───────────────────────────────────────
 -- Our own list rather than the bookmark browser's: that one is a paged Menu
 -- whose page footer can't be turned off and which ignores the modal's font

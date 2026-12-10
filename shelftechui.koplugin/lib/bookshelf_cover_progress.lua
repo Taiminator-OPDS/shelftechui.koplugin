@@ -836,7 +836,6 @@ local _raw_cache, _raw_gen, _raw_night
 --
 -- Which is the whole rule: read the wanted look's colours, then invert the
 -- palette if and only if look and inverting disagree.
-M.THEME_SETTING = "shelf_theme"   -- "auto" (default) | "dark" | "light"
 
 -- theme() -> want_dark, inverting
 function M.theme()
@@ -856,20 +855,9 @@ function M.theme()
     -- setting instead painted day colours behind a picture pre-inverted for
     -- night, which reads as day and night swapped over (issue 426). The
     -- setting stays as the fallback for anything with no screen to read.
+    -- The look follows the device (ShelfTechUI's themes style the rest).
     local inverting = require("lib/bookshelf_night_mode_sync").active(Screen)
-    -- The shelf on screen may wear its own theme (bookshelf_theme_pack).
-    local ok_t, TP = pcall(require, "lib/bookshelf_theme_pack")
-    local want = (ok_t and TP and TP.shelfLook) and TP.shelfLook()
-                 or BookshelfSettings.read(M.THEME_SETTING)
-    local dark
-    if want == "dark" then
-        dark = true
-    elseif want == "light" then
-        dark = false
-    else
-        dark = inverting        -- auto: follow the device
-    end
-    return dark, inverting
+    return inverting, inverting
 end
 
 -- True when the palette this look wants is stored for the other one.
@@ -879,16 +867,9 @@ local function _modeSuffix()
     return dark and "_night" or ""
 end
 
--- _partRead(key): a colour as the shelf on screen paints it, which the
--- colour rows also show and edit: the defaults on an unedited Plain, the
--- reader's edit to the theme on screen, else its own (a pack's
--- colours.json), else the reader's own (bookshelf_theme_pack.colour, the
--- one resolver, memoised per settings generation).
-local function _partRead(key)
-    local ok, TP = pcall(require, "lib/bookshelf_theme_pack")
-    if ok and TP and TP.colour then return TP.colour(key) end
-    return BookshelfSettings.read(key)
-end
+-- _partRead(key): a picked colour. Bookshelf's colour packs and pickers
+-- went in 1.3.1 (ShelfTechUI's themes style the shelf), so: the defaults.
+local function _partRead() return nil end
 
 -- _readModeColor(base_key, default_day, default_night, suffix): what the
 -- shelf PAINTS for a colour, and what its row shows and edits: one resolver
@@ -952,15 +933,6 @@ function M.panelInk()
     local ok, colors = pcall(M.resolvedColors)
     if not (ok and colors and type(colors.panel_tint) ~= "nil") then return nil end
     return autoInk(colors.panel_tint)
-end
-
--- panelColourSet() -> does the theme on screen give the panels a colour of
--- their own (Colors > Panel color, or a pack's "panel")? Such a panel is
--- drawn on a plain page too: its ink (panelInk) is chosen for it, and with
--- no panel under it a pack's cream text sat on white paper (Autumn on a
--- PW5, maintainer, 2026-10-28).
-function M.panelColourSet()
-    return type(_partRead("panel_color" .. _modeSuffix())) ~= "nil"
 end
 
 function M.resolvedColors()
@@ -1127,7 +1099,7 @@ end
 -- in night mode they painted the day colour for an inverting frame and it
 -- displayed as its opposite.
 function M.pickedBarColors()
-    -- Plain paints the defaults: nothing picked (TP.colour reads nil).
+    -- Plain paints the defaults: nothing picked (_partRead reads nil).
     local suffix = _modeSuffix()
     local picked_fill  = _partRead("progress_fill" .. suffix)
     local picked_track = _partRead("progress_track" .. suffix)
@@ -1137,75 +1109,6 @@ function M.pickedBarColors()
         fill = (type(picked_fill) ~= "nil") and colors.fill or nil,
         bg   = (type(picked_track) ~= "nil") and colors.track or nil,
     }
-end
-
--- Returns the raw setting values (storage shape, not Blitbuffer). For
--- the settings menu's "currently set to..." label rendering. Folder
--- colors return the raw value or nil (no static default) so the menu's
--- valueLabel helper can show "default" when unset. Memoised on the same
--- generation counter as resolvedColors().
-function M.rawColors()
-    local gen      = BookshelfSettings.generation()
-    local is_night = require("lib/bookshelf_night_mode_sync").active(Screen)
-    -- The slot the colour menu edits (Colors for: Light | Dark), which is
-    -- part of the key: switching it changes nothing else.
-    local sfx = M.editSuffix()
-    is_night = tostring(is_night) .. sfx
-    if _raw_cache and _raw_gen == gen and _raw_night == is_night then
-        return _raw_cache
-    end
-    -- The slot the colour menu edits.
-    local function _readOwnColor(k, d, n) return _readModeColor(k, d, n, sfx) end
-    _raw_cache = {
-        fill              = _readOwnColor("progress_fill",  DEFAULT_FILL, NIGHT_DEFAULT_FILL),
-        track             = _readOwnColor("progress_track", DEFAULT_TRACK, NIGHT_DEFAULT_TRACK),
-        bookmark          = _readOwnColor("bookmark_color", DEFAULT_BOOKMARK, NIGHT_DEFAULT_BOOKMARK),
-        complete_bookmark = _readOwnColor("complete_bookmark_color",
-                                            DEFAULT_COMPLETE_BOOKMARK,
-                                            NIGHT_DEFAULT_COMPLETE_BOOKMARK),
-        favorite_star     = _readOwnColor("favorite_star_color",
-                                            DEFAULT_FAVORITE_STAR,
-                                            NIGHT_DEFAULT_FAVORITE_STAR),
-        favorite_heart    = _readOwnColor("favorite_heart_color",
-                                            DEFAULT_FAVORITE_HEART,
-                                            NIGHT_DEFAULT_FAVORITE_HEART),
-        badge_fg          = _readOwnColor("badge_fg", DEFAULT_BADGE_FG, NIGHT_DEFAULT_BADGE_FG),
-        badge_bg          = _readOwnColor("badge_bg", DEFAULT_BADGE_BG, NIGHT_DEFAULT_BADGE_BG),
-        chrome_bg         = _readOwnColor("chrome_bg", DEFAULT_CHROME_BG, NIGHT_DEFAULT_CHROME_BG),
-        module_bg         = _readOwnColor("module_bg", DEFAULT_MODULE_BG, NIGHT_DEFAULT_MODULE_BG),
-        ink               = _readOwnColor("ink_color", DEFAULT_INK, NIGHT_DEFAULT_INK),
-        plank             = _readOwnColor("spine_plank_color", DEFAULT_PLANK, NIGHT_DEFAULT_PLANK),
-        border            = _readOwnColor("border_color", DEFAULT_BORDER, NIGHT_DEFAULT_BORDER),
-        -- NO night defaults here, deliberately, unlike the resolved colours
-        -- above. rawColors() is what the settings menu reads to label a row,
-        -- and a value the reader has not set must read as "default" rather
-        -- than as a percentage they never chose.
-        folder_bg         = _readOwnColor("folder_overlay_bg", nil),
-        folder_fg         = _readOwnColor("folder_overlay_fg", nil),
-        module_border     = _readOwnColor("module_border", nil),
-        -- Panel color / Panel text: unset means the theme's own (and Auto).
-        panel_color       = _readOwnColor("panel_color", nil),
-        panel_ink         = _readOwnColor("panel_ink", nil),
-        -- Selected chip (#294). Unset = the chip bar inverts as before, so no
-        -- default here: nil is meaningful ("use the fast invert path").
-        -- bookshelf_chip_bar reads the same keys directly when it paints; these
-        -- entries exist so the settings menu's valueLabel/pickColor helpers can
-        -- show and edit them like every other colour.
-        chip_selected_bg  = _readOwnColor("chip_selected_bg", nil),
-        chip_selected_fg  = _readOwnColor("chip_selected_fg", nil),
-        fill_default              = DEFAULT_FILL,
-        track_default             = DEFAULT_TRACK,
-        bookmark_default          = DEFAULT_BOOKMARK,
-        complete_bookmark_default = DEFAULT_COMPLETE_BOOKMARK,
-        favorite_star_default     = DEFAULT_FAVORITE_STAR,
-        favorite_heart_default    = DEFAULT_FAVORITE_HEART,
-        badge_fg_default          = DEFAULT_BADGE_FG,
-        badge_bg_default          = DEFAULT_BADGE_BG,
-        border_default            = DEFAULT_BORDER,
-    }
-    _raw_gen   = gen
-    _raw_night = is_night
-    return _raw_cache
 end
 
 -- Exposed for the settings menu's pickColor helper so it writes the
@@ -1221,11 +1124,4 @@ end
 -- paints (maintainer, 2026-10-07). The menu sets it back to nil each time it
 -- opens.
 M._edit_slot = nil
-function M.setEditSlot(slot) M._edit_slot = slot end
-function M.editSuffix()
-    if M._edit_slot == "dark" then return "_night" end
-    if M._edit_slot == "light" then return "" end
-    return _modeSuffix()
-end
-
 return M

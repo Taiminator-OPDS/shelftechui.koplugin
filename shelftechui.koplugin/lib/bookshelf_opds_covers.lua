@@ -29,7 +29,6 @@ local function coverUrl(rec)
 end
 
 function M.cacheDir()
-    local DataStorage = require("datastorage")
     return require("lib/bookshelf_paths").cacheFile("covers/opds")
 end
 

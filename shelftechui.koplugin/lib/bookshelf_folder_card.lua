@@ -21,8 +21,6 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local TextBoxWidget  = require("ui/widget/textboxwidget")
 local Widget         = require("ui/widget/widget")
 local Geom           = require("ui/geometry")
-local Size           = require("ui/size")
-local Font           = require("ui/font")
 local BFont          = require("lib/bookshelf_fonts")
 local Blitbuffer     = require("ffi/blitbuffer")
 local Screen         = require("device").screen
@@ -428,13 +426,5 @@ end
 -- Exposed for callers that need to align other elements (e.g., a count
 -- badge) with the slot's shadow allocation.
 FolderCard.SHADOW_OFFSET = SHADOW_OFFSET
-
--- fillColor() -> the card's fill as it is SHOWN now (theme override, or the
--- manilla / grey default, pre-inverted in night mode): what an author photo's
--- frame is painted in (bookshelf_series_stack), so frame and card match.
-function FolderCard.fillColor()
-    local fill = _cardColors()
-    return fill
-end
 
 return FolderCard

@@ -72,39 +72,6 @@ local DEFAULT_HEX = {
     module_border    = "#000000",
 }
 
-function Color.defaultHexFor(field) return DEFAULT_HEX[field] end
-
--- Is this hex string a real color (r != g or g != b), as opposed to a
--- neutral that would collapse to {grey=N}? Returns false on malformed input.
--- Used by hasColor() to avoid false-positives when a line contains
--- [c=#222]…[/c] — syntactically hex but visually pure grey.
-function Color.isColorHex(hex)
-    local norm = Color.normaliseHex(hex)
-    if not norm then return false end
-    local r = tonumber(norm:sub(2, 3), 16)
-    local g = tonumber(norm:sub(4, 5), 16)
-    local b = tonumber(norm:sub(6, 7), 16)
-    return not (r == g and g == b)
-end
-
--- Return a normalised storage-shape table for a hex value: {grey=N} when
--- the hex collapses to a neutral (r==g==b), otherwise {hex="#RRGGBB"}.
--- Returns nil if the hex is malformed. Keeps presets clean on cross-device
--- transfer: a user on a color device picking #404040 from the palette
--- stores it as {grey=0x40}, so the preset isn't flagged as "uses color"
--- by hasColor — same visual result on every device.
-function Color.toStorageShape(hex)
-    local norm = Color.normaliseHex(hex)
-    if not norm then return nil end
-    local r = tonumber(norm:sub(2, 3), 16)
-    local g = tonumber(norm:sub(4, 5), 16)
-    local b = tonumber(norm:sub(6, 7), 16)
-    if r == g and g == b then
-        return { grey = r }
-    end
-    return { hex = norm }
-end
-
 -- Accepts "#RGB", "#RRGGBB", or the same forms without the leading #.
 -- Returns the canonical "#RRGGBB" upper-cased form, or nil if malformed.
 -- CSS-short form expands per the usual rule: "#F0A" → "#FF00AA".

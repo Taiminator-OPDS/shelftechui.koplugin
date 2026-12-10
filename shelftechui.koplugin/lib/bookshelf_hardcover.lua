@@ -1633,11 +1633,6 @@ local function _getUserId(Api, settings)
     return tonumber(user_id) or user_id
 end
 
-local function _normaliseUserName(user)
-    if type(user) ~= "table" then return nil end
-    return user.name or user.username
-end
-
 -- The cover URL off a Hardcover row, with the cached_image's pixel dimensions
 -- when present (the JSON object carries { url, width, height }). Used to compare
 -- against the embedded cover's resolution when auto-deciding "Use Hardcover

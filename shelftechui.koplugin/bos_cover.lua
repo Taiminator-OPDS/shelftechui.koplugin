@@ -11,7 +11,6 @@ Sources, in order: Bookshelf's own scaled cover cache, Bookshelf's repository
 (KOReader's book info database), the open document's first page.
 --]]
 
-local Blitbuffer = require("ffi/blitbuffer")
 local logger = require("logger")
 
 local M = {}
@@ -119,7 +118,6 @@ function M.paint(bb, filepath, x, y, w, h, opts)
     Look.stripes(bb, x + line + 2, y + line + 2, w - 2 * line - 4, math.floor(h * 0.3))
     if opts.title and w > 40 then
         local TextBoxWidget = require("ui/widget/textboxwidget")
-        local Font = require("ui/font")
         local tb = TextBoxWidget:new{ text = opts.title, width = w - 2 * line - 8,
             face = require("bos_look").serif(math.max(7, math.floor(w / 8)), true),
             alignment = "center", height = math.floor(h * 0.6), height_overflow_show_ellipsis = true }

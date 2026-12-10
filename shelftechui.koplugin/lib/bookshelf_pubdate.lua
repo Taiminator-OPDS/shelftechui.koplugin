@@ -166,12 +166,6 @@ function M.fromPdfInfo(meta)
     return M.parseDate(meta.creationDate)
 end
 
--- Big-endian unsigned integers out of a byte string, 0-based offsets.
-local function u16(s, o)
-    local a, b = s:byte(o + 1, o + 2)
-    if not b then return nil end
-    return a * 256 + b
-end
 local function u32(s, o)
     local a, b, c, d = s:byte(o + 1, o + 4)
     if not d then return nil end

@@ -11,7 +11,6 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local LibraryModal = require("lib/bookshelf_library_modal")
 local Notification = require("ui/widget/notification")
-local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
@@ -235,16 +234,6 @@ local function currentItemList(state)
         return getAllNerdFontCells()
     end
     return projectCuratedItems(state.active_chip)
-end
-
--- Test/seam wrapper around the file-local currentItemList. allow_svg gates the
--- SVG-folder cells the same way :show does via opts.svg.
-function IconsLibrary._itemList(active_chip, search_query, allow_svg)
-    return currentItemList({
-        active_chip  = active_chip,
-        search_query = search_query,
-        allow_svg    = allow_svg and true or false,
-    })
 end
 
 -- Scan KOReader's standard user icons dir (koreader/icons/) for user-supplied

@@ -122,12 +122,6 @@ function M.close()
     _open_failed = nil
 end
 
--- Drop the session memo. Tests use it to force a read off disk; nothing in
--- the app needs it, since the memo and the database never disagree.
-function M.forgetMemo()
-    _memo, _dirty = {}, {}
-end
-
 -- A store that will not open must degrade to "we know nothing", never to an
 -- error reaching the shelf: this plugin has already been bitten by a poisoned
 -- SQLite handle taking an unrelated feature down for a whole session.

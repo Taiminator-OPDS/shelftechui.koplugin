@@ -149,11 +149,6 @@ local function _installInputStamp()
     end
 end
 
--- Exposed for tests and for any host that wants to stamp explicitly.
-function Park.noteInput()
-    _last_input = _gettime()
-end
-
 -- idleSeconds() -> seconds since the last touch or key the stamp saw. Installs
 -- the stamp on first use and starts the clock then, so a shelf that has just
 -- come up counts as active rather than idle since boot. The file poll reads

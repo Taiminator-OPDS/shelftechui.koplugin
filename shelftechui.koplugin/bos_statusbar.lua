@@ -49,7 +49,6 @@ function StatusBar:init()
     self.pad = S(12)
     self.glyph_pt = UI.ptForPx(self.chip_h * 0.48)
     -- retro: monospaced capitals, square chips with a hard shadow
-    local Font = require("ui/font")
     self.shadow = S(3)
     self.f_text, self.text_bold = require("bos_look").mono(15), true
     self.f_label, self.label_bold = require("bos_look").mono(12), true

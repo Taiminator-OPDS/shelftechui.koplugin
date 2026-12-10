@@ -102,29 +102,6 @@ function StatusLine.resolve(raw)
     return out
 end
 
---- Pull the status region straight out of a settings object, resolved.
---- `settings` is injected so this file needs no KOReader global; callers pass
---- G_reader_settings.
----
---- The second return means "the user has CUSTOMISED the status line", not
---- "bookshelf is installed" - there is no reliable signal for the latter,
---- since bookshelf writes this key only when a region is edited. It is for
---- wording a menu subtitle, never for deciding whether to render: the mirror
---- renders from the defaults either way, because that is what bookshelf itself
---- puts on screen when the key is absent.
---- @param settings table|nil  a G_reader_settings-shaped object
---- @return table resolved, boolean customised
-function StatusLine.fromSettings(settings)
-    local raw
-    if settings and settings.readSetting then
-        local ok, v = pcall(function()
-            return settings:readSetting(StatusLine.SETTINGS_KEY)
-        end)
-        if ok and type(v) == "table" then raw = v[StatusLine.REGION_KEY] end
-    end
-    return StatusLine.resolve(raw), raw ~= nil
-end
-
 --- How much vertical space bookshelf's in-reader status line is occupying,
 --- measured from the top of the screen and including its inset. Published by
 --- bookshelf when it paints, read by bookends so it can move its own top row
@@ -135,22 +112,6 @@ end
 --- Bookends' only job is to get out of the way, which is why the contract
 --- between them is a single number.
 StatusLine.RESERVED_KEY = "bookshelf_reader_status_h"
-
---- The space bookshelf's in-reader strip is taking, or 0.
----
---- Gated on the switch as well as the number. Bookshelf writes the height when
---- it PAINTS, so it gets no chance to clear it if it is switched off, disabled
---- or uninstalled between sessions; reserving on the bare height left a
---- permanent gap at the top of the reader for a strip nobody draws. The switch
---- is the gate, the height is only the size.
-function StatusLine.reservedHeight(settings)
-    if not (settings and settings.readSetting) then return 0 end
-    if not StatusLine.showInReader(settings) then return 0 end
-    local ok, v = pcall(function()
-        return settings:readSetting(StatusLine.RESERVED_KEY)
-    end)
-    return (ok and tonumber(v)) or 0
-end
 
 --- Bookshelf insets its content by this much on each side, and the mirrored
 --- strip has to match or the two lines sit at visibly different x - measured

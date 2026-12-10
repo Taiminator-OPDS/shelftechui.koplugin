@@ -850,17 +850,6 @@ function Store:onSearchScreen()
     return self.from_search and #self.stack == 2 and v.kind == "results" and v.typed == true
 end
 
---- The storefront (the key beside the field on the search screen).
-function Store:toStorefront()
-    if self:keyboardUp() then
-        self.input:onCloseKeyboard()
-        self.input:unfocus()
-        self.is_always_active = nil
-    end
-    while #self.stack > 1 do self:pop(true) end
-    self:redraw("ui")
-end
-
 -- ---------------------------------------------------------------- data
 
 -- The filters every search is made with: Bookdrop's saved ones (which

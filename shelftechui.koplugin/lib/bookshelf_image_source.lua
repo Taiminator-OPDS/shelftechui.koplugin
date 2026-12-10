@@ -734,21 +734,6 @@ function ImageSource.invalidateCache()
     _resolve_gen  = -1
 end
 
--- Test seams (not used by production code, bar _bbCachePut -- see the note
--- above _bbPut): _bbCacheStats() reports current occupancy for tests and
--- diagnostics; _bbCacheReset() empties the bb cache between test cases.
-function ImageSource._bbCacheStats()
-    return { n = #_bb_order, bytes = _bb_bytes, budget = ImageSource.BB_BYTE_BUDGET,
-             max_entries = MAX_ENTRIES }
-end
-
-function ImageSource._bbCacheReset()
-    _bb_cache = {}
-    _bb_order = {}
-    _bb_sizes = {}
-    _bb_bytes = 0
-end
-
 ImageSource._bbCachePut = _bbPut
 
 return ImageSource

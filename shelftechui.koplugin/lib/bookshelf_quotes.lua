@@ -356,8 +356,6 @@ function Quotes._pickAt(pool, total, files, k)
     return nil
 end
 
-function Quotes._pool(budget) return buildPool(budget) end
-
 -- scanLibrary(fps, progress) -> books with highlights, highlights: count every
 -- book in fps (the whole library), past the per-pick budget. progress(i, n)
 -- is called between books; returning false stops the scan.
@@ -496,17 +494,6 @@ function Quotes.setSource(v)
     filtersChanged()
 end
 
--- skipBook(fp, title): the title is kept with it so the settings can list
--- what was left out by name (an older entry holds just true).
-function Quotes.skipBook(fp, title)
-    if type(fp) ~= "string" then return end
-    local Store = require("lib/bookshelf_settings_store")
-    local set = readSet(Quotes.SKIP_BOOKS_KEY)
-    set[fp] = (type(title) == "string" and title ~= "") and title or true
-    Store.save(Quotes.SKIP_BOOKS_KEY, set)
-    filtersChanged()
-end
-
 function Quotes.skippedBookCount()
     local n = 0
     for _fp in pairs(readSet(Quotes.SKIP_BOOKS_KEY)) do n = n + 1 end
@@ -526,10 +513,6 @@ function Quotes.skippedBooks()
     return out
 end
 
-function Quotes.isBookSkipped(fp)
-    return readSet(Quotes.SKIP_BOOKS_KEY)[fp] ~= nil
-end
-
 function Quotes.unskipBook(fp)
     local Store = require("lib/bookshelf_settings_store")
     local set = readSet(Quotes.SKIP_BOOKS_KEY)
@@ -537,12 +520,6 @@ function Quotes.unskipBook(fp)
     set[fp] = nil
     if next(set) then Store.save(Quotes.SKIP_BOOKS_KEY, set)
     else Store.delete(Quotes.SKIP_BOOKS_KEY) end
-    filtersChanged()
-end
-
-function Quotes.unskipAllBooks()
-    local Store = require("lib/bookshelf_settings_store")
-    Store.delete(Quotes.SKIP_BOOKS_KEY)
     filtersChanged()
 end
 

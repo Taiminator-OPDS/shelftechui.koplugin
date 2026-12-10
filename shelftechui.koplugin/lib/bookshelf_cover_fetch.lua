@@ -7,7 +7,6 @@
 -- (its SCHEMES table routes https through ssl.https), so both schemes work
 -- through the one require.
 
-local DataStorage = require("datastorage")
 local lfs         = require("libs/libkoreader-lfs")
 local logger      = require("logger")
 

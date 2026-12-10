@@ -231,24 +231,6 @@ local function _forwardToHost(host, event, self_widget)
     return (ok and consumed) and true or false
 end
 
-function GestureZones.forwardToFM(event, self_widget)
-    local fm = require("apps/filemanager/filemanager").instance
-    return _forwardToHost(fm, event, self_widget)
-end
-
--- forwardToReader(event, self_widget, rui) -> boolean
--- Hot parking: non-gesture Dispatcher actions (brightness, night mode, and
--- Bookshelf's own ToggleBookshelf) must reach the reader host while a
--- reader is parked beneath the shelf - UIManager:sendEvent only delivers
--- to the topmost widget. Same guards as the FM path: lifecycle events
--- never forwarded, broadcast-tagged events skipped (already delivered),
--- host onClose neutralised against incidental teardown (the #225
--- analogue - here it would close the parked BOOK), except for the
--- intentional onExit/onRestart teardown actions (#243 analogue).
-function GestureZones.forwardToReader(event, self_widget, rui)
-    return _forwardToHost(rui, event, self_widget)
-end
-
 -- The host KOReader is running under our view right now: FileManager, the
 -- reader parked beneath the shelf after a book was closed with instant close
 -- on (KOReader has no FileManager then), or the book being read, when the

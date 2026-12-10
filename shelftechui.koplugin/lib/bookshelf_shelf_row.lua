@@ -8,22 +8,18 @@
 -- Pattern reference: bookends_overlay_widget.lua lines 176–185 (MultiLineWidget).
 
 local CenterContainer = require("ui/widget/container/centercontainer")
-local FrameContainer  = require("ui/widget/container/framecontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan  = require("ui/widget/horizontalspan")
-local TextBoxWidget   = require("ui/widget/textboxwidget")
 local TextWidget      = require("lib/bookshelf_colour_text")
 local Widget          = require("ui/widget/widget")
 local GestureRange    = require("ui/gesturerange")
 local Geom            = require("ui/geometry")
 local Screen          = require("device").screen
 local Size            = require("ui/size")
-local Font            = require("ui/font")
 local BFont           = require("lib/bookshelf_fonts")
-local Blitbuffer      = require("ffi/blitbuffer")
 local SpineWidget     = require("lib/bookshelf_spine_widget")
 local SeriesStack     = require("lib/bookshelf_series_stack")
 local FolderStack     = require("lib/bookshelf_folder_stack")
@@ -237,39 +233,6 @@ function ShelfRow.new(opts)
     -- Over a picture that is the least legible thing on the screen -- the
     -- covers bring their own opaque card, the text brings nothing.
     --
-    -- Same construction as the spine shelf's section badge (rounded rect,
-    -- 5dp/2dp padding, 2dp radius) so the two read as one family, but filled
-    -- with panel_bg rather than the ribbon colour: this is chrome making text
-    -- legible, not a coloured label naming a section.
-    --
-    -- nil on a plain page, deliberately: there the text already sits on its
-    -- ground, and a plate would put a box around every title in the grid.
-    local PLATE_PAD_X = Space.px(5)
-    local PLATE_PAD_Y = Space.px(2)
-    local plate_fill, plate_wp, plate_strength
-    do
-        local ok_wp, Wallpaper = pcall(require, "lib/bookshelf_wallpaper")
-        plate_wp = ok_wp and Wallpaper or nil
-        -- A plate whenever the ground is painted: a picture, or a background
-        -- colour (the shelf tells Wallpaper about that ground before the rows
-        -- are built; the dark theme paints one too, and its plate is the page
-        -- colour and shows as nothing). Bare text on a coloured page loses
-        -- contrast, which is what the plate is for.
-        --
-        -- type(), not `~= nil`: the ground is a Blitbuffer colour, which is
-        -- cdata with an __eq metamethod, and LuaJIT calls that metamethod for
-        -- a comparison against nil too; it then indexes the nil operand and
-        -- the shelf dies on show.
-        local painted = ok_wp and ((Wallpaper.isShowing and Wallpaper.isShowing())
-                                   or (Wallpaper.ground and type(Wallpaper.ground()) ~= "nil"))
-        if painted then
-            local ok_cp, CoverProgress = pcall(require, "lib/bookshelf_cover_progress")
-            if ok_cp and CoverProgress and CoverProgress.resolvedColors then
-                local ok_c, colors = pcall(CoverProgress.resolvedColors)
-                if ok_c and colors then plate_fill = colors.panel_bg end
-            end
-        end
-    end
     -- Ink for the labels. TextWidget defaults to black, which has always been
     -- right: a night frame inverts it to white. Under the shelf's own dark
     -- theme nothing inverts, so black text on a dark plate is invisible --
@@ -281,67 +244,6 @@ function ShelfRow.new(opts)
             local ok_c, colors = pcall(CoverProgress.resolvedColors)
             if ok_c and colors then label_ink = colors.ink end
         end
-    end
-    -- Width the TEXT may take: the plate's padding has to come out of the
-    -- slot, or a full-width title pushes its plate past the slot edge and into
-    -- its neighbour.
-    local function plateTextWidth(w)
-        return plate_fill and math.max(8, w - 2 * PLATE_PAD_X) or w
-    end
-    -- How hard the plate tints, from the same "Panel shading" setting the top
-    -- panel and the footer use. It was an opaque fill, which read as a solid
-    -- box under every cover and ignored a reader who had turned the shading
-    -- down (or off) everywhere else. Same colour, same geometry, same rounding
-    -- -- painted as a scrim so the picture shows through it by as much as the
-    -- rest of the chrome does.
-    if plate_fill and plate_wp and plate_wp.shading then
-        -- The shading level itself (Wallpaper.shading), NOT
-        -- Wallpaper.scrimStrength(): that one also returns 0 for "transparent
-        -- buttons", which is a choice about the CHROME. A label under a cover
-        -- is one of the surfaces that has no legible alternative -- the same
-        -- reason the shelf planks, the list rows and the hero text are not
-        -- gated on it either. As the theme on screen sets it (part of the
-        -- theme since 2026-10-09), through the seam.
-        plate_strength = plate_wp.shading()
-        -- Shading turned off: no plate at all, which is what the setting
-        -- asks for. The label keeps its themed ink and sits on the ground,
-        -- exactly as it does on a plain page.
-        if type(plate_strength) == "number" and plate_strength <= 0 then
-            plate_fill = nil
-        end
-        -- The shelf's own panel runs behind the covers (the theme's
-        -- Wallpaper > Panel behind Covers shelves, issue 483): no plate on top.
-        if plate_wp.coversPanel and plate_wp.coversPanel() then
-            plate_fill = nil
-        end
-    end
-    local PLATE_RADIUS = Space.px(2)
-    local function plated(widget)
-        if not plate_fill then return widget end
-        local frame = FrameContainer:new{
-            -- No background: the fill below is a scrim, and a FrameContainer
-            -- that also filled would paint the colour twice -- opaque first,
-            -- tint on top -- and the shading setting would do nothing.
-            bordersize     = 0,
-            margin         = 0,
-            radius         = PLATE_RADIUS,
-            padding_top    = PLATE_PAD_Y,
-            padding_bottom = PLATE_PAD_Y,
-            padding_left   = PLATE_PAD_X,
-            padding_right  = PLATE_PAD_X,
-            widget,
-        }
-        if not (plate_wp and plate_wp.scrim) then return frame end
-        local inner_paint = frame.paintTo
-        frame.paintTo = function(slf, bb, x, y)
-            local ok_sz, sz = pcall(slf.getSize, slf)
-            if ok_sz and sz and sz.w and sz.h then
-                pcall(plate_wp.scrim, bb, x, y, sz.w, sz.h,
-                      plate_fill, plate_strength, PLATE_RADIUS)
-            end
-            return inner_paint(slf, bb, x, y)
-        end
-        return frame
     end
     -- Size, not Space: the gap has to clear the reading ribbon that hangs
     -- below a cover, and the ribbon grows with the DPI setting, so a capped
@@ -374,11 +276,6 @@ function ShelfRow.new(opts)
             group_face, group_bold = BFont:getFace("infofont", face_size, nil)
         end
         title_block_h = label_gap + math.floor(face_size * 1.3)
-        -- The plate is taller than the text it wraps, and title_block_h is
-        -- what the cover height is derived FROM (cover_h = slot_h - this), so
-        -- the padding has to be reserved here. Left out, every label in the
-        -- grid overflows its slot -- on the bottom row, over the footer.
-        if plate_fill then title_block_h = title_block_h + 2 * PLATE_PAD_Y end
     end
     -- Honour the "Author name formatting" setting so the expanded-shelf
     -- author label matches the form used on the hero, the long-press menu,
@@ -589,13 +486,13 @@ function ShelfRow.new(opts)
                 -- Single-line TextWidget for the same reason the book labels
                 -- use one: it ellipsises at max_width, where TextBoxWidget
                 -- would wrap to two lines and crowd the grid.
-                stack[#stack + 1] = plated(TextWidget:new{
+                stack[#stack + 1] = TextWidget:new{
                     text      = group_name,
                     face      = is_group_text and group_face or title_face,
                     bold      = is_group_text and group_bold or title_bold,
                     fgcolor   = label_ink,
-                    max_width = plateTextWidth(slot_w),
-                })
+                    max_width = slot_w,
+                }
             else
                 stack[#stack + 1] = VerticalSpan:new{ width = title_block_h }
             end
@@ -951,32 +848,19 @@ function ShelfRow.new(opts)
                     -- TextWidget (single-line) auto-truncates with ellipsis at
                     -- max_width — exactly what we want here. TextBoxWidget would
                     -- wrap to two lines for longer titles which crowds the grid.
-                    local title_widget = plated(TextWidget:new{
+                    local title_widget = TextWidget:new{
                         text      = title_text,
                         face      = title_face,
                         bold      = title_bold,
                         fgcolor   = label_ink,
-                        max_width = plateTextWidth(slot_w),
-                    })
+                        max_width = slot_w,
+                    }
                     stack[#stack + 1] = VerticalSpan:new{ width = label_gap }
                     stack[#stack + 1] = title_widget
                 else
                     stack[#stack + 1] = VerticalSpan:new{ width = title_block_h }
                 end
                 local slot = InputContainer:new{ dimen = slot_dimen, stack }
-                -- The ribbon and the tick hang half their height below the
-                -- cover, into the label strip. The label used to be bare text
-                -- and the dangle showed through it; a filled plate is painted
-                -- after the cover and cropped the glyphs. The plate stays where
-                -- it is and the glyphs go back on top of it, the overlap the
-                -- maintainer chose ("the dangle can appear over the plate").
-                if plate_fill and title_text ~= "" then
-                    local base_paint = slot.paintTo
-                    slot.paintTo = function(s, bb, x, y)
-                        base_paint(s, bb, x, y)
-                        SpineWidget.repaintOverhangGlyphs(spine, bb)
-                    end
-                end
                 slot.ges_events = {
                     Tap  = { GestureRange:new{ ges = "tap",  range = slot_dimen } },
                     Hold = { GestureRange:new{ ges = "hold", range = slot_dimen } },

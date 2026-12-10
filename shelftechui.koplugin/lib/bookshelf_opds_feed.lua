@@ -1097,8 +1097,6 @@ function M._clock()
     return os.time()
 end
 
-function M.clearPacing() _pace = {} end
-
 -- originOf returns scheme, host and port as THREE values -- assigning it to
 -- one local keeps the SCHEME, so every http catalog on the device would have
 -- shared a single "http" bucket and one server's refusal would have slowed

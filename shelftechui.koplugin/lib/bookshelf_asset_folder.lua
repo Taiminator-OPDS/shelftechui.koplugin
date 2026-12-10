@@ -55,12 +55,4 @@ function AssetFolder.scan(fs, dir, exts)
     return names, tostring(mtime) .. "|" .. table.concat(names, "\0")
 end
 
--- extsFromList({"png","jpg"}) -> { png = true, jpg = true }
--- Convenience so callers can declare their formats as a readable list.
-function AssetFolder.extsFromList(list)
-    local set = {}
-    for _i = 1, #(list or {}) do set[tostring(list[_i]):lower()] = true end
-    return set
-end
-
 return AssetFolder

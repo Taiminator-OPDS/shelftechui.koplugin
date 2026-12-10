@@ -23,7 +23,6 @@ books by series.
 
 local Device = require("device")
 local Geom = require("ui/geometry")
-local UIManager = require("ui/uimanager")
 local T = require("ffi/util").template
 local _ = require("gettext")
 

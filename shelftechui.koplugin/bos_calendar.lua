@@ -13,8 +13,6 @@ Only the look changes: the Statistics plugin builds and runs the calendar.
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
-local Font = require("ui/font")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local logger = require("logger")
 
 local UI = require("bos_ui")

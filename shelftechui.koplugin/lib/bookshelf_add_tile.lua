@@ -4,11 +4,7 @@
 -- drawing -- with none of the placeholder cover's chrome (no paper card,
 -- no divider motif, no shadow; maintainer, 2026-10-05).
 --
--- Transparent, with the panel shading behind it when the ground is painted
--- (a wallpaper or a background colour): the same tint, colour and setting
--- as the label plates under covers, so the label stays legible and the
--- outline reads as part of the shelf's chrome. Ink is the theme's, so it
--- holds up on the dark theme too.
+-- Transparent, in the theme's ink.
 --
 -- It takes the same slot a card would, and in the cover grid keeps the
 -- shadow's reservation (as a flat card does) so its outline lines up with
@@ -18,8 +14,7 @@ local Device         = require("device")
 local Geom           = require("ui/geometry")
 local GestureRange   = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
--- Composites over the shading: a plain TextBoxWidget paints a white block.
-local TextBoxWidget  = require("lib/bookshelf_transparent_text")
+local TextBoxWidget  = require("ui/widget/textboxwidget")
 local Screen         = Device.screen
 
 local AddTile = InputContainer:extend{
@@ -31,11 +26,7 @@ local AddTile = InputContainer:extend{
     on_hold        = nil,
     is_selected    = false,  -- pressed / D-pad focus: a heavier outline
     reserve_shadow = true,   -- keep a card's shadow strip free (cover grid)
-    -- On a list, which draws its own panel under its rows: no shading of its
-    -- own, and the rows' ink (the panel's). Its own fill there was the page's
-    -- light paper, with black ink, on a dark panel (maintainer, PW5).
-    ink            = nil,
-    no_fill        = false,
+    ink            = nil,    -- the rows' ink on a list
 }
 
 -- dashes(len, dash, gap) -> list of { offset, length } covering [0, len):
@@ -60,31 +51,14 @@ function AddTile.dashes(len, dash, gap)
     return out
 end
 
--- shading() -> fill colour or nil, strength, ink colour or nil: the label
--- plates' rule (bookshelf_shelf_row): a tint only over a painted ground and
--- only while Panel shading is above zero.
-function AddTile.shading()
-    local fill, strength, ink
-    pcall(function()
-        local CP = require("lib/bookshelf_cover_progress")
-        local colors = CP.resolvedColors and CP.resolvedColors()
-        ink = colors and colors.ink or nil
-        local Wallpaper = require("lib/bookshelf_wallpaper")
-        local painted = (Wallpaper.isShowing and Wallpaper.isShowing())
-            or (Wallpaper.ground and type(Wallpaper.ground()) ~= "nil")
-        if not painted then return end
-        -- The theme on screen's Panel shading (Wallpaper.shading, the seam).
-        local v = Wallpaper.shading()
-        if v > 0 and colors then fill, strength = colors.panel_bg, v end
-    end)
-    return fill, strength, ink
-end
-
 function AddTile:init()
     self.dimen = Geom:new{ w = self.width, h = self.height }
-    self._fill, self._strength, self._ink = AddTile.shading()
-    if self.no_fill then self._fill = nil end
-    if type(self.ink) ~= "nil" then self._ink = self.ink end
+    self._ink = self.ink
+    if type(self._ink) == "nil" then
+        pcall(function()
+            self._ink = require("lib/bookshelf_cover_progress").resolvedColors().ink
+        end)
+    end
     local reserve = self.reserve_shadow
         and require("lib/bookshelf_spine_widget").SHADOW_OFFSET or 0
     self._card_w = math.max(1, self.width - reserve)
@@ -118,12 +92,6 @@ function AddTile:getSize() return self.dimen end
 function AddTile:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local w, h = self._card_w, self._card_h
-    if self._fill then
-        pcall(function()
-            require("lib/bookshelf_wallpaper").scrim(bb, x, y, w, h,
-                self._fill, self._strength, 0)
-        end)
-    end
     local t = self.is_selected and Screen:scaleBySize(3) or math.max(1, Screen:scaleBySize(1.5))
     local dash, gap = Screen:scaleBySize(9), Screen:scaleBySize(6)
     local ink = self._ink or Blitbuffer.COLOR_DARK_GRAY
