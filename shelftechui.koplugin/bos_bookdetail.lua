@@ -37,6 +37,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
 local Screen = require("device").screen
 local _ = require("gettext")
+local T = require("ffi/util").template
 local logger = require("logger")
 
 local Look = require("bos_look")
@@ -273,116 +274,204 @@ local function plain(html)
     return (t:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
---- A book that isn't on the device, in a card in the middle of the screen,
---- like every other window here. spec:
----   book   { title, author, cover_path }
+--- Every book's window: a card in the middle of the screen, like every
+--- other window here. The cover and what the book is (title, author, facts,
+--- your stars) at the top, its description starting beside the cover under
+--- the title and running on below it, a page at a time; one row of keys at
+--- the foot: the main one, a few small ones, ⋯ for the rest. spec:
+---   book   { title, author, cover_path | filepath }
 ---   line   what it is, under the author (where it's from, its year…)
+---   stars  { rating, on_rate(n) }: your stars, tap to rate (optional)
 ---   tabs   { { id = "description" | "reviews" | "quotes", label, html } … }
----   pills  { { label, on_tap, on_hold, dim } … }: the first, the main key,
----          across the card; the rest two to a row (a long label is cut
----          short with …, never past the card)
----   on_close
---- Returns a handle: :set{ book, line, tabs, pills } changes what shows,
---- :close() closes it.
+---   pills  { { label, on_tap, on_hold, dim, glyph } … }: the first is the
+---          main key; one with a glyph (or a short label) a small key beside
+---          it; the rest under ⋯
+---   caption, on_close
+--- Returns a handle: :set{ book, line, stars, tabs, pills } changes what
+--- shows, :close() closes it.
 function M.window(spec)
     local Page = require("bos_page")
     local TextBoxWidget = require("ui/widget/textboxwidget")
     local h = { spec = spec, tab = 1, pg = 1 }
     local function tabs() return h.spec.tabs or {} end
+    local function box(text, w, ht, face)
+        return TextBoxWidget:new{ text = text, face = face or Page.serif(14), width = w,
+            height = ht, fgcolor = Look.INK, line_height = 0.25 }
+    end
     local page
+    local tall = math.floor(Screen:getHeight() * 0.86)
     page = Page:new{
         caption = spec.caption or _("Book"),
-        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.9) },
+        card = { w = Screen:getWidth(), h = tall },
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
             local sp = h.spec
             local b = sp.book or {}
-            -- the cover, the title, who wrote it, what it is
-            local cw = math.min(S(130), math.floor(w * 0.3))
+            local top = y
+            -- the cover
+            local cw = math.min(S(120), math.floor(w * 0.3))
             local ch = math.floor(cw * 1.5)
-            Look.box(bb, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, fill = Look.PAPER })
-            local okI, img = pcall(function()
-                return b.cover_path and require("ui/renderimage"):renderImageFile(b.cover_path, false, cw - 2 * Look.LINE, ch - 2 * Look.LINE)
-            end)
-            if okI and img then
-                bb:blitFrom(img, x + math.floor((cw - img:getWidth()) / 2), y + math.floor((ch - img:getHeight()) / 2),
-                    0, 0, img:getWidth(), img:getHeight())
-                img:free()
+            if b.filepath then
+                pcall(function() require("bos_cover").paint(bb, b.filepath, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, title = b.title }) end)
             else
-                Page.wrap(bb, b.title or "", Page.serif(12, true), x + S(10), y + S(12), cw - S(20), 6, S(18))
+                Look.box(bb, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, fill = Look.PAPER })
+                local okI, img = pcall(function()
+                    return b.cover_path and require("ui/renderimage"):renderImageFile(b.cover_path, false, cw - 2 * Look.LINE, ch - 2 * Look.LINE)
+                end)
+                if okI and img then
+                    bb:blitFrom(img, x + math.floor((cw - img:getWidth()) / 2), y + math.floor((ch - img:getHeight()) / 2),
+                        0, 0, img:getWidth(), img:getHeight())
+                    img:free()
+                else
+                    Page.wrap(bb, b.title or "", Page.serif(12, true), x + S(10), y + S(12), cw - S(20), 6, S(18))
+                end
             end
+            -- beside it: the title, who wrote it, what it is, your stars
             local tx, tw = x + cw + S(18), w - cw - S(18)
             local ty = y
-            ty = ty + Page.wrap(bb, b.title or "", Page.serif(19, true), tx, ty, tw, 3, S(27)) + S(4)
+            ty = ty + Page.wrap(bb, b.title or "", Page.serif(18, true), tx, ty, tw, 3, S(26)) + S(2)
             if b.author and b.author ~= "" then
-                ty = ty + Page.wrap(bb, b.author, Page.serif(15), tx, ty, tw, 2, S(22)) + S(8)
+                ty = ty + Page.wrap(bb, b.author, Page.serif(14), tx, ty, tw, 2, S(21)) + S(6)
             end
             if sp.line and sp.line ~= "" then
-                ty = ty + Page.wrap(bb, sp.line, Look.mono(10), tx, ty, tw, 4, S(17), Look.GRAY)
+                ty = ty + Page.wrap(bb, sp.line, Look.mono(10), tx, ty, tw, 2, S(17), Look.GRAY) + S(4)
             end
-            y = math.max(y + ch + Look.SHADOW_SMALL, ty) + S(18)
-            -- the keys
-            local pills = sp.pills or {}
-            local gap = S(10)
-            local function key(p, kx, ky, kw, kh, main)
-                local on = main and not p.dim
-                Look.button(bb, kx, ky, kw - Look.SHADOW_SMALL, kh, p.label,
-                    { size = main and 13 or 12, on = on, enabled = not (p.dim and not p.on_tap), keep_case = true })
-                if p.on_tap or p.on_hold then
-                    self:hit(Geom:new{ x = kx, y = ky, w = kw, h = kh }, function() if p.on_tap then p.on_tap() end end,
-                        p.on_hold and function() p.on_hold() end or nil)
+            if sp.stars then
+                local rects = Page.stars(bb, tx, ty + S(2), S(24), sp.stars.rating)
+                for i, rr in ipairs(rects or {}) do
+                    self:hit(rr, function(p)
+                        local n = (sp.stars.rating == i) and nil or i
+                        sp.stars.rating = n
+                        if sp.stars.on_rate then pcall(sp.stars.on_rate, n) end
+                        p:refresh("ui")
+                    end)
                 end
+                ty = ty + S(32)
             end
-            if pills[1] then
-                key(pills[1], x, y, w, S(48), true)
-                y = y + S(48) + gap
-            end
-            local half = math.floor((w - gap) / 2)
-            for i = 2, #pills do
-                local col = (i - 2) % 2
-                if col == 0 and i > 2 then y = y + S(42) + gap end
-                local last_alone = col == 0 and i == #pills
-                key(pills[i], x + col * (half + gap), y, last_alone and w or half, S(42))
-            end
-            if #pills > 1 then y = y + S(42) + gap end
-            y = y + S(8)
-            -- About · Reviews · Quotes, then the words, a page at a time
+            ty = ty + S(8)
+            -- the foot: tabs and page on one line, then the keys
+            local key_h = S(48)
+            local keys_y = r.y + r.h - S(14) - key_h - Look.SHADOW_SMALL
+            local tab_h = S(34)
+            local tabs_y = keys_y - S(10) - tab_h
+            -- the words: beside the cover first (About), then across
             local list = tabs()
             h.tab = math.max(1, math.min(h.tab, #list))
-            if #list > 1 then
-                local seg = {}
-                for i, t in ipairs(list) do seg[i] = { text = t.label, selected = i == h.tab, keep_case = true, size = 12 } end
-                local _k, rects = Look.segments(bb, x, y, w - Look.SHADOW_SMALL, S(40), seg, nil, { size = 12 })
-                for i, rr in ipairs(rects or {}) do
-                    self:hit(rr, function(p) if h.tab ~= i then h.tab, h.pg = i, 1 p:refresh("ui") end end)
+            local cur = list[h.tab]
+            local text = cur and plain(cur.html) or ""
+            local below = math.max(y + ch + Look.SHADOW_SMALL, ty) + S(12)
+            local rest = text
+            local col_h = (y + ch) - ty
+            if h.pg == 1 and col_h >= S(40) and text ~= "" then
+                local tb = box(text, tw, col_h)
+                local vsl = tb.vertical_string_list or {}
+                local per = tb.lines_per_page or 0
+                tb:paintTo(bb, tx, ty)
+                if #vsl > per and vsl[per + 1] then
+                    rest = table.concat(require("util").splitToChars(text), "", vsl[per + 1].offset)
+                else
+                    rest = ""
                 end
-                y = y + S(40) + Look.SHADOW_SMALL + S(14)
-            elseif list[1] then
-                y = y + Page.heading(bb, list[1].label, x, y, w) + S(6)
+                tb:free()
             end
-            local foot = S(40)
-            local bh = r.y + r.h - S(16) - foot - y
-            if bh < S(60) or not list[h.tab] then return y end
-            local tb = TextBoxWidget:new{ text = plain(list[h.tab].html), face = Page.serif(14), width = w,
-                height = bh, fgcolor = Look.INK, line_height = 0.25 }
-            local per = tb.lines_per_page or 1
-            local pages = math.max(1, math.ceil(#(tb.vertical_string_list or {}) / math.max(1, per)))
-            h.pg = math.max(1, math.min(h.pg, pages))
-            for _i = 2, h.pg do tb:scrollDown() end
-            tb:paintTo(bb, x, y)
-            tb:free()
+            h.rest_first = h.pg == 1 and rest or h.rest_first or rest
+            local bh = tabs_y - S(10) - below
+            local pages = 1
+            if bh >= S(40) then
+                -- (page 1 is the beside-the-cover part and the first page
+                -- across; later pages run on from there)
+                local src = (h.pg == 1) and rest or (h.rest_text or rest)
+                if h.pg == 1 then h.rest_text = rest end
+                local tb = box(h.pg == 1 and rest or h.rest_text, w, bh)
+                local per = math.max(1, tb.lines_per_page or 1)
+                local n = #(tb.vertical_string_list or {})
+                pages = 1 + math.max(0, math.ceil(n / per) - 1)
+                h.pg = math.min(h.pg, pages)
+                for _i = 2, h.pg do tb:scrollDown() end
+                if src ~= "" then tb:paintTo(bb, x, below) end
+                tb:free()
+                -- (all of it on one page: the card is only as tall as it
+                -- needs, once, so a short description leaves no empty card)
+                if pages == 1 and h.measuring then
+                    local nat = 0
+                    if src ~= "" then
+                        local t2 = box(src, w)
+                        nat = t2:getSize().h
+                        t2:free()
+                    end
+                    local need = below + nat + S(10) + (r.y + r.h - tabs_y) - r.y
+                    need = math.max(need, S(360))
+                    if need < r.h - S(20) then h.fit = need end
+                end
+            end
             h.pages = pages
+            -- tabs: About · Reviews · Quotes as words; the page at the right
+            bb:paintRect(x, tabs_y, w, math.max(1, S(1)), Look.LIGHT)
+            local lx = x
+            if #list > 1 then
+                for i, t in ipairs(list) do
+                    local lw = Look.label(bb, t.label, lx, tabs_y + S(2), S(160), tab_h, 12,
+                        { bold = i == h.tab, color = i == h.tab and Look.INK or Look.GRAY }) or S(60)
+                    if i == h.tab then bb:paintRect(lx, tabs_y + tab_h - S(3), lw, S(3), Look.INK) end
+                    local rr = Geom:new{ x = lx - S(6), y = tabs_y, w = lw + S(12), h = tab_h + S(6) }
+                    self:hit(rr, function(p) if h.tab ~= i then h.tab, h.pg = i, 1 p:refresh("ui") end end)
+                    lx = lx + lw + S(22)
+                end
+            end
             if pages > 1 then
-                local fy = r.y + r.h - S(12) - foot
-                local kw = S(56)
-                local rp = Geom:new{ x = x, y = fy, w = kw, h = foot }
-                local rn = Geom:new{ x = x + w - kw, y = fy, w = kw, h = foot }
-                Look.label(bb, "\u{2039}", rp.x, fy, kw, foot, 16, { align = "left", color = h.pg > 1 and Look.INK or Look.LIGHT })
-                Look.label(bb, "\u{203A}", rn.x, fy, kw, foot, 16, { align = "right", color = h.pg < pages and Look.INK or Look.LIGHT })
-                Look.label(bb, h.pg .. " / " .. pages, x + kw, fy, w - 2 * kw, foot, 11, { align = "center", color = Look.GRAY })
+                local kw = S(44)
+                local rn = Geom:new{ x = x + w - kw, y = tabs_y, w = kw, h = tab_h + S(6) }
+                local rp = Geom:new{ x = rn.x - S(70) - kw, y = tabs_y, w = kw, h = tab_h + S(6) }
+                Look.label(bb, "\u{2039}", rp.x, tabs_y + S(2), kw, tab_h, 16, { align = "center", color = h.pg > 1 and Look.INK or Look.LIGHT })
+                Look.label(bb, h.pg .. "/" .. pages, rp.x + kw, tabs_y + S(2), S(70), tab_h, 11, { align = "center", color = Look.GRAY })
+                Look.label(bb, "\u{203A}", rn.x, tabs_y + S(2), kw, tab_h, 16, { align = "center", color = h.pg < pages and Look.INK or Look.LIGHT })
                 self:hit(rp, function(p) if h.pg > 1 then h.pg = h.pg - 1 p:refresh("ui") end end)
                 self:hit(rn, function(p) if h.pg < pages then h.pg = h.pg + 1 p:refresh("ui") end end)
+            end
+            -- the keys: the main one, the small ones, ⋯
+            local pills = sp.pills or {}
+            local small, more = {}, {}
+            for i = 2, #pills do
+                local p = pills[i]
+                if not p.more and (p.glyph or #(p.label or "") <= 9) and #small < 2 then small[#small + 1] = p
+                else more[#more + 1] = p end
+            end
+            local gap = S(10)
+            local sw = function(p) return p.glyph and key_h or math.max(key_h, Look.textWidth(p.label, 12) + S(28)) end
+            local used = (#more > 0 and (key_h + gap) or 0)
+            for _i, p in ipairs(small) do used = used + sw(p) + gap end
+            local kx = x
+            local function act(p) return function() if p.on_tap then p.on_tap() end end end
+            if pills[1] then
+                local p = pills[1]
+                local mw = w - used - Look.SHADOW_SMALL
+                Look.button(bb, kx, keys_y, mw, key_h, p.label,
+                    { size = 13, on = not p.dim, enabled = not (p.dim and not p.on_tap), keep_case = true })
+                self:hit(Geom:new{ x = kx, y = keys_y, w = mw, h = key_h }, act(p), p.on_hold and function() p.on_hold() end or nil)
+                kx = kx + mw + gap
+            end
+            for _i, p in ipairs(small) do
+                local pw = sw(p)
+                Look.button(bb, kx, keys_y, pw - Look.SHADOW_SMALL, key_h, not p.glyph and p.label or nil, {
+                    size = 12, keep_case = true, on = p.on, enabled = not p.dim,
+                    paint = p.glyph and function(bb2, bx, by, bw2, bh2, ink)
+                        Look.label(bb2, p.glyph, bx, by, bw2, bh2, 16, { align = "center", color = ink, face = UI.symbolFace(UI.ptForPx(S(22))) })
+                    end or nil })
+                self:hit(Geom:new{ x = kx, y = keys_y, w = pw, h = key_h }, act(p), p.on_hold and function() p.on_hold() end or nil)
+                kx = kx + pw + gap
+            end
+            if #more > 0 then
+                local mr = Geom:new{ x = kx, y = keys_y, w = key_h, h = key_h }
+                Look.button(bb, kx, keys_y, key_h - Look.SHADOW_SMALL, key_h, "\u{22EF}", { size = 16, keep_case = true })
+                self:hit(mr, function()
+                    local items = {}
+                    for _i, p in ipairs(more) do
+                        items[#items + 1] = { text = p.label, enabled = not (p.dim and not p.on_tap),
+                            callback = function() if p.on_tap then p.on_tap() end end }
+                    end
+                    UI.openList(items, mr)
+                end)
             end
             return r.y + r.h - S(20)
         end,
@@ -403,7 +492,7 @@ function M.window(spec)
     }
     function h:set(t)
         if self.closed then return end
-        for _i, k in ipairs{ "book", "line", "pills" } do if t[k] then self.spec[k] = t[k] end end
+        for _i, k in ipairs{ "book", "line", "pills", "stars" } do if t[k] then self.spec[k] = t[k] end end
         if t.tabs then
             local old = self.spec.tabs or {}
             for _i, nt in ipairs(t.tabs) do
@@ -415,12 +504,150 @@ function M.window(spec)
             end
             self.spec.tabs = old
         end
-        page:refresh("ui")
+        self:measure()
+        -- (it may be smaller now: what was around it is drawn again)
+        UIManager:setDirty("all", "ui")
+    end
+    --- As tall as what it holds: drawn once off screen at full height; a
+    --- description that fits on one page sets the card's height (h.fit).
+    function h:measure()
+        page.card.fit, page.card.h = nil, tall
+        page:init()
+        local Blitbuffer = require("ffi/blitbuffer")
+        local scratch = Blitbuffer.new(Screen:getWidth(), Screen:getHeight(), Blitbuffer.TYPE_BB8)
+        self.fit, self.measuring = nil, true
+        local saved = { pg = self.pg }
+        self.pg = 1
+        pcall(page.paintCard, page, scratch)
+        self.measuring = nil
+        self.pg = saved.pg
+        scratch:free()
+        page.hits = {}
+        if self.fit then page.card.h = self.fit page:init() end
     end
     function h:close() if not self.closed then page:onClose() end end
     h.page = page
+    h:measure()
     page:show()
     return h
+end
+
+-- ---------------------------------------------------------------- a book of yours
+
+--- A book on the device, in the same card (home's hold, its book info):
+--- read or go on reading, your stars, ♥; under ⋯ its status, its details,
+--- its cover, its highlights, Hardcover, and the full window (orig) for the
+--- rest.
+function M.homeCard(bw, book, orig)
+    local fp = book.filepath
+    local Repo = repo()
+    local pct, status, rating
+    pcall(function() pct, status, rating = Repo.readProgress(fp) end)
+    local changed = false
+    local h
+    local function full(active)
+        return function()
+            if h then h:close() end
+            UIManager:nextTick(function() orig(bw, book, { active = active }) end)
+        end
+    end
+    local function desc()
+        local html
+        pcall(function()
+            local a = bw:_descriptionArgs(book) or {}
+            html = a.html_body or (a.tabs and a.tabs[a.active_tab or 1] and a.tabs[a.active_tab or 1].html)
+        end)
+        return html or book.description or _("No description.")
+    end
+    local function facts()
+        local bits = {}
+        if status == "complete" then bits[#bits + 1] = _("Finished")
+        elseif status == "abandoned" then bits[#bits + 1] = _("On hold")
+        elseif pct and pct > 0 then bits[#bits + 1] = T(_("%1% read"), math.floor(pct * 100 + 0.5)) end
+        if book.series and book.series ~= "" then
+            bits[#bits + 1] = book.series .. (book.series_index and (" #" .. tostring(book.series_index)) or "")
+        end
+        local ext = fp:match("%.([^.]+)$")
+        if ext then bits[#bits + 1] = ext:upper() end
+        return table.concat(bits, "  \u{00B7}  ")
+    end
+    local function pills()
+        local main = (status == "complete" and _("Read again"))
+            or ((pct or 0) > 0 and T(_("Continue · %1%"), math.floor(pct * 100 + 0.5))) or _("Read")
+        local fav = bw:_isFavorite(fp)
+        local list = {
+            { label = main, on_tap = function()
+                if h then h:close() end
+                UIManager:nextTick(function() require("bos_shelf").open(fp) end)
+            end },
+            { label = _("Favourite"), glyph = fav and "\u{F004}" or "\u{F08A}", on = false, on_tap = function()
+                bw:_setFavorite(fp, not bw:_isFavorite(fp))
+                changed = true
+                h:set{ pills = pills() }
+            end },
+        }
+        local function setStatus(st)
+            return function()
+                M.setSummary(fp, "status", st)
+                status, changed = st, true
+                h:set{ line = facts(), pills = pills() }
+            end
+        end
+        local function mark(st, text) return ((status == st) and "\u{2713} " or "") .. text end
+        list[#list + 1] = { label = mark("reading", _("Reading")), more = true, on_tap = setStatus("reading") }
+        list[#list + 1] = { label = mark("abandoned", _("On hold")), more = true, on_tap = setStatus("abandoned") }
+        list[#list + 1] = { label = mark("complete", _("Finished")), more = true, on_tap = setStatus("complete") }
+        list[#list + 1] = { label = _("Edit details"), on_tap = full("edit") }
+        list[#list + 1] = { label = _("Change cover"), on_tap = full("cover") }
+        list[#list + 1] = { label = _("Highlights and tags"), on_tap = full("description") }
+        local okH, HC = pcall(require, "bos_hardcover")
+        if okH and HC.signedIn() then
+            list[#list + 1] = { label = _("On Hardcover"), on_tap = function()
+                if h then h:close() end
+                UIManager:nextTick(function() pcall(function() require("bos_hardcover_ui").openForFile(fp) end) end)
+            end }
+            list[#list + 1] = { label = _("Details from Hardcover"), on_tap = function()
+                if h then h:close() end
+                UIManager:nextTick(function() pcall(function() require("bos_hardcover_meta").run(fp) end) end)
+            end }
+        end
+        return list
+    end
+    h = M.window{
+        caption = _("Book"),
+        book = { title = book.title, author = book.author or book.authors, filepath = fp },
+        line = facts(),
+        stars = { rating = rating, on_rate = function(n)
+            pcall(function() bw:_setBookRating(book, n, { skip_rebuild = true }) end)
+            rating, changed = n, true
+        end },
+        tabs = { { id = "description", label = _("About"), html = desc() } },
+        pills = pills(),
+        on_close = function()
+            if changed then UIManager:nextTick(function() pcall(function() bw:_rebuild() end) end) end
+        end,
+    }
+    return h
+end
+
+--- Home's book window is the card; the full one (Edit, the cover, the
+--- highlights) opens from the card's ⋯ or when a tab is asked for.
+function M.install()
+    local BW = require("lib/bookshelf_widget")
+    if BW._stui_card then return end
+    BW._stui_card = true
+    local orig = BW._showBookDetail
+    BW._showBookDetail = function(self, book, opts)
+        if (opts and (opts.active or opts.cover_state)) or not (book and book.filepath)
+                or self:_isRemoteRecord(book) then
+            return orig(self, book, opts)
+        end
+        local ok, err = pcall(M.homeCard, self, book, orig)
+        if not ok then
+            logger.warn("ShelfTechUI: book card:", err)
+            return orig(self, book, opts)
+        end
+    end
 end
 
 -- ---------------------------------------------------------------- one status
