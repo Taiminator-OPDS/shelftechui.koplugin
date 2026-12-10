@@ -1277,7 +1277,7 @@ function Store:bookChanged(v)
     if v.win then v.win:set(self:bookSpec(v)) end
 end
 
---- The book window's words and pills, from what's known so far.
+--- The book window's words and keys, from what's known so far.
 function Store:bookSpec(v)
     local Detail = require("bos_bookdetail")
     local Online = require("bos_online")
@@ -1308,27 +1308,26 @@ function Store:bookSpec(v)
         tabs[#tabs + 1] = { id = "reviews", label = _("Reviews"), html = Detail.htmlList(hc.reviews, _("No reviews without spoilers yet.")) }
         if #hc.quotes > 0 then tabs[#tabs + 1] = { id = "quotes", label = _("Quotes"), html = Detail.htmlList(hc.quotes, "", true) } end
     end
-    -- the pills: get it (or read it), want it, the rest
-    local pills = {}
-    local acq = b.acquisitions and b.acquisitions[1]
+    -- the book's file: the format picked in the corner (the first, else)
+    local acqs = b.acquisitions or {}
+    local acq = acqs[v.acq or 1] or acqs[1]
     local path = acq and destination(b, acq)
+    local action
     if v.state == "ready" and acq then
         if exists(path) then
-            pills[#pills + 1] = { label = _("Read now"), on_tap = closeThen(function() self:read(path) end) }
+            action = { glyph = "\u{F02D}", note = _("On this device"), on_tap = closeThen(function() self:read(path) end) }
         else
-            local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
-            pills[#pills + 1] = { label = _("Get") .. " · " .. (acq.format or (acq.extension or ""):upper()) .. size,
-                on_tap = function() self:download(v, acq) end }
+            action = { glyph = "\u{F019}", on_tap = function() self:download(v, acq) end }
         end
     else
-        local label = (v.state == "looking" and _("Looking in the libraries…"))
+        local note = (v.state == "looking" and _("Looking in the libraries…"))
             or (v.state == "details" and _("Getting the book…"))
             or (v.state == "missing" and _("Not found"))
             or (v.state == "offline" and _("Wi-Fi is off"))
             or (v.state == "ready" and v.noformat and _("Only in formats you've switched off"))
             or (v.state == "ready" and _("No file to download"))
             or _("Couldn't get the book")
-        pills[#pills + 1] = { label = label, dim = true, on_tap = function()
+        action = { glyph = "\u{F019}", dim = true, note = note, on_tap = function()
             if v.state == "offline" or v.state == "error" then
                 if v.pick then v.state = "looking" self:lookFor(v) else self:hydrate(v, v.book) end
                 self:bookChanged(v)
@@ -1337,32 +1336,34 @@ function Store:bookSpec(v)
             end
         end }
     end
-    local want_item = v.pick or { key = "store:" .. tostring(b.id or b.title), title = b.title, author = b.author, online = true }
-    pills[#pills + 1] = { label = Online.isWanted(want_item) and _("\u{2713} Want") or _("+ Want"), on_tap = function()
-        Online.toggleWant(want_item)
-        self:bookChanged(v)
-    end }
-    if v.state == "ready" and b.acquisitions and #b.acquisitions > 1 then
-        pills[#pills + 1] = { label = _("Formats") .. " \u{25BE}", on_tap = function() self:otherFormats(v) end }
+    local format
+    if acq then
+        local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
+        format = { label = (acq.format or (acq.extension or ""):upper()) .. size,
+            on_tap = #acqs > 1 and function(rect) self:otherFormats(v, rect) end or nil }
     end
+    local want_item = v.pick or { key = "store:" .. tostring(b.id or b.title), title = b.title, author = b.author, online = true }
     local others = 0
     if v.pick then
         for _i, m in ipairs(v.matches or {}) do if m ~= v.found then others = others + 1 end end
     end
-    if others > 0 then
-        pills[#pills + 1] = { label = T(_("Other matches · %1"), others),
-            on_tap = closeThen(function() self:surface() self:otherMatches(v) end) }
-    end
+    local author = b.author and b.author ~= "" and (b.author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""))
+    local menu = {}
     if hc then
-        pills[#pills + 1] = { label = "Hardcover", on_tap = closeThen(function() require("bos_hardcover_ui").openBook(hc) end) }
+        menu[#menu + 1] = { text = _("On Hardcover"), callback = closeThen(function() require("bos_hardcover_ui").openBook(hc) end) }
     end
-    if b.author and b.author ~= "" then
-        local author = (b.author:gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""))
-        pills[#pills + 1] = { label = T(_("More by %1"), author),
-            on_tap = closeThen(function() self:surface() self:openSearch(author) end) }
+    if author then
+        menu[#menu + 1] = { text = T(_("More by %1"), author), callback = closeThen(function() self:surface() self:openSearch(author) end) }
     end
     return { book = { title = b.title, author = b.author, cover_path = b.cover_path },
-        line = table.concat(bits, "  \u{00B7}  "), tabs = tabs, pills = pills }
+        line = table.concat(bits, "  \u{00B7}  "), tabs = tabs,
+        heart = { on = Online.isWanted(want_item), on_tap = function()
+            Online.toggleWant(want_item)
+            self:bookChanged(v)
+        end },
+        matches = others > 0 and { count = others, on_tap = closeThen(function() self:surface() self:otherMatches(v) end) } or false,
+        author_tap = author and closeThen(function() self:surface() self:openSearch(author) end) or false,
+        format = format or false, action = action, menu = menu }
 end
 
 --- What Hardcover's readers make of the book (when you're signed in
@@ -1635,16 +1636,18 @@ function Store:read(path)
     end)
 end
 
-function Store:otherFormats(v)
+--- The format to get, picked in the book window's corner.
+function Store:otherFormats(v, rect)
     local items = {}
     for i, acq in ipairs(v.book.acquisitions or {}) do
         local size = tonumber(acq.size) and (" · " .. sizeText(tonumber(acq.size))) or ""
-        table.insert(items, { text = (acq.format or (acq.extension or "?"):upper()) .. size, callback = function()
-            local path = destination(v.book, acq)
-            if exists(path) then self:read(path) else self:download(v, acq) end
-        end })
+        table.insert(items, { text = (((v.acq or 1) == i) and "\u{2713} " or "") .. (acq.format or (acq.extension or "?"):upper()) .. size,
+            callback = function()
+                v.acq = i
+                self:bookChanged(v)
+            end })
     end
-    UI.openList(items, Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3),
+    UI.openList(items, rect or Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3),
         w = S(260), h = S(1) }, function() end)
 end
 

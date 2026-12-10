@@ -706,37 +706,33 @@ function M.openBook(book, linked_to)
                 _("No one has shared a quote from this book yet. Yours can be the first: highlight a passage while reading and choose Hardcover."), true) }
             tabs[#tabs + 1] = { id = "reviews", label = _("Reviews"), html = Detail.htmlList(o.full.reviews, _("No reviews without spoilers yet.")) }
         end
-        -- the pills: your shelf, your stars, the book itself
-        local pills = {}
-        pills[#pills + 1] = { label = (mine and STATUS_NAME[mine.status] or _("Add to a shelf")) .. " \u{25BE}", on_tap = function()
-            local items = {}
-            for key = 1, 5 do
-                items[#items + 1] = { text = ((mine and mine.status == key) and "\u{2713} " or "    ") .. STATUS_NAME[key],
-                    callback = function() if not (mine and mine.status == key) then setStatus(b, key) end end }
-            end
-            if mine and mine.id then
-                items[#items + 1] = { text = _("Remove from your shelves"), separator_before = true, callback = function() remove(b) end }
-            end
-            UI.openList(items, Geom:new{ x = math.floor(Screen:getWidth() / 2) - S(130), y = math.floor(Screen:getHeight() / 3), w = S(260), h = S(1) })
-        end }
-        if mine and mine.id then
-            pills[#pills + 1] = { label = mine.rating and ("\u{2605} " .. (string.format("%.1f", mine.rating):gsub("%.0$", ""))) or _("Rate"),
-                on_tap = function()
-                    M.rateDialog(b.title or "", mine.rating, function(v)
-                        HC.rate(mine.id, v, b.id, function(entry, why)
-                            if entry then mine.rating = entry.rating notify(_("Hardcover: rating saved")) else notify(why or _("Hardcover didn't take that.")) end
-                            update()
-                        end)
-                    end)
-                end }
+        -- your shelf under ⋯, your stars beside the title, Want to read as
+        -- the ♥, the book itself at the bottom right
+        local menu = {}
+        for key = 1, 5 do
+            menu[#menu + 1] = { text = ((mine and mine.status == key) and "\u{2713} " or "") .. STATUS_NAME[key],
+                callback = function() if not (mine and mine.status == key) then setStatus(b, key) end end }
         end
+        if mine and mine.id then
+            menu[#menu + 1] = { text = _("Remove from your shelves"), separator_before = true, callback = function() remove(b) end }
+        end
+        local stars = mine and mine.id and { rating = mine.rating, on_rate = function(v)
+            HC.rate(mine.id, v, b.id, function(entry, why)
+                if entry then mine.rating = entry.rating notify(_("Hardcover: rating saved")) else notify(why or _("Hardcover didn't take that.")) end
+                update()
+            end)
+        end } or false
+        local heart = { on = mine and mine.status == 1 or false, on_tap = function()
+            if mine and mine.status == 1 then remove(b) else setStatus(b, 1) end
+        end }
+        local action
         if st.fp then
-            pills[#pills + 1] = { label = _("Read"), on_tap = function()
+            action = { glyph = "\u{F02D}", note = _("On this device"), on_tap = function()
                 if h then h:close() end
                 UIManager:nextTick(function() require("bos_shelf").open(st.fp) end)
             end }
         else
-            pills[#pills + 1] = { label = _("Get"), on_tap = function()
+            action = { glyph = "\u{F019}", note = _("Find in the store"), on_tap = function()
                 if h then h:close() end
                 -- (the store looks for it in your libraries, by title and author)
                 UIManager:nextTick(function()
@@ -748,8 +744,14 @@ function M.openBook(book, linked_to)
                 end)
             end }
         end
+        local first = b.author and (tostring(b.author):gsub("%s*[,;&].*$", ""):gsub("%s+and%s.*$", ""))
         return { book = { title = b.title, author = b.author, cover_path = HC.coverPath(b) },
-            line = table.concat(facts, "  \u{00B7}  "), tabs = tabs, pills = pills }
+            line = table.concat(facts, "  \u{00B7}  "), tabs = tabs, menu = menu, stars = stars,
+            heart = heart, action = action,
+            author_tap = first and first ~= "" and function()
+                if h then h:close() end
+                UIManager:nextTick(function() pcall(function() require("bos_store").open{ query = first } end) end)
+            end or false }
     end
     o.on_change = function(nb)
         o.changed = true

@@ -83,7 +83,7 @@ M.THEMES = {
         name = _("Tome"),
         desc = _("A gothic tome: ornate double-ruled frames with corner pieces, blackletter titles, small capitals, engraved rules, a ribbon-bookmark handle."),
         chrome = "stui-CormorantSC-Bold.ttf", upper = false,
-        display = "UnifrakturMaguntia-Book.ttf",
+        display = "PirataOne-Regular.ttf",
         text = { regular = "stui-LibreCaslonText-Regular.ttf", bold = "stui-LibreCaslonText-Bold.ttf",
             italic = "stui-LibreCaslonText-Italic.ttf", bolditalic = "stui-LibreCaslonText-Bold.ttf" },
         serif = { regular = "stui-LibreCaslonText-Italic.ttf", bold = "stui-LibreCaslonText-Bold.ttf",

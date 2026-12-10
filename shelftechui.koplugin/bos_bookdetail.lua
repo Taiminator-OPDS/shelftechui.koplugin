@@ -275,40 +275,66 @@ local function plain(html)
 end
 
 --- Every book's window: a card in the middle of the screen, like every
---- other window here. The cover and what the book is (title, author, facts,
---- your stars) at the top, its description starting beside the cover under
---- the title and running on below it, a page at a time; one row of keys at
---- the foot: the main one, a few small ones, ⋯ for the rest. spec:
----   book   { title, author, cover_path | filepath }
----   line   what it is, under the author (where it's from, its year…)
----   stars  { rating, on_rate(n) }: your stars, tap to rate (optional)
----   tabs   { { id = "description" | "reviews" | "quotes", label, html } … }
----   pills  { { label, on_tap, on_hold, dim, glyph } … }: the first is the
----          main key; one with a glyph (or a short label) a small key beside
----          it; the rest under ⋯
+--- other window here, nearly all of it the book: the cover and what it is
+--- (title, author, facts, your stars) at the top, its description starting
+--- beside the cover under the title and running on below, a page at a time.
+--- Everything to do is small and at the edges. spec:
+---   book     { title, author, cover_path | filepath }
+---   line     what it is, under the author (where it's from, its year…)
+---   author_tap  the author, underlined, opens more by them
+---   heart    { on, on_tap }: ♥ beside the title (want it / a favourite)
+---   matches  { count, on_tap }: "+n" beside the title, the other copies
+---   stars    { rating, on_rate(n) }: your stars, tap to rate
+---   format   { label, on_tap }: a small "EPUB ▾" in the card's top corner
+---   menu     { { text, callback } … }: behind ⋯ in the top corner
+---   action   { glyph | label, on_tap, dim, note }: the key at the bottom
+---            right (download, read); note: a word beside it (its state)
+---   tabs     { { id, label, html } … }: About · Reviews · Quotes
 ---   caption, on_close
---- Returns a handle: :set{ book, line, stars, tabs, pills } changes what
---- shows, :close() closes it.
+--- Returns a handle: :set{ … the same } changes what shows, :close().
+local FIELDS = { "book", "line", "author_tap", "heart", "matches", "stars", "format", "menu", "action" }
 function M.window(spec)
     local Page = require("bos_page")
     local TextBoxWidget = require("ui/widget/textboxwidget")
+    local TextWidget = require("ui/widget/textwidget")
     local h = { spec = spec, tab = 1, pg = 1 }
     local function tabs() return h.spec.tabs or {} end
-    local function box(text, w, ht, face)
-        return TextBoxWidget:new{ text = text, face = face or Page.serif(14), width = w,
+    local function box(text, w, ht)
+        return TextBoxWidget:new{ text = text, face = Page.serif(14), width = w,
             height = ht, fgcolor = Look.INK, line_height = 0.25 }
     end
-    local page
+    local function glyph(bb, g, x, y, w, ht, px, color)
+        local t = TextWidget:new{ text = g, face = UI.symbolFace(UI.ptForPx(px)), fgcolor = color or Look.INK }
+        local sz = t:getSize()
+        t:paintTo(bb, x + math.floor((w - sz.w) / 2), y + math.floor((ht - sz.h) / 2))
+        t:free()
+    end
     local tall = math.floor(Screen:getHeight() * 0.86)
+    local page
     page = Page:new{
         caption = spec.caption or _("Book"),
         card = { w = Screen:getWidth(), h = tall },
+        on_more = function(p, rect)
+            local items = {}
+            for _i, it in ipairs(h.spec.menu or {}) do items[#items + 1] = it end
+            if #items > 0 then UI.openList(items, rect) end
+        end,
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
             local sp = h.spec
             local b = sp.book or {}
-            local top = y
+            local hh = Page.HEADER_H + S(8)
+            -- the top corner: the format, left of ⋯
+            if sp.format and sp.format.label then
+                local kw = S(44)
+                local right = r.x + r.w - kw - S(10) - kw - S(8)
+                local fw = Look.textWidth(sp.format.label .. " \u{25BE}", 11) + S(18)
+                local fr = Geom:new{ x = right - fw, y = r.y + Look.LINE + math.floor((hh - S(34)) / 2), w = fw, h = S(34) }
+                Look.box(bb, fr.x, fr.y, fr.w, fr.h, { border = math.max(1, S(1.5)), round = true })
+                Look.label(bb, sp.format.label .. " \u{25BE}", fr.x, fr.y, fr.w, fr.h, 11, { align = "center", keep_case = true })
+                if sp.format.on_tap then self:hit(fr, function() sp.format.on_tap(fr) end) end
+            end
             -- the cover
             local cw = math.min(S(120), math.floor(w * 0.3))
             local ch = math.floor(cw * 1.5)
@@ -327,12 +353,44 @@ function M.window(spec)
                     Page.wrap(bb, b.title or "", Page.serif(12, true), x + S(10), y + S(12), cw - S(20), 6, S(18))
                 end
             end
-            -- beside it: the title, who wrote it, what it is, your stars
+            -- beside it: the title (+n, ♥), the author (a link), the facts, stars
             local tx, tw = x + cw + S(18), w - cw - S(18)
+            local side = 0
+            if sp.heart then side = side + S(40) end
+            local mtext = sp.matches and (sp.matches.count or 0) > 0 and ("+" .. sp.matches.count)
+            if mtext then side = side + Look.textWidth(mtext, 11) + S(18) end
             local ty = y
-            ty = ty + Page.wrap(bb, b.title or "", Page.serif(18, true), tx, ty, tw, 3, S(26)) + S(2)
+            local th = Page.wrap(bb, b.title or "", Page.serif(18, true), tx, ty, tw - side, 3, S(26))
+            local sx = tx + tw
+            if sp.heart then
+                sx = sx - S(36)
+                local hr = Geom:new{ x = sx, y = ty - S(2), w = S(36), h = S(34) }
+                glyph(bb, sp.heart.on and "\u{F004}" or "\u{F08A}", hr.x, hr.y, hr.w, hr.h, S(22))
+                self:hit(Geom:new{ x = hr.x - S(4), y = hr.y - S(4), w = hr.w + S(8), h = hr.h + S(8) }, function(p)
+                    if sp.heart.on_tap then sp.heart.on_tap() end
+                end)
+            end
+            if mtext then
+                local mw = Look.textWidth(mtext, 11) + S(14)
+                sx = sx - mw - S(4)
+                local mr = Geom:new{ x = sx, y = ty + S(2), w = mw, h = S(26) }
+                Look.box(bb, mr.x, mr.y, mr.w, mr.h, { border = math.max(1, S(1.5)), round = true })
+                Look.label(bb, mtext, mr.x, mr.y, mr.w, mr.h, 11, { align = "center", keep_case = true })
+                if sp.matches.on_tap then self:hit(Geom:new{ x = mr.x - S(4), y = mr.y - S(6), w = mr.w + S(8), h = mr.h + S(12) }, function() sp.matches.on_tap() end) end
+            end
+            ty = ty + th + S(2)
             if b.author and b.author ~= "" then
-                ty = ty + Page.wrap(bb, b.author, Page.serif(14), tx, ty, tw, 2, S(21)) + S(6)
+                local t = TextWidget:new{ text = b.author, face = Page.serif(14), fgcolor = Look.INK,
+                    max_width = tw, truncate_with_ellipsis = true }
+                local sz = t:getSize()
+                t:paintTo(bb, tx, ty)
+                t:free()
+                if sp.author_tap then
+                    -- (a link: underlined)
+                    bb:paintRect(tx, ty + sz.h - S(2), sz.w, math.max(1, S(1.5)), Look.INK)
+                    self:hit(Geom:new{ x = tx - S(4), y = ty - S(6), w = sz.w + S(8), h = sz.h + S(10) }, function() sp.author_tap() end)
+                end
+                ty = ty + sz.h + S(6)
             end
             if sp.line and sp.line ~= "" then
                 ty = ty + Page.wrap(bb, sp.line, Look.mono(10), tx, ty, tw, 2, S(17), Look.GRAY) + S(4)
@@ -350,17 +408,15 @@ function M.window(spec)
                 ty = ty + S(32)
             end
             ty = ty + S(8)
-            -- the foot: tabs and page on one line, then the keys
-            local key_h = S(48)
-            local keys_y = r.y + r.h - S(14) - key_h - Look.SHADOW_SMALL
-            local tab_h = S(34)
-            local tabs_y = keys_y - S(10) - tab_h
-            -- the words: beside the cover first (About), then across
+            -- the foot: About · Reviews · Quotes, the page, the action key
+            local key = S(52)
+            local foot_y = r.y + r.h - S(14) - key - Look.SHADOW_SMALL
+            -- the words: beside the cover first, then across
             local list = tabs()
             h.tab = math.max(1, math.min(h.tab, #list))
             local cur = list[h.tab]
             local text = cur and plain(cur.html) or ""
-            local below = math.max(y + ch + Look.SHADOW_SMALL, ty) + S(12)
+            local below = math.max(y + ch + Look.SHADOW_SMALL, ty) + S(10)
             local rest = text
             local col_h = (y + ch) - ty
             if h.pg == 1 and col_h >= S(40) and text ~= "" then
@@ -375,24 +431,21 @@ function M.window(spec)
                 end
                 tb:free()
             end
-            h.rest_first = h.pg == 1 and rest or h.rest_first or rest
-            local bh = tabs_y - S(10) - below
+            local bh = foot_y - S(12) - below
             local pages = 1
             if bh >= S(40) then
-                -- (page 1 is the beside-the-cover part and the first page
-                -- across; later pages run on from there)
-                local src = (h.pg == 1) and rest or (h.rest_text or rest)
                 if h.pg == 1 then h.rest_text = rest end
-                local tb = box(h.pg == 1 and rest or h.rest_text, w, bh)
+                local src = h.rest_text or rest
+                local tb = box(src, w, bh)
                 local per = math.max(1, tb.lines_per_page or 1)
                 local n = #(tb.vertical_string_list or {})
-                pages = 1 + math.max(0, math.ceil(n / per) - 1)
+                pages = math.max(1, math.ceil(n / per))
                 h.pg = math.min(h.pg, pages)
                 for _i = 2, h.pg do tb:scrollDown() end
                 if src ~= "" then tb:paintTo(bb, x, below) end
                 tb:free()
                 -- (all of it on one page: the card is only as tall as it
-                -- needs, once, so a short description leaves no empty card)
+                -- needs, worked out off screen before it shows)
                 if pages == 1 and h.measuring then
                     local nat = 0
                     if src ~= "" then
@@ -400,78 +453,58 @@ function M.window(spec)
                         nat = t2:getSize().h
                         t2:free()
                     end
-                    local need = below + nat + S(10) + (r.y + r.h - tabs_y) - r.y
-                    need = math.max(need, S(360))
+                    local need = math.max(below + nat + S(12) + (r.y + r.h - foot_y) - r.y, S(360))
                     if need < r.h - S(20) then h.fit = need end
                 end
             end
             h.pages = pages
-            -- tabs: About · Reviews · Quotes as words; the page at the right
-            bb:paintRect(x, tabs_y, w, math.max(1, S(1)), Look.LIGHT)
+            local ty2 = foot_y + math.floor((key - S(34)) / 2)
+            bb:paintRect(x, foot_y - S(8), w, math.max(1, S(1)), Look.LIGHT)
             local lx = x
             if #list > 1 then
                 for i, t in ipairs(list) do
-                    local lw = Look.label(bb, t.label, lx, tabs_y + S(2), S(160), tab_h, 12,
+                    local lw = Look.label(bb, t.label, lx, ty2, S(160), S(34), 12,
                         { bold = i == h.tab, color = i == h.tab and Look.INK or Look.GRAY }) or S(60)
-                    if i == h.tab then bb:paintRect(lx, tabs_y + tab_h - S(3), lw, S(3), Look.INK) end
-                    local rr = Geom:new{ x = lx - S(6), y = tabs_y, w = lw + S(12), h = tab_h + S(6) }
-                    self:hit(rr, function(p) if h.tab ~= i then h.tab, h.pg = i, 1 p:refresh("ui") end end)
-                    lx = lx + lw + S(22)
+                    if i == h.tab then bb:paintRect(lx, ty2 + S(31), lw, S(3), Look.INK) end
+                    self:hit(Geom:new{ x = lx - S(6), y = foot_y, w = lw + S(12), h = key }, function(p)
+                        if h.tab ~= i then h.tab, h.pg = i, 1 p:refresh("ui") end
+                    end)
+                    lx = lx + lw + S(20)
                 end
             end
-            if pages > 1 then
-                local kw = S(44)
-                local rn = Geom:new{ x = x + w - kw, y = tabs_y, w = kw, h = tab_h + S(6) }
-                local rp = Geom:new{ x = rn.x - S(70) - kw, y = tabs_y, w = kw, h = tab_h + S(6) }
-                Look.label(bb, "\u{2039}", rp.x, tabs_y + S(2), kw, tab_h, 16, { align = "center", color = h.pg > 1 and Look.INK or Look.LIGHT })
-                Look.label(bb, h.pg .. "/" .. pages, rp.x + kw, tabs_y + S(2), S(70), tab_h, 11, { align = "center", color = Look.GRAY })
-                Look.label(bb, "\u{203A}", rn.x, tabs_y + S(2), kw, tab_h, 16, { align = "center", color = h.pg < pages and Look.INK or Look.LIGHT })
-                self:hit(rp, function(p) if h.pg > 1 then h.pg = h.pg - 1 p:refresh("ui") end end)
-                self:hit(rn, function(p) if h.pg < pages then h.pg = h.pg + 1 p:refresh("ui") end end)
-            end
-            -- the keys: the main one, the small ones, ⋯
-            local pills = sp.pills or {}
-            local small, more = {}, {}
-            for i = 2, #pills do
-                local p = pills[i]
-                if not p.more and (p.glyph or #(p.label or "") <= 9) and #small < 2 then small[#small + 1] = p
-                else more[#more + 1] = p end
-            end
-            local gap = S(10)
-            local sw = function(p) return p.glyph and key_h or math.max(key_h, Look.textWidth(p.label, 12) + S(28)) end
-            local used = (#more > 0 and (key_h + gap) or 0)
-            for _i, p in ipairs(small) do used = used + sw(p) + gap end
-            local kx = x
-            local function act(p) return function() if p.on_tap then p.on_tap() end end end
-            if pills[1] then
-                local p = pills[1]
-                local mw = w - used - Look.SHADOW_SMALL
-                Look.button(bb, kx, keys_y, mw, key_h, p.label,
-                    { size = 13, on = not p.dim, enabled = not (p.dim and not p.on_tap), keep_case = true })
-                self:hit(Geom:new{ x = kx, y = keys_y, w = mw, h = key_h }, act(p), p.on_hold and function() p.on_hold() end or nil)
-                kx = kx + mw + gap
-            end
-            for _i, p in ipairs(small) do
-                local pw = sw(p)
-                Look.button(bb, kx, keys_y, pw - Look.SHADOW_SMALL, key_h, not p.glyph and p.label or nil, {
-                    size = 12, keep_case = true, on = p.on, enabled = not p.dim,
-                    paint = p.glyph and function(bb2, bx, by, bw2, bh2, ink)
-                        Look.label(bb2, p.glyph, bx, by, bw2, bh2, 16, { align = "center", color = ink, face = UI.symbolFace(UI.ptForPx(S(22))) })
+            -- the action, bottom right; its state beside it
+            local ax = x + w - key - Look.SHADOW_SMALL
+            local act = sp.action
+            if act then
+                local aw = key
+                if act.label and not act.glyph then aw = Look.textWidth(act.label, 12) + S(30) ax = x + w - aw - Look.SHADOW_SMALL end
+                Look.button(bb, ax, foot_y, aw, key, act.label, {
+                    size = 12, keep_case = true, on = not act.dim, enabled = not act.dim or act.on_tap ~= nil,
+                    paint = act.glyph and function(bb2, bx, by, bw2, bh2, ink)
+                        glyph(bb2, act.glyph, bx, by, bw2, bh2, S(26), ink)
                     end or nil })
-                self:hit(Geom:new{ x = kx, y = keys_y, w = pw, h = key_h }, act(p), p.on_hold and function() p.on_hold() end or nil)
-                kx = kx + pw + gap
-            end
-            if #more > 0 then
-                local mr = Geom:new{ x = kx, y = keys_y, w = key_h, h = key_h }
-                Look.button(bb, kx, keys_y, key_h - Look.SHADOW_SMALL, key_h, "\u{22EF}", { size = 16, keep_case = true })
-                self:hit(mr, function()
-                    local items = {}
-                    for _i, p in ipairs(more) do
-                        items[#items + 1] = { text = p.label, enabled = not (p.dim and not p.on_tap),
-                            callback = function() if p.on_tap then p.on_tap() end end }
+                if act.on_tap then self:hit(Geom:new{ x = ax, y = foot_y, w = aw + Look.SHADOW_SMALL, h = key }, function() act.on_tap() end) end
+                if act.note and act.note ~= "" then
+                    local nw = math.min(S(220), ax - lx - S(12))
+                    if nw > S(40) then
+                        Look.label(bb, act.note, ax - S(10) - nw, foot_y, nw, key, 10, { align = "right", color = Look.GRAY, keep_case = true })
+                        ax = ax - nw - S(10)
                     end
-                    UI.openList(items, mr)
-                end)
+                end
+            end
+            -- the page, between
+            if pages > 1 then
+                local kw = S(40)
+                local px = ax - S(12) - (2 * kw + S(56))
+                if px > lx then
+                    local rp = Geom:new{ x = px, y = foot_y, w = kw, h = key }
+                    local rn = Geom:new{ x = px + kw + S(56), y = foot_y, w = kw, h = key }
+                    Look.label(bb, "\u{2039}", rp.x, foot_y, kw, key, 16, { align = "center", color = h.pg > 1 and Look.INK or Look.LIGHT })
+                    Look.label(bb, h.pg .. "/" .. pages, px + kw, foot_y, S(56), key, 11, { align = "center", color = Look.GRAY })
+                    Look.label(bb, "\u{203A}", rn.x, foot_y, kw, key, 16, { align = "center", color = h.pg < pages and Look.INK or Look.LIGHT })
+                    self:hit(rp, function(p) if h.pg > 1 then h.pg = h.pg - 1 p:refresh("ui") end end)
+                    self:hit(rn, function(p) if h.pg < pages then h.pg = h.pg + 1 p:refresh("ui") end end)
+                end
             end
             return r.y + r.h - S(20)
         end,
@@ -492,7 +525,7 @@ function M.window(spec)
     }
     function h:set(t)
         if self.closed then return end
-        for _i, k in ipairs{ "book", "line", "pills", "stars" } do if t[k] then self.spec[k] = t[k] end end
+        for _i, k in ipairs(FIELDS) do if t[k] ~= nil then self.spec[k] = t[k] end end
         if t.tabs then
             local old = self.spec.tabs or {}
             for _i, nt in ipairs(t.tabs) do
@@ -516,11 +549,11 @@ function M.window(spec)
         local Blitbuffer = require("ffi/blitbuffer")
         local scratch = Blitbuffer.new(Screen:getWidth(), Screen:getHeight(), Blitbuffer.TYPE_BB8)
         self.fit, self.measuring = nil, true
-        local saved = { pg = self.pg }
+        local pg = self.pg
         self.pg = 1
         pcall(page.paintCard, page, scratch)
         self.measuring = nil
-        self.pg = saved.pg
+        self.pg = pg
         scratch:free()
         page.hits = {}
         if self.fit then page.card.h = self.fit page:init() end
@@ -571,58 +604,73 @@ function M.homeCard(bw, book, orig)
         if ext then bits[#bits + 1] = ext:upper() end
         return table.concat(bits, "  \u{00B7}  ")
     end
-    local function pills()
-        local main = (status == "complete" and _("Read again"))
+    local function action()
+        local label = (status == "complete" and _("Read again"))
             or ((pct or 0) > 0 and T(_("Continue · %1%"), math.floor(pct * 100 + 0.5))) or _("Read")
-        local fav = bw:_isFavorite(fp)
-        local list = {
-            { label = main, on_tap = function()
-                if h then h:close() end
-                UIManager:nextTick(function() require("bos_shelf").open(fp) end)
-            end },
-            { label = _("Favourite"), glyph = fav and "\u{F004}" or "\u{F08A}", on = false, on_tap = function()
-                bw:_setFavorite(fp, not bw:_isFavorite(fp))
-                changed = true
-                h:set{ pills = pills() }
-            end },
-        }
-        local function setStatus(st)
-            return function()
-                M.setSummary(fp, "status", st)
-                status, changed = st, true
-                h:set{ line = facts(), pills = pills() }
-            end
+        return { label = label, on_tap = function()
+            if h then h:close() end
+            UIManager:nextTick(function() require("bos_shelf").open(fp) end)
+        end }
+    end
+    local function heart()
+        return { on = bw:_isFavorite(fp), on_tap = function()
+            bw:_setFavorite(fp, not bw:_isFavorite(fp))
+            changed = true
+            h:set{ heart = heart() }
+        end }
+    end
+    local menu
+    local function setStatus(st)
+        return function()
+            M.setSummary(fp, "status", st)
+            status, changed = st, true
+            h:set{ line = facts(), action = action(), menu = menu() }
         end
+    end
+    menu = function()
         local function mark(st, text) return ((status == st) and "\u{2713} " or "") .. text end
-        list[#list + 1] = { label = mark("reading", _("Reading")), more = true, on_tap = setStatus("reading") }
-        list[#list + 1] = { label = mark("abandoned", _("On hold")), more = true, on_tap = setStatus("abandoned") }
-        list[#list + 1] = { label = mark("complete", _("Finished")), more = true, on_tap = setStatus("complete") }
-        list[#list + 1] = { label = _("Edit details"), on_tap = full("edit") }
-        list[#list + 1] = { label = _("Change cover"), on_tap = full("cover") }
-        list[#list + 1] = { label = _("Highlights and tags"), on_tap = full("description") }
+        local list = {
+            { text = mark("reading", _("Reading")), callback = setStatus("reading") },
+            { text = mark("abandoned", _("On hold")), callback = setStatus("abandoned") },
+            { text = mark("complete", _("Finished")), callback = setStatus("complete") },
+            { text = _("Edit details"), callback = full("edit"), separator_before = true },
+            { text = _("Change cover"), callback = full("cover") },
+            { text = _("Highlights and tags"), callback = full("description") },
+        }
         local okH, HC = pcall(require, "bos_hardcover")
         if okH and HC.signedIn() then
-            list[#list + 1] = { label = _("On Hardcover"), on_tap = function()
+            list[#list + 1] = { text = _("On Hardcover"), callback = function()
                 if h then h:close() end
                 UIManager:nextTick(function() pcall(function() require("bos_hardcover_ui").openForFile(fp) end) end)
             end }
-            list[#list + 1] = { label = _("Details from Hardcover"), on_tap = function()
+            list[#list + 1] = { text = _("Details from Hardcover"), callback = function()
                 if h then h:close() end
                 UIManager:nextTick(function() pcall(function() require("bos_hardcover_meta").run(fp) end) end)
             end }
         end
         return list
     end
+    local author = book.author or book.authors
+    if type(author) == "table" then author = table.concat(author, ", ") end
+    local first = author and (author:gsub("%s*[,;&\n].*$", ""):gsub("%s+and%s.*$", ""))
     h = M.window{
         caption = _("Book"),
-        book = { title = book.title, author = book.author or book.authors, filepath = fp },
+        book = { title = book.title, author = author, filepath = fp },
         line = facts(),
+        author_tap = first and first ~= "" and function()
+            if h then h:close() end
+            UIManager:nextTick(function()
+                pcall(function() require("bos_store").open{ query = first } end)
+            end)
+        end or nil,
+        heart = heart(),
         stars = { rating = rating, on_rate = function(n)
             pcall(function() bw:_setBookRating(book, n, { skip_rebuild = true }) end)
             rating, changed = n, true
         end },
         tabs = { { id = "description", label = _("About"), html = desc() } },
-        pills = pills(),
+        menu = menu(),
+        action = action(),
         on_close = function()
             if changed then UIManager:nextTick(function() pcall(function() bw:_rebuild() end) end) end
         end,
