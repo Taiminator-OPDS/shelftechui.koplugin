@@ -42,17 +42,6 @@ local function rectOutline(bb, x, y, w, h, t, ink)
 end
 G.rectOutline = rectOutline
 
-function G.home(bb, x, y, s, ink)
-    ink = ink or BLACK
-    local t = stroke(s)
-    local cx = x + s / 2
-    G.line(bb, x + s * 0.08, y + s * 0.48, cx - t / 2, y + s * 0.12, t, ink)
-    G.line(bb, cx - t / 2, y + s * 0.12, x + s * 0.92 - t, y + s * 0.48, t, ink)
-    local bx, bw = math.floor(x + s * 0.22), math.floor(s * 0.56)
-    local by = math.floor(y + s * 0.42)
-    rectOutline(bb, bx, by, bw, math.floor(y + s * 0.9) - by, t, ink)
-end
-
 function G.search(bb, x, y, s, ink)
     ink = ink or BLACK
     local t = stroke(s)
