@@ -145,8 +145,11 @@ local function inside(pos, r)
     return pos and r and pos.x >= r.x and pos.x < r.x + r.w and pos.y >= r.y and pos.y < r.y + r.h
 end
 
+-- (with a root, the whole window under the rect: its frame paints first,
+-- so the part draws on the theme's paper, ornaments and all)
 function Painted:repaint()
     if not self.dimen.x then return end
+    if self.root then UIManager:setDirty(self.root, "fast", self.dimen) return end
     UIManager:widgetRepaint(self, self.dimen.x, self.dimen.y)
     UIManager:setDirty(nil, "fast", self.dimen)
 end
@@ -467,9 +470,8 @@ local function header(dql, w)
     local key = S(42)
     local function theWord() return dql.lookupword or dql.word end
     return Painted:new{
-        width = w, height = h,
+        width = w, height = h, root = dql,
         draw = function(self, bb, x, y)
-            bb:paintRect(x, y, w, h, WHITE)
             local m = ST.margin + S(4)
             local right = x + w - S(6)
             self.close_rect = Geom:new{ x = right - key, y = y, w = key, h = S(50) }
@@ -610,19 +612,6 @@ local function chipCells(dql)
     }
 end
 
-local function hair() return math.max(1, S(1.5)) end
-
---- A rounded key: outlined, or filled when on.
-local function pill(bb, x, y, w, h, on, enabled)
-    local r = math.floor(h / 2)
-    if on then
-        bb:paintRoundedRect(x, y, w, h, BLACK, r)
-    else
-        bb:paintRoundedRect(x, y, w, h, WHITE, r)
-        bb:paintBorder(x, y, w, h, hair(), enabled == false and Blitbuffer.COLOR_LIGHT_GRAY or BLACK, r, true)
-    end
-end
-
 --- The keys along the bottom: the dictionaries (▾: every one, and what else
 --- the window can do), Dict | Wiki, X-Ray, Highlight.
 local function bottomBar(dql, w)
@@ -640,46 +629,35 @@ local function bottomBar(dql, w)
     local xr_w = math.floor(rest * 0.25)
     local hl_w = rest - seg_w - xr_w
     local bar = Painted:new{
-        width = w, height = h,
+        width = w, height = h, root = dql,
         draw = function(self, bb, x, y)
-            bb:paintRect(x, y, w, h, WHITE)
-            local cy = y + math.floor((h - ch) / 2)
+            -- the theme's keys (Look.button, Look.segments), as every page
+            local Look = require("bos_look")
+            local cy = y + math.floor((h - ch - Look.SHADOW_SMALL) / 2)
             self.rects = {}
             local cx = x + m
             -- the dictionaries
-            local down = self.open
-            pill(bb, cx, cy, start_w, ch, down)
-            uiText(bb, start_label, cx, cy, start_w, ch, { size = size, align = "center", color = down and WHITE or BLACK })
+            Look.button(bb, cx, cy, start_w - Look.SHADOW_SMALL, ch, start_label,
+                { size = size, on = self.open, keep_case = true })
             self.start_rect = Geom:new{ x = cx, y = cy, w = start_w, h = ch }
             cx = cx + start_w + gap
             -- Dict | Wiki
-            local r = math.floor(ch / 2)
-            bb:paintRoundedRect(cx, cy, seg_w, ch, WHITE, r)
-            local half = math.floor(seg_w / 2)
+            local seg = {}
             for i = 1, 2 do
-                local c = cells[i]
-                local sx = cx + (i - 1) * half
-                local sw = i == 1 and half or (seg_w - half)
-                local on = c.selected() or self.pressed == i
-                if on then
-                    bb:paintRoundedRect(sx, cy, sw, ch, BLACK, r)
-                    -- (square where the halves meet)
-                    if i == 1 then bb:paintRect(sx + sw - r, cy, r, ch, BLACK) else bb:paintRect(sx, cy, r, ch, BLACK) end
-                end
-                uiText(bb, c.text, sx, cy, sw, ch, { size = size, align = "center", color = on and WHITE or BLACK })
-                self.rects[i] = Geom:new{ x = sx, y = cy, w = sw, h = ch }
+                seg[i] = { text = cells[i].text, keep_case = true, size = size,
+                    selected = cells[i].selected() or self.pressed == i }
             end
-            bb:paintBorder(cx, cy, seg_w, ch, hair(), BLACK, r, true)
+            local _k, list = Look.segments(bb, cx, cy, seg_w - Look.SHADOW_SMALL, ch, seg, nil,
+                { size = size, shadow = Look.SHADOW_SMALL })
+            self.rects[1], self.rects[2] = list[1], list[2]
             cx = cx + seg_w + gap
             -- X-Ray, Highlight
             for j, cw in ipairs({ xr_w, hl_w }) do
                 local k = j + 2
                 local c = cells[k]
-                local on = c.selected() or self.pressed == k
-                local en = c.enabled ~= false
-                pill(bb, cx, cy, cw, ch, on, en)
-                uiText(bb, c.label and c.label() or c.text, cx + S(4), cy, cw - S(8), ch, { size = size, align = "center",
-                    color = on and WHITE or (en and BLACK or GRAY) })
+                Look.button(bb, cx, cy, cw - Look.SHADOW_SMALL, ch, c.label and c.label() or c.text,
+                    { size = size, on = c.selected() or self.pressed == k, enabled = c.enabled ~= false,
+                      keep_case = true })
                 self.rects[k] = Geom:new{ x = cx, y = cy, w = cw, h = ch }
                 cx = cx + cw + gap
             end
@@ -718,8 +696,9 @@ end
 
 -- ----- the re-layout ---------------------------------------------------------
 
---- The outer frame: the window and its hard shadow (included in its size, so
---- refreshes and "tap outside" cover the shadow too).
+--- The outer frame: the theme's card (Look.box: its frame, its ornaments,
+--- its shadow), as a page's; the shadow is in its size, so refreshes and
+--- "tap outside" cover it too.
 local Shadowed = WidgetContainer:extend{}
 
 function Shadowed:getSize()
@@ -731,13 +710,14 @@ function Shadowed:paintTo(bb, x, y)
     local s = self[1]:getSize()
     self.dimen = Geom:new{ x = x, y = y, w = s.w + ST.shadow, h = s.h + ST.shadow }
     local Look = require("bos_look")
-    Look.shadow(bb, x, y, s.w, s.h, ST.shadow)
+    Look.box(bb, x, y, s.w, s.h, { shadow = ST.shadow, border = Look.LINE })
     self[1]:paintTo(bb, x, y)
 end
 
 function M.restyle(dql)
     local W = dql.width
-    local b = ST.border
+    local Look = require("bos_look")
+    local b = Look.LINE + (Look.theme.frame == "ornate" and S(6) or S(2))
     local inner = W - 2 * b
     local pad = ST.margin + S(4)
     -- the definition: only as tall as fits in half the screen
@@ -761,8 +741,10 @@ function M.restyle(dql)
         dql.text_widget,
     }
 
+    -- (no frame of its own: Shadowed paints the theme's round it, and the
+    -- inset keeps the body off a tome's inner rule)
     local window = FrameContainer:new{
-        bordersize = b, color = BLACK, radius = ST.radius, margin = 0, padding = 0, background = WHITE,
+        bordersize = 0, margin = 0, padding = b, background = nil,
         VerticalGroup:new{
             align = "left",
             header(dql, inner),

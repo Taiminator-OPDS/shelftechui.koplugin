@@ -991,23 +991,14 @@ function Page.sections(plugin)
     end
     table.insert(connect.items, { heading = _("Hardcover") })
     table.insert(connect.items, {
-        text = _("Hardcover"),
+        text = _("Hardcover"), hc_page = true,
         description = _("hardcover.app, inside home: Want to read is a shelf, what you're reading there joins Reading, your stars and shelves go there as you read, the readers you follow are a key on home's bar (their libraries and figures in Insights), and the store opens on what's popular there."),
         mandatory_func = function()
             local HC = require("bos_hardcover")
             local u = HC.user()
             return HC.signedIn() and (u and (u.name or u.username) or _("On")) or _("Sign in")
         end,
-        callback = function()
-            local HUI = require("bos_hardcover_ui")
-            if require("bos_hardcover").signedIn() then HUI.settings() else HUI.signIn() end
-        end,
-    })
-    table.insert(connect.items, {
-        text = _("Hardcover settings"),
-        description = _("What's sent as you read (shelves, progress, a rating at the end), who sees the quotes you share, and the tab on a book's window."),
-        keep_menu_open = true,
-        callback = function() require("bos_hardcover_ui").settings() end,
+        sub_item_table_func = function() return require("bos_hardcover_ui").settingsItems() end,
     })
     table.insert(connect.items, { heading = _("Recommendations") })
     do

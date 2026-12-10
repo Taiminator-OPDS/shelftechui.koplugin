@@ -498,7 +498,8 @@ function M.page(file, reader, opts)
         for i, r in ipairs(rects) do self:hit(r, function() set("rating", (tonumber(sm.rating) == i and i == 1) and nil or i) end) end
         y = y + S(52)
         -- your review: tap to write it
-        local rh = S(78)
+        local tight = self.card.tight
+        local rh = tight and S(56) or S(78)
         Look.box(bb, x, y, w - Look.SHADOW_SMALL, rh, {})
         local note = sm.note and sm.note ~= "" and sm.note
         Page.wrap(bb, note or _("A few words about the book…"), Look.serif(14, false, true), x + S(14), y + S(10), w - S(32), 2, S(24),
@@ -515,6 +516,7 @@ function M.page(file, reader, opts)
             Look.label(bb, _("Next"), x, y, w, S(18), 9, {})
             y = y + S(28)
             local cw, ch = S(70), S(105)
+            if tight then cw, ch = S(50), S(75) end
             local tx, tw = x + cw + S(18), w - cw - S(18)
             local open
             if nxt then
@@ -550,7 +552,7 @@ function M.page(file, reader, opts)
             { _("Close book"), go(function() reader:onClose() end), true },
         } or { { _("Done"), function() page:onClose() end } }
         y = y + S(6)
-        local k3 = math.floor((w - gap * (#last - 1)) / #last)
+        local k3 = math.floor((w - Look.SHADOW_SMALL - gap * (#last - 1)) / #last)
         for i, k in ipairs(last) do
             local kx = x + (i - 1) * (k3 + gap)
             Look.button(bb, kx, y, k3, S(48), k[1], { on = k[3] })

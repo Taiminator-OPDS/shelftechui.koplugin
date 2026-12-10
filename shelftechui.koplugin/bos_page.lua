@@ -217,14 +217,20 @@ function Page:paintCard(bb)
         local ok, err = pcall(self.draw, self, bb, r.y + hh + S(14), r.w - S(40))
         if not ok then logger.warn("ShelfTechUI: page draw:", err) end
         -- (a card's body says where it ended: taller than the card, as with a
-        -- larger interface size, the card grows to hold it, once)
+        -- larger interface size or a theme's bigger type, the card grows to
+        -- hold it and is painted again at once, so nothing is ever left
+        -- hanging past its frame; past the screen, the body is asked to
+        -- tighten (card.tight))
         local need = ok and type(err) == "number" and (err + S(20) - r.y)
-        if need and need > r.h and need ~= self.card.fit and r.h < Screen:getHeight() - S(48) then
-            self.card.fit = need
-            UIManager:nextTick(function()
-                self:init()
-                UIManager:setDirty("all", "ui")
-            end)
+        if need and need > r.h and not self._refit then
+            local max = Screen:getHeight() - 2 * S(24)
+            if need > max and not self.card.tight then self.card.tight = true end
+            self.card.fit = math.min(need, max)
+            self:init()
+            self._refit = true
+            self:paintCard(bb)
+            self._refit = nil
+            UIManager:setDirty("all", "ui")
         end
     end
 end

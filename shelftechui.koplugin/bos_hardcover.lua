@@ -367,7 +367,9 @@ function M.signOut()
                 { ["Content-Type"] = "application/x-www-form-urlencoded" })
         end, function() end, 20)
     end
-    for _i, k in ipairs({ "token", "refresh", "expires", "user", "client_used", "queue" }) do set(k, nil) end
+    local pic = M.avatarPath()
+    if pic then pcall(os.remove, pic) end
+    for _i, k in ipairs({ "token", "refresh", "expires", "user", "client_used", "queue", "avatar_at" }) do set(k, nil) end
     M.cache = {}
     M.mineClear()
 end
@@ -1748,6 +1750,35 @@ function M.fetchCovers(books, done, max)
             return got
         end, function(ok, got) if ok and (got or 0) > 0 and done then done() end end, 70)
     end
+end
+
+--- Your picture on Hardcover, if it's been fetched (the start menu's corner).
+function M.avatarPath()
+    if not M.signedIn() then return nil end
+    local path = coverDir() .. "/me.jpg"
+    if require("libs/libkoreader-lfs").attributes(path, "mode") == "file" then return path end
+end
+
+--- Fetch it (once a day at most); done() when a new one arrived.
+function M.fetchAvatar(done)
+    if not (M.signedIn() and connected()) then return end
+    local at = get("avatar_at")
+    if type(at) == "number" and os.time() - at < 86400 and M.avatarPath() then return end
+    set("avatar_at", os.time())
+    call("{ me { id cached_image } }", nil, function(url)
+        if type(url) ~= "string" then return end
+        local path = coverDir() .. "/me.jpg"
+        Async().run(function()
+            local ok, res = pcall(function()
+                return require("lib/bookshelf_cover_fetch").download(url, path, nil, nil, { block_timeout = 8, total_timeout = 15 })
+            end)
+            if ok and res then shrink(path) end
+            return ok and res
+        end, function(ok, got) if ok and got and done then done() end end, 30)
+    end, function(data)
+        local u = first(data.me)
+        return u and imageUrl(u.cached_image) or false
+    end)
 end
 
 --- Old covers go (kept a month).

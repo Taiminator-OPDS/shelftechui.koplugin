@@ -2,17 +2,17 @@
 The start menu (≡ on home's bar, the reader's launcher): an app launcher, as
 a desktop's start menu, over most of the screen.
 
-  [ Wednesday, December 9                                   × ]
-  [ “The quote of the day…”  — Book, Author ]   tap: whole; hold: another
-  [ YOURS | ALL ]                                         ‹ 1/2 ›
+    Wednesday, December 9                                  👁  ×
+    “The quote of the day…”  — Book, Author     tap: whole; hold: another
   [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it
   [ Storefront ] [ LocalSend ] …   (its own screen, or its settings menu)
   ─────────────────────────────────────────────────────────────
-  [ ⚙ Settings ]            [ Close book ]                [ ⏻ ]
+  (◉)        Close book        ‹ 1/2 ›                       ⚙   ⏻
 
-Yours: the plugins you installed; All: KOReader's own too. A plugin opens
-the way it does from KOReader's menu (lib/bookshelf_plugin_scan): its own
-screen, or its menu of settings. The quote's source and the rest are in
+👁: every plugin, KOReader's own too; crossed out, only the ones you
+installed (remembered: "startmenu_all"). (◉): your Hardcover picture, which
+opens Hardcover's settings. A plugin opens the way it does from KOReader's
+menu (lib/bookshelf_plugin_scan): its own screen, or its menu of settings. The quote's source and the rest are in
 Settings → Home → Quote in the start menu (bos_daily.quoteItems).
 
   StartMenu.open(bw, bottom_inset, _burger, context)   context: "library" | "reader"
@@ -100,15 +100,69 @@ local function tile(bb, x, y, w, h, p)
     name:free()
 end
 
+-- A glyph, centred in a rect.
+local function glyph(bb, g, r, px, color)
+    local TextWidget = require("ui/widget/textwidget")
+    local t = TextWidget:new{ text = g, face = UI.symbolFace(UI.ptForPx(px)), fgcolor = color or Look.INK }
+    local sz = t:getSize()
+    t:paintTo(bb, r.x + math.floor((r.w - sz.w) / 2), r.y + math.floor((r.h - sz.h) / 2))
+    t:free()
+end
+
+-- Your Hardcover picture, round, d across (kept decoded while it's the same).
+local avatar_bb, avatar_key
+local function avatar(bb, x, y, d)
+    local path = require("bos_hardcover").avatarPath()
+    if path then
+        local key = path .. d .. (require("libs/libkoreader-lfs").attributes(path, "modification") or 0)
+        if avatar_key ~= key then
+            if avatar_bb then avatar_bb:free() end
+            avatar_bb, avatar_key = nil, key
+            pcall(function()
+                local RenderImage = require("ui/renderimage")
+                local src = RenderImage:renderImageFile(path, false)
+                local w, h = src:getWidth(), src:getHeight()
+                local k = math.max(d / w, d / h)
+                local sc = RenderImage:scaleBlitBuffer(src, math.ceil(w * k), math.ceil(h * k), true)
+                avatar_bb = sc
+            end)
+        end
+    end
+    local r = math.floor(d / 2)
+    if avatar_bb then
+        local ox = math.floor((avatar_bb:getWidth() - d) / 2)
+        local oy = math.floor((avatar_bb:getHeight() - d) / 2)
+        bb:blitFrom(avatar_bb, x, y, ox, oy, d, d)
+        -- (round: the paper back outside the circle, row by row)
+        for dy = 0, d - 1 do
+            local cy = dy - r + 0.5
+            local half = math.floor(math.sqrt(math.max(0, r * r - cy * cy)))
+            local side = r - half
+            if side > 0 then
+                bb:paintRect(x, y + dy, side, 1, Look.PAPER)
+                bb:paintRect(x + d - side, y + dy, side, 1, Look.PAPER)
+            end
+        end
+    else
+        -- (none yet: the person glyph)
+        glyph(bb, "\u{F007}", Geom:new{ x = x, y = y, w = d, h = d }, math.floor(d * 0.5))
+    end
+    bb:paintBorder(x, y, d, d, math.max(1, S(1.5)), Look.INK, r)
+end
+
 function StartMenu.open(bw, bottom_inset, _burger, context)
     if StartMenu._live and not StartMenu._live.closed then UIManager:close(StartMenu._live) end
     local Quotes = require("lib/bookshelf_quotes")
+    local Store = require("bos_settings_store")
+    local HC = require("bos_hardcover")
     Quotes.opened = (Quotes.opened or 0) + 1
     local in_reader = context == "reader"
     local all = plugins()
     local mine = {}
     for _i, p in ipairs(all) do if p.yours then mine[#mine + 1] = p end end
-    local o = { which = #mine > 0 and "yours" or "all", pg = 1 }
+    -- (the eye: every plugin, or yours; as it was left)
+    local o = { all = Store.get("startmenu_all") ~= false, pg = 1 }
+    if #mine == 0 then o.all = true end
     local W, H = Screen:getWidth(), Screen:getHeight()
     local page
     page = Page:new{
@@ -117,20 +171,32 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
-            local foot = r.y + r.h - S(16) - S(44)
-            -- the quote of the day
+            local key = S(44)
+            -- the eye, in line with the date (left of ×)
+            local hh = Page.HEADER_H + S(8)
+            local er = Geom:new{ x = r.x + r.w - 2 * key - S(14), y = r.y + Look.LINE, w = key, h = hh }
+            glyph(bb, o.all and "\u{F06E}" or "\u{F070}", er, S(22), #mine == 0 and Look.LIGHT or nil)
+            if #mine > 0 then
+                self:hit(er, function(p)
+                    o.all, o.pg = not o.all, 1
+                    Store.set("startmenu_all", o.all)
+                    p:refresh("ui")
+                end)
+            end
+            local foot_h = S(52)
+            local foot = r.y + r.h - S(12) - foot_h
+            -- the quote of the day, unframed
             local okQ, q = pcall(Quotes.ofTheDay)
             if okQ and q and q.text then
                 local who = {}
                 if q.title and q.title ~= "" then who[#who + 1] = q.title end
                 if q.author and q.author ~= "" then who[#who + 1] = q.author end
                 local face = Look.serif(15, false, true)
-                local th = Page.wrap(nil, "\u{201C}" .. q.text .. "\u{201D}", face, 0, 0, w - S(28), 4, S(24))
-                local qh = th + S(20) + (#who > 0 and S(24) or 0)
-                Look.box(bb, x, y, w - Look.SHADOW, qh, { shadow = Look.SHADOW })
-                Page.wrap(bb, "\u{201C}" .. q.text .. "\u{201D}", face, x + S(14), y + S(10), w - S(28) - Look.SHADOW, 4, S(24))
+                local text = "\u{201C}" .. q.text .. "\u{201D}"
+                local th = Page.wrap(bb, text, face, x, y, w, 3, S(24))
+                local qh = th + (#who > 0 and S(24) or 0)
                 if #who > 0 then
-                    Look.label(bb, "\u{2014} " .. table.concat(who, ", "), x + S(14), y + S(10) + th, w - S(28) - Look.SHADOW, S(22), 10,
+                    Look.label(bb, "\u{2014} " .. table.concat(who, ", "), x, y + th, w, S(22), 10,
                         { color = Look.GRAY, keep_case = true })
                 end
                 self:hit(Geom:new{ x = x, y = y, w = w, h = qh }, function(p)
@@ -140,38 +206,18 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     Quotes.reroll()
                     p:refresh("ui")
                 end)
-                y = y + qh + Look.SHADOW + S(16)
+                y = y + qh + S(18)
             end
-            -- Yours | All, and the page
-            local list = o.which == "yours" and mine or all
+            -- the plugins
+            local list = o.all and all or mine
             local cols = W > H and 6 or 4
             local gap = S(10)
             local tw = math.floor((w - (cols - 1) * gap) / cols)
             local th = S(112)
-            local rows = math.max(1, math.floor((foot - S(16) - (y + S(40) + S(14))) / (th + gap)))
+            local rows = math.max(1, math.floor((foot - S(14) - y + gap) / (th + gap)))
             local per = rows * cols
             local pages = math.max(1, math.ceil(#list / per))
             o.pg = math.max(1, math.min(o.pg, pages))
-            local segw = math.min(S(260), math.floor(w * 0.5))
-            local by_key = Look.segments(bb, x, y, segw, S(40), {
-                { key = "yours", text = _("Yours"), enabled = #mine > 0 },
-                { key = "all", text = _("All") },
-            }, o.which)
-            for k, rect in pairs(by_key) do
-                if k ~= "yours" or #mine > 0 then
-                    self:hit(rect, function(p) o.which, o.pg = k, 1 p:refresh("ui") end)
-                end
-            end
-            if pages > 1 then
-                local kw = S(44)
-                local rx = x + w - kw - Look.SHADOW_SMALL
-                local rn = Look.button(bb, rx, y, kw, S(40), "\u{203A}", { size = 15, enabled = o.pg < pages })
-                Look.label(bb, o.pg .. "/" .. pages, rx - S(70), y, S(66), S(40), 11, { align = "center" })
-                local rp = Look.button(bb, rx - S(70) - kw, y, kw, S(40), "\u{2039}", { size = 15, enabled = o.pg > 1 })
-                if o.pg < pages then self:hit(rn, function(p) o.pg = o.pg + 1 p:refresh("ui") end) end
-                if o.pg > 1 then self:hit(rp, function(p) o.pg = o.pg - 1 p:refresh("ui") end) end
-            end
-            y = y + S(40) + S(16)
             if #list == 0 then
                 Page.wrap(bb, _("No plugins to show."), Look.serif(15, false, true), x, y, w, 2, S(23), Look.GRAY)
             end
@@ -186,16 +232,31 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     UIManager:nextTick(function() launch(p) end)
                 end)
             end
-            -- Settings · (Close book) · ⏻
-            bb:paintRect(r.x + S(12), foot - S(14), r.w - S(24), Look.LINE, Look.INK)
-            local sw = math.min(S(220), math.floor(w * 0.4))
-            local rs = Look.button(bb, x, foot, sw, S(44), _("Settings"), { size = 12 })
-            self:hit(rs, function(p)
-                UIManager:close(p)
-                UIManager:nextTick(function() require("dispatcher"):execute({ bookshelfos_settings = true }) end)
-            end)
-            local pw = S(64)
-            local rpw = Look.button(bb, x + w - pw - Look.SHADOW_SMALL, foot, pw, S(44), "\u{23FB}", { size = 15, keep_case = true })
+            -- the foot: (you) · Close book · ‹ 1/2 › · ⚙ ⏻, no boxes
+            bb:paintRect(r.x + S(12), foot - S(8), r.w - S(24), Look.LINE, Look.INK)
+            local ax = x
+            if HC.signedIn() then
+                local d = S(40)
+                avatar(bb, ax, foot + math.floor((foot_h - d) / 2), d)
+                self:hit(Geom:new{ x = ax - S(6), y = foot, w = d + S(12), h = foot_h }, function(p)
+                    UIManager:close(p)
+                    UIManager:nextTick(function() require("bos_hardcover_ui").settings() end)
+                end)
+                ax = ax + d + S(18)
+                HC.fetchAvatar(function() if not self.closed then self:refresh("ui") end end)
+            end
+            if in_reader then
+                local cw = Look.label(bb, _("Close book"), ax, foot, S(200), foot_h, 12, {}) or S(100)
+                self:hit(Geom:new{ x = ax - S(6), y = foot, w = cw + S(12), h = foot_h }, function(p)
+                    UIManager:close(p)
+                    UIManager:nextTick(function()
+                        local ui = liveUI()
+                        if ui and ui.onHome then ui:onHome() end
+                    end)
+                end)
+            end
+            local rpw = Geom:new{ x = x + w - key, y = foot, w = key, h = foot_h }
+            glyph(bb, UI.GLYPH.power, rpw, S(22))
             self:hit(rpw, function(p)
                 local function act(id) return function()
                     UIManager:close(p)
@@ -205,18 +266,25 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     { text = _("Sleep"), callback = act("suspend") },
                     { text = _("Restart KOReader"), callback = act("restart") },
                     { text = _("Exit KOReader"), callback = act("exit") },
-                }, Geom:new{ x = rpw.x, y = rpw.y, w = rpw.w, h = rpw.h })
+                }, rpw)
             end)
-            if in_reader then
-                local cw = math.min(S(220), math.floor(w * 0.36))
-                local rc = Look.button(bb, x + sw + S(14), foot, cw, S(44), _("Close book"), { size = 12 })
-                self:hit(rc, function(p)
-                    UIManager:close(p)
-                    UIManager:nextTick(function()
-                        local ui = liveUI()
-                        if ui and ui.onHome then ui:onHome() end
-                    end)
-                end)
+            local rs = Geom:new{ x = rpw.x - key - S(10), y = foot, w = key, h = foot_h }
+            glyph(bb, UI.GLYPH.cog, rs, S(22))
+            self:hit(rs, function(p)
+                UIManager:close(p)
+                UIManager:nextTick(function() require("dispatcher"):execute({ bookshelfos_settings = true }) end)
+            end)
+            if pages > 1 then
+                -- (the page, between: ‹ n/m ›; a swipe turns it too)
+                local pw = S(170)
+                local px = rs.x - S(16) - pw
+                local rp = Geom:new{ x = px, y = foot, w = key, h = foot_h }
+                local rn = Geom:new{ x = px + pw - key, y = foot, w = key, h = foot_h }
+                glyph(bb, "\u{F053}", rp, S(16), o.pg > 1 and Look.INK or Look.LIGHT)
+                glyph(bb, "\u{F054}", rn, S(16), o.pg < pages and Look.INK or Look.LIGHT)
+                Look.label(bb, o.pg .. "/" .. pages, px + key, foot, pw - 2 * key, foot_h, 11, { align = "center" })
+                if o.pg > 1 then self:hit(rp, function(p) o.pg = o.pg - 1 p:refresh("ui") end) end
+                if o.pg < pages then self:hit(rn, function(p) o.pg = o.pg + 1 p:refresh("ui") end) end
             end
         end,
         on_swipe = function(self, dir)

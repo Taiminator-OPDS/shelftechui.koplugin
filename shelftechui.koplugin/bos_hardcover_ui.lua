@@ -849,51 +849,82 @@ end
 
 -- ---------------------------------------------------------------- settings
 
---- Hardcover's settings, as a short list (also under Settings → Connect).
-function M.settings()
-    local function yesno(key, default) return HC.get(key, default) and _("Yes") or _("No") end
-    local items
-    local function build()
-        local u = HC.user()
-        items = {
-            -- (your page there -- profile, the readers you follow, your
-            -- goal -- now that its shelves and books are home's)
-            { text = HC.signedIn() and T(_("Your Hardcover page (%1)…"), u and (u.name or u.username) or "?") or _("Sign in to Hardcover…"),
-                callback = function() M.open() end },
-            { text = T(_("Shelve books as you read them: %1"), yesno("auto_status", true)), callback = function()
-                HC.set("auto_status", not HC.get("auto_status", true)) M.settings() end },
-            { text = T(_("Send how far along you are: %1"), yesno("auto_progress", true)), callback = function()
-                HC.set("auto_progress", not HC.get("auto_progress", true)) M.settings() end },
-            { text = T(_("Quotes you share are: %1"), ({ _("Public"), _("For followers"), _("Private") })[HC.get("quote_privacy", 1)] or _("Public")),
-                callback = function() HC.set("quote_privacy", HC.get("quote_privacy", 1) % 3 + 1) M.settings() end },
-            { text = T(_("Friends on home's covers: %1"), yesno("home_badges", true)), callback = function()
-                HC.set("home_badges", not HC.get("home_badges", true))
-                HC.links_gen = (HC.links_gen or 0) + 1
-                pcall(function() require("bos_home").refresh() end)
-                M.settings() end },
-            { text = T(_("Reading on Hardcover, on home's Reading shelf: %1"), yesno("reading_ghosts", true)), callback = function()
-                HC.set("reading_ghosts", not HC.get("reading_ghosts", true))
-                pcall(function() require("bos_home").refresh() end)
-                M.settings() end },
-            { text = T(_("What friends are reading, in For you: %1"), yesno("friends_picks", true)), callback = function()
-                HC.set("friends_picks", not HC.get("friends_picks", true))
-                pcall(function() require("lib/bookshelf_sources").changed("stui_online") end)
-                M.settings() end },
-            { text = T(_("On Home, your books not on this device: %1"),
-                ({ reading_want = _("Reading and Want to read"), reading = _("Reading"), off = _("None") })[HC.get("library_ghosts", "off")] or _("None")),
-                callback = function()
-                    local nxt = { reading_want = "reading", reading = "off", off = "reading_want" }
-                    HC.set("library_ghosts", nxt[HC.get("library_ghosts", "off")] or "off")
-                    pcall(function() require("bos_home").refresh() end)
-                    M.settings() end },
-            { text = T(_("Hardcover keys in a book's window: %1"), HC.get("tab_hidden") and _("No") or _("Yes")), callback = function()
-                HC.set("tab_hidden", not HC.get("tab_hidden") and true or nil) M.settings() end },
-            { text = _("Sync this device's reading…"), callback = function() M.sync() end },
-            { text = HC.clientId() and _("App ID: set (link codes)") or _("App ID: none (sign in with a key)"), callback = function() M.askClientId() end },
-        }
+--- Hardcover's page in the Settings app (Connect → Hardcover): who you
+--- are there, what's sent as you read, what shows at home.
+function M.settingsItems()
+    local function toggle(key, default, text, help, after)
+        return { text = text, description = help, keep_menu_open = true,
+            checked_func = function() return HC.get(key, default) and true or false end,
+            callback = function()
+                HC.set(key, not HC.get(key, default))
+                if after then pcall(after) end
+            end }
     end
-    build()
-    UI.openList(items, nil)
+    local function choice(key, default, text, opts, after)
+        local sub = {}
+        for _i, o in ipairs(opts) do
+            sub[#sub + 1] = { text = o[2], radio = true, keep_menu_open = true,
+                checked_func = function() return HC.get(key, default) == o[1] end,
+                callback = function() HC.set(key, o[1]) if after then pcall(after) end end }
+        end
+        return { text = text, sub_item_table = sub,
+            mandatory_func = function()
+                for _i, o in ipairs(opts) do if HC.get(key, default) == o[1] then return o[2] end end
+            end }
+    end
+    local function homeChanged() require("bos_home").refresh() end
+    if not HC.signedIn() then
+        return { { text = _("Sign in to Hardcover"), description = _("With a key from hardcover.app, or a short code."),
+            callback = function() M.signIn() end },
+            { text = HC.clientId() and _("App ID: set (link codes)") or _("App ID: none (sign in with a key)"),
+                keep_menu_open = true, callback = function() M.askClientId() end } }
+    end
+    local u = HC.user()
+    return {
+        { heading = _("Account") },
+        { text = T(_("Your Hardcover page (%1)"), u and (u.name or u.username) or "?"),
+            description = _("Your figures, your goal, the readers you follow."),
+            callback = function() M.open() end },
+        { text = _("Sync this device's reading"), callback = function() M.sync() end },
+        { heading = _("As you read") },
+        toggle("auto_status", true, _("Shelve books as you read them"),
+            _("Reading when you start a book, Finished at its end.")),
+        toggle("auto_progress", true, _("Send how far along you are")),
+        choice("quote_privacy", 1, _("Quotes you share are"),
+            { { 1, _("Public") }, { 2, _("For followers") }, { 3, _("Private") } }),
+        { heading = _("At home") },
+        toggle("home_badges", true, _("Friends on home's covers"), nil, function()
+            HC.links_gen = (HC.links_gen or 0) + 1
+            homeChanged()
+        end),
+        toggle("reading_ghosts", true, _("Reading on Hardcover, on the Reading shelf"), nil, homeChanged),
+        toggle("friends_picks", true, _("What friends are reading, in For you"), nil, function()
+            require("lib/bookshelf_sources").changed("stui_online")
+        end),
+        choice("library_ghosts", "off", _("Your books not on this device"),
+            { { "reading_want", _("Reading and Want to read") }, { "reading", _("Reading") }, { "off", _("None") } },
+            homeChanged),
+        { text = _("Hardcover keys in a book's window"), keep_menu_open = true,
+            checked_func = function() return not HC.get("tab_hidden") end,
+            callback = function() HC.set("tab_hidden", not HC.get("tab_hidden") and true or nil) end },
+        { heading = _("Signing in") },
+        { text = HC.clientId() and _("App ID: set (link codes)") or _("App ID: none (sign in with a key)"),
+            keep_menu_open = true, callback = function() M.askClientId() end },
+    }
+end
+
+--- Open the Settings app on Hardcover's page.
+function M.settings()
+    local Settings = require("bos_settings")
+    local s = Settings.top()
+    if not s then return end
+    s:showHome()
+    local scr = s.screen
+    for _i, sec in ipairs(scr and scr.sections or {}) do
+        for i, it in ipairs(sec.items or {}) do
+            if it.hc_page then scr:openPath(sec.items, { i, 0 }) return end
+        end
+    end
 end
 
 function M.askClientId()
