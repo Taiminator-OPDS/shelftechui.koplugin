@@ -173,22 +173,23 @@ function Card:paintTo(bb, x, y)
     self[1]:paintTo(bb, x + t + self.padding, y + t + self.padding)
 end
 
--- The sheet: white panel with a black rule along its rounded top edge.
--- Its bottom edge (and bottom corners) is pushed below the screen.
-local Sheet = WidgetContainer:extend{ radius = 0, rule = 0, extra_bottom = 0 }
+-- The sheet: a card standing at the foot of the page, as the reader menu's
+-- (the theme's frame and shadow, a margin all round).
+local Sheet = WidgetContainer:extend{ margin = 0 }
 
 function Sheet:getSize()
     local s = self[1]:getSize()
-    return Geom:new{ w = Screen:getWidth(), h = s.h + self.rule + self.extra_bottom }
+    return Geom:new{ w = Screen:getWidth(), h = s.h + self.margin }
 end
 
 function Sheet:paintTo(bb, x, y)
     local sz = self:getSize()
-    -- Only the on-screen part counts (refreshes and "tap outside to close").
-    self.dimen = Geom:new{ x = x, y = y, w = sz.w, h = math.min(sz.h, Screen:getHeight() - y) }
-    bb:paintRoundedRect(x, y, sz.w, sz.h, BLACK, self.radius)
-    bb:paintRoundedRect(x, y + self.rule, sz.w, sz.h - self.rule, WHITE, self.radius)
-    self[1]:paintTo(bb, x, y + self.rule)
+    local Look = require("bos_look")
+    local m = self.margin
+    local cw, ch = sz.w - 2 * m - Look.SHADOW, sz.h - m - Look.SHADOW
+    self.dimen = Geom:new{ x = x, y = y, w = sz.w, h = sz.h }
+    Look.box(bb, x + m, y, cw, ch, { shadow = Look.SHADOW })
+    self[1]:paintTo(bb, x + m, y)
 end
 
 -- Square checkbox, filled with a white tick when on (bookshelf's check-square).
@@ -504,9 +505,10 @@ local function segmented(cells, selected, w, enabled, on_tap, on_hold)
                 dimen = Geom:new{ w = math.floor(this_w * 0.5), h = S(2) }, background = GRAY_TEXT } }
         end
     end
-    return FrameContainer:new{
+    -- (the theme's corners, as every key here)
+    return require("bos_look").rounded(FrameContainer:new{
         bordersize = b, margin = 0, padding = 0, color = ink, background = WHITE, hg,
-    }
+    }, b, ink)
 end
 
 -- [−] ===bar=== [+]
@@ -550,56 +552,40 @@ function Redesign.tabName(tab, idx)
     return first and (first.name_text or first.alt_name_text) or tostring(idx)
 end
 
+-- Screen · Margins · Page · Text · Contrast · More as words (bos_page.tabs),
+-- the chosen one bold and underlined; × at the right.
 function Redesign.buildStrip(dialog, w)
     local opts = dialog.config_options
     local h = STYLE.strip_h
-    local b = STYLE.strip_line
-    local close_w = S(50)
-    local n = #opts
-    local inner_w = w - 2 * b - n * b - close_w
-    local cw = math.floor(inner_w / n)
-    local extra = inner_w - cw * n
-    local fsize = 16
-    for _ = 1, 6 do
-        local fits = true
-        for i, tab in ipairs(opts) do
-            local tw = TextWidget:new{ text = upper(Redesign.tabName(tab, i)), face = require("bos_look").mono(fsize - 2), bold = true }
-            if tw:getSize().w > cw - S(14) then fits = false end
-            tw:free()
-        end
-        if fits then break end
-        fsize = fsize - 1
+    local close_w = S(44)
+    local cells = {}
+    for i, tab in ipairs(opts) do cells[i] = { key = i, text = Redesign.tabName(tab, i) } end
+    local strip = WidgetContainer:new{ dimen = Geom:new{ w = w, h = h } }
+    function strip:getSize() return Geom:new{ w = w, h = h } end
+    function strip:paintTo(bb, x, y)
+        self.dimen = Geom:new{ x = x, y = y, w = w, h = h }
+        local Look = require("bos_look")
+        self.rects = require("bos_page").tabs(bb, x, y, w - close_w - S(10), h, cells, dialog.panel_index, 13)
+        Look.label(bb, "\u{00D7}", x + w - close_w, y, close_w, h, 20, { align = "center", keep_case = true })
+        self.close_rect = Geom:new{ x = x + w - close_w, y = y, w = close_w, h = h }
     end
-    local hg = HorizontalGroup:new{}
-    for i, tab in ipairs(opts) do
-        if i > 1 then
-            table.insert(hg, LineWidget:new{ dimen = Geom:new{ w = b, h = h }, background = BLACK })
-        end
-        local this_w = cw + (i == 1 and extra or 0)
-        local sel = i == dialog.panel_index
-        table.insert(hg, Tap:new{
-            width = this_w, height = h,
-            callback = function()
-                if dialog.panel_index ~= i then
-                    dialog:handleEvent(require("ui/event"):new("ShowConfigPanel", i))
+    return Tap:new{
+        width = w, height = h,
+        callback = function(ges)
+            local p = ges.pos
+            local function inside(r) return r and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h end
+            if inside(strip.close_rect) then return dialog:closeDialog() end
+            for i, r in pairs(strip.rects or {}) do
+                if inside(r) then
+                    if dialog.panel_index ~= i then
+                        dialog:handleEvent(require("ui/event"):new("ShowConfigPanel", i))
+                    end
+                    return
                 end
-            end,
-            FrameContainer:new{
-                bordersize = 0, margin = 0, padding = 0, background = WHITE, invert = sel,
-                CenterContainer:new{ dimen = Geom:new{ w = this_w, h = h },
-                    TextWidget:new{ text = upper(Redesign.tabName(tab, i)), face = require("bos_look").mono(fsize - 2), bold = true,
-                                    max_width = this_w - S(4) } },
-            },
-        })
-    end
-    table.insert(hg, LineWidget:new{ dimen = Geom:new{ w = b, h = h }, background = BLACK })
-    table.insert(hg, Tap:new{
-        width = close_w, height = h,
-        callback = function() dialog:closeDialog() end,
-        CenterContainer:new{ dimen = Geom:new{ w = close_w, h = h },
-            IconWidget:new{ icon = "close", width = S(24), height = S(24) } },
-    })
-    return FrameContainer:new{ bordersize = b, margin = 0, padding = 0, color = BLACK, hg }
+            end
+        end,
+        strip,
+    }
 end
 
 -- Label line: name (hold for help/values) ..... [chip]
@@ -1186,7 +1172,9 @@ end
 
 function Redesign.update(dialog)
     local W = Screen:getWidth()
-    local w = W - 2 * STYLE.margin
+    local Look = require("bos_look")
+    local cm = S(18)                       -- the card's margin on the page
+    local w = W - 2 * cm - Look.SHADOW - 2 * STYLE.margin
     local strip = Redesign.buildStrip(dialog, w)
     local panel, count = Redesign.buildPanel(dialog, w)
     dialog._redesign_rows = count
@@ -1199,14 +1187,13 @@ function Redesign.update(dialog)
         VerticalSpan:new{ width = S(18) },
     }
     local sheet = Sheet:new{
-        radius = STYLE.radius,
-        rule = STYLE.top_rule,
-        extra_bottom = STYLE.radius,
-        HorizontalGroup:new{ HorizontalSpan:new{ width = STYLE.margin }, content },
+        margin = cm,
+        HorizontalGroup:new{ HorizontalSpan:new{ width = STYLE.margin },
+            VerticalGroup:new{ align = "left", content, VerticalSpan:new{ width = Look.SHADOW } } },
     }
     dialog.dialog_frame = sheet
     dialog[1] = BottomContainer:new{
-        dimen = Geom:new{ w = W, h = Screen:getHeight() + STYLE.radius },
+        dimen = Geom:new{ w = W, h = Screen:getHeight() },
         sheet,
     }
 end
