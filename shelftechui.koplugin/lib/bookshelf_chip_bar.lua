@@ -1547,9 +1547,11 @@ function ChipBar:_initBreadcrumb()
             invert  = current_chip.selected and not act_has,
             border  = act_has and Blitbuffer.COLOR_BLACK or _stripInk(),
         }
-        -- a rounded key of its own, a little apart from the pills
-        current_widget = require("bos_look").rounded(current_widget, Size.border.thin,
-            act_has and Blitbuffer.COLOR_BLACK or _stripInk())
+        -- a rounded key of its own, a little apart from the pills (rounded
+        -- in every theme, as home's other chips)
+        local Look = require("bos_look")
+        current_widget = Look.rounded(current_widget, Size.border.thin,
+            act_has and Blitbuffer.COLOR_BLACK or _stripInk(), Look.S(Look.ROUND))
     end
 
     -- Arrow-left prefix is reserved for the explicit Back pill in search
