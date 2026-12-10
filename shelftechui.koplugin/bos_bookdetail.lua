@@ -569,21 +569,14 @@ end
 
 --- A book on the device, in the same card (home's hold, its book info):
 --- read or go on reading, your stars, ♥; under ⋯ its status, its details,
---- its cover, its highlights, Hardcover, and the full window (orig) for the
---- rest.
-function M.homeCard(bw, book, orig)
+--- its cover, its highlights and tags, Hardcover: each its own card.
+function M.homeCard(bw, book)
     local fp = book.filepath
     local Repo = repo()
     local pct, status, rating
     pcall(function() pct, status, rating = Repo.readProgress(fp) end)
     local changed = false
     local h
-    local function full(active)
-        return function()
-            if h then h:close() end
-            UIManager:nextTick(function() orig(bw, book, { active = active }) end)
-        end
-    end
     local function desc()
         local html
         pcall(function()
@@ -636,11 +629,17 @@ function M.homeCard(bw, book, orig)
             { text = _("Edit details"), separator_before = true, callback = function()
                 if h then h:close() end
                 UIManager:nextTick(function()
-                    M.editCard(bw, book, orig)
+                    M.editCard(bw, book)
                 end)
             end },
-            { text = _("Change cover"), callback = full("cover") },
-            { text = _("Highlights and tags"), callback = full("description") },
+            { text = _("Change cover"), callback = function()
+                if h then h:close() end
+                UIManager:nextTick(function() M.coverCard(bw, book) end)
+            end },
+            { text = _("Highlights and tags"), callback = function()
+                if h then h:close() end
+                UIManager:nextTick(function() M.notesCard(bw, book) end)
+            end },
         }
         local okH, HC = pcall(require, "bos_hardcover")
         if okH and HC.signedIn() then
@@ -683,6 +682,58 @@ function M.homeCard(bw, book, orig)
     return h
 end
 
+--- The cards' foot: words for the tabs at the left (o.tab), the page at the
+--- right (o.pg of pages), swipes aside.
+local function footTabs(page, bb, x, w, foot_y, key, labels, o, pages)
+    local ty2 = foot_y + math.floor((key - S(34)) / 2)
+    local lx = x
+    for i, label in ipairs(labels) do
+        local lw = Look.label(bb, label, lx, ty2, S(160), S(34), 12,
+            { bold = i == o.tab, color = i == o.tab and Look.INK or Look.GRAY }) or S(60)
+        if i == o.tab then bb:paintRect(lx, ty2 + S(31), lw, S(3), Look.INK) end
+        page:hit(Geom:new{ x = lx - S(6), y = foot_y, w = lw + S(12), h = key }, function(p)
+            if o.tab ~= i then o.tab, o.pg = i, 1 p:refresh("ui") end
+        end)
+        lx = lx + lw + S(20)
+    end
+    if pages > 1 then
+        local kw = S(40)
+        local px = x + w - (2 * kw + S(56))
+        local rp = Geom:new{ x = px, y = foot_y, w = kw, h = key }
+        local rn = Geom:new{ x = px + kw + S(56), y = foot_y, w = kw, h = key }
+        Look.label(bb, "\u{2039}", rp.x, foot_y, kw, key, 16, { align = "center", color = o.pg > 1 and Look.INK or Look.LIGHT })
+        Look.label(bb, o.pg .. "/" .. pages, px + kw, foot_y, S(56), key, 11, { align = "center", color = Look.GRAY })
+        Look.label(bb, "\u{203A}", rn.x, foot_y, kw, key, 16, { align = "center", color = o.pg < pages and Look.INK or Look.LIGHT })
+        page:hit(rp, function(p) if o.pg > 1 then o.pg = o.pg - 1 p:refresh("ui") end end)
+        page:hit(rn, function(p) if o.pg < pages then o.pg = o.pg + 1 p:refresh("ui") end end)
+    end
+    o.pages = pages
+    return lx
+end
+
+local function pageSwipe(o)
+    return function(self, dir)
+        if (dir == "north" or dir == "west") and o.pg < (o.pages or 1) then o.pg = o.pg + 1 self:refresh("ui")
+        elseif (dir == "south" or dir == "east") and o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui")
+        elseif dir == "south" or dir == "east" then self:onClose() end
+    end
+end
+
+-- The book small at the top of a card: cover, title, author; returns y below.
+local function bookTop(bb, book, x, y, w)
+    local Page = require("bos_page")
+    local cw = S(64)
+    local ch = math.floor(cw * 1.5)
+    pcall(function() require("bos_cover").paint(bb, book.filepath, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, title = book.title }) end)
+    local tx, tw = x + cw + S(16), w - cw - S(16)
+    local ty = y + S(4)
+    ty = ty + Page.wrap(bb, book.title or "", Page.serif(17, true), tx, ty, tw, 2, S(24)) + S(2)
+    if book.author and book.author ~= "" then
+        Page.wrap(bb, book.author, Page.serif(13), tx, ty, tw, 1, S(20))
+    end
+    return y + ch + Look.SHADOW_SMALL + S(14)
+end
+
 --- The book's details to edit, the same card: the cover and title at the
 --- top; along the foot Details · Actions; Details is each field as a row
 --- (tap to change it, Reset when it's yours), Actions are Bookshelf's (show
@@ -696,7 +747,7 @@ local EDIT_FIELDS = {
     { key = "keywords",     label = _("Keywords"),    multi = true, hint = _("One per line, or separated by commas") },
     { key = "description",  label = _("Description"), multi = true },
 }
-function M.editCard(bw, book, orig)
+function M.editCard(bw, book)
     local Page = require("bos_page")
     local TextWidget = require("ui/widget/textwidget")
     local Repo = repo()
@@ -757,17 +808,7 @@ function M.editCard(bw, book, orig)
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
-            -- the book, small
-            local cw = S(64)
-            local ch = math.floor(cw * 1.5)
-            pcall(function() require("bos_cover").paint(bb, fp, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, title = book.title }) end)
-            local tx, tw = x + cw + S(16), w - cw - S(16)
-            local ty = y + S(4)
-            ty = ty + Page.wrap(bb, book.title or "", Page.serif(17, true), tx, ty, tw, 2, S(24)) + S(2)
-            if book.author and book.author ~= "" then
-                Page.wrap(bb, book.author, Page.serif(13), tx, ty, tw, 1, S(20))
-            end
-            y = y + ch + Look.SHADOW_SMALL + S(14)
+            y = bookTop(bb, book, x, y, w)
             local key = S(52)
             local foot_y = r.y + r.h - S(14) - key
             local rows = {}
@@ -782,7 +823,7 @@ function M.editCard(bw, book, orig)
                         tap = function() edit(f, shown[f.key] ~= nil and tostring(shown[f.key]) or "") end }
                 end
                 rows[#rows + 1] = { label = _("Cover"), value = _("Choose another cover"), chevron = true,
-                    tap = function(p) p:onClose() UIManager:nextTick(function() orig(bw, book, { active = "cover" }) end) end }
+                    tap = function(p) p:onClose() UIManager:nextTick(function() M.coverCard(bw, book) end) end }
             else
                 for _i, a in ipairs(actions()) do
                     rows[#rows + 1] = { text = a.text, icon = a.icon, enabled = a.enabled ~= false,
@@ -835,43 +876,247 @@ function M.editCard(bw, book, orig)
                 ry = ry + rh
             end
             bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT)
-            -- the foot: Details · Actions, the page
-            local ty2 = foot_y + math.floor((key - S(34)) / 2)
-            local lx = x
-            for i, label in ipairs{ _("Details"), _("Actions") } do
-                local lw = Look.label(bb, label, lx, ty2, S(160), S(34), 12,
-                    { bold = i == o.tab, color = i == o.tab and Look.INK or Look.GRAY }) or S(60)
-                if i == o.tab then bb:paintRect(lx, ty2 + S(31), lw, S(3), Look.INK) end
-                self:hit(Geom:new{ x = lx - S(6), y = foot_y, w = lw + S(12), h = key }, function(p)
-                    if o.tab ~= i then o.tab, o.pg = i, 1 p:refresh("ui") end
-                end)
-                lx = lx + lw + S(20)
-            end
-            if pages > 1 then
-                local kw = S(40)
-                local px = x + w - (2 * kw + S(56))
-                local rp = Geom:new{ x = px, y = foot_y, w = kw, h = key }
-                local rn = Geom:new{ x = px + kw + S(56), y = foot_y, w = kw, h = key }
-                Look.label(bb, "\u{2039}", rp.x, foot_y, kw, key, 16, { align = "center", color = o.pg > 1 and Look.INK or Look.LIGHT })
-                Look.label(bb, o.pg .. "/" .. pages, px + kw, foot_y, S(56), key, 11, { align = "center", color = Look.GRAY })
-                Look.label(bb, "\u{203A}", rn.x, foot_y, kw, key, 16, { align = "center", color = o.pg < pages and Look.INK or Look.LIGHT })
-                self:hit(rp, function(p) if o.pg > 1 then o.pg = o.pg - 1 p:refresh("ui") end end)
-                self:hit(rn, function(p) if o.pg < pages then o.pg = o.pg + 1 p:refresh("ui") end end)
-            end
-            o.pages = pages
+            footTabs(self, bb, x, w, foot_y, key, { _("Details"), _("Actions") }, o, pages)
             return r.y + r.h - S(20)
         end,
-        on_swipe = function(self, dir)
-            if (dir == "north" or dir == "west") and o.pg < (o.pages or 1) then o.pg = o.pg + 1 self:refresh("ui")
-            elseif (dir == "south" or dir == "east") and o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui")
-            elseif dir == "south" or dir == "east" then self:onClose() end
-        end,
+        on_swipe = pageSwipe(o),
         on_close = function()
             if o.changed then
                 pcall(function() Repo.forgetBook(fp) end)
                 UIManager:nextTick(function() pcall(function() bw:_rebuild() end) end)
             end
         end,
+    }
+    page:show()
+    return page
+end
+
+--- The book's cover to change, the same card: every cover it could have
+--- (its own, yours, the one before, Hardcover's; online ones after a
+--- search) three across, the one showing marked; a tap uses it. Along the
+--- foot: From device, Search online, the page. state carries the lists
+--- across the reopen Bookshelf does after a change.
+function M.coverCard(bw, book, state)
+    local Page = require("bos_page")
+    local RenderImage = require("ui/renderimage")
+    local CoverApply = require("lib/bookshelf_cover_apply")
+    state = state or { page = 1 }
+    local o = { tab = 1, pg = state.page or 1 }
+    local thumbs = {}
+    local page
+    local function candidates()
+        if not state.local_candidates then state.local_candidates = CoverApply.localCandidates(book) end
+        local list, seen = {}, {}
+        for _i, c in ipairs(state.local_candidates) do
+            list[#list + 1] = c
+            if c.filesize then seen[table.concat({ c.width or "?", c.height or "?", c.filesize }, "\1")] = true end
+        end
+        for _i, c in ipairs(type(state.online_candidates) == "table" and state.online_candidates or {}) do
+            local k = c.filesize and table.concat({ c.width or "?", c.height or "?", c.filesize }, "\1")
+            if not (k and seen[k]) then list[#list + 1] = c end
+        end
+        return list
+    end
+    local function thumb(c, w, h)
+        local k = tostring(c.local_path or c.image) .. w .. "x" .. h
+        if thumbs[k] == nil then
+            thumbs[k] = false
+            pcall(function()
+                if c.image then
+                    thumbs[k] = RenderImage:scaleBlitBuffer(c.image, w, h, false)
+                elseif c.local_path then
+                    thumbs[k] = RenderImage:renderImageFile(c.local_path, false, w, h)
+                end
+            end)
+        end
+        return thumbs[k] or nil
+    end
+    page = Page:new{
+        caption = _("Cover"),
+        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.86) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            y = bookTop(bb, book, x, y, w)
+            local key = S(52)
+            local foot_y = r.y + r.h - S(14) - key
+            local list = candidates()
+            local cols, gap = 3, S(18)
+            local cw = math.floor((w - (cols - 1) * gap) / cols)
+            local ch = math.floor(cw * 1.5)
+            local cell_h = ch + S(52)
+            local rows = math.max(1, math.floor((foot_y - S(10) - y + gap) / (cell_h + gap)))
+            local per = rows * cols
+            local pages = math.max(1, math.ceil(#list / per))
+            o.pg = math.max(1, math.min(o.pg, pages))
+            state.page = o.pg
+            if #list == 0 then
+                Page.wrap(bb, _("No covers yet. Search online, or choose one from the device."), Page.serif(14), x, y, w, 3, S(22), Look.GRAY)
+            end
+            for i = (o.pg - 1) * per + 1, math.min(#list, o.pg * per) do
+                local c = list[i]
+                local k = i - (o.pg - 1) * per - 1
+                local cx = x + (k % cols) * (cw + gap)
+                local cy = y + math.floor(k / cols) * (cell_h + gap)
+                Look.box(bb, cx, cy, cw, ch, { shadow = Look.SHADOW_SMALL, fill = Look.PAPER,
+                    border = c.is_active and math.max(3, S(4)) or Look.LINE })
+                local img = thumb(c, cw - 2 * S(6), ch - 2 * S(6))
+                if img then
+                    bb:blitFrom(img, cx + math.floor((cw - img:getWidth()) / 2), cy + math.floor((ch - img:getHeight()) / 2),
+                        0, 0, img:getWidth(), img:getHeight())
+                end
+                local cap = (c.is_active and "\u{2713} " or "") .. (c.source_label or "")
+                Look.label(bb, cap, cx, cy + ch + S(8), cw, S(22), 11, { align = "center", keep_case = true, bold = c.is_active })
+                if c.width and c.height then
+                    Look.label(bb, c.width .. "\u{00D7}" .. c.height, cx, cy + ch + S(28), cw, S(20), 9,
+                        { align = "center", color = Look.GRAY, keep_case = true })
+                end
+                self:hit(Geom:new{ x = cx, y = cy, w = cw, h = cell_h }, function(p)
+                    if c.is_active then return end
+                    bw:_applyCoverCandidate(book, c, p, state)
+                end)
+            end
+            -- the foot: the two ways to more covers, the page
+            local lx = x
+            for _i, k in ipairs{
+                { glyph = "\u{F07C}", text = _("From device"), fn = function() bw:_pickBookCoverFromDevice(book, page, state) end },
+                { glyph = "\u{F002}", text = _("Search online"), fn = function() bw:_searchOnlineCovers(book, state, page) end },
+            } do
+                local kw = Look.textWidth(k.text, 11) + S(56)
+                Look.button(bb, lx, foot_y + S(4), kw, key - S(8), nil, { paint = function(b2, bx, by, bw2, bh2, ink)
+                    local TextWidget = require("ui/widget/textwidget")
+                    local g = TextWidget:new{ text = k.glyph, face = UI.symbolFace(UI.ptForPx(S(18))), fgcolor = ink }
+                    local gs = g:getSize()
+                    g:paintTo(b2, bx + S(14), by + math.floor((bh2 - gs.h) / 2))
+                    g:free()
+                    Look.label(b2, k.text, bx + S(42), by, bw2 - S(48), bh2, 11, { color = ink, keep_case = true })
+                end })
+                self:hit(Geom:new{ x = lx, y = foot_y, w = kw, h = key }, k.fn)
+                lx = lx + kw + S(14)
+            end
+            footTabs(self, bb, x, w, foot_y, key, {}, o, pages)
+            return r.y + r.h - S(20)
+        end,
+        on_swipe = pageSwipe(o),
+        on_close = function()
+            for _k, b in pairs(thumbs) do if b then pcall(b.free, b) end end
+            thumbs = {}
+        end,
+    }
+    -- (Bookshelf's online search redraws "the tab" when its covers come)
+    function page:rebuildTab() if not self.closed then self:refresh("ui") end end
+    page:show()
+    return page
+end
+
+--- The book's highlights and tags, the same card: along the foot
+--- Highlights · Tags. A highlight opens the book there; a tag (its author,
+--- series, collections, genres, folder) opens that shelf.
+function M.notesCard(bw, book)
+    local Page = require("bos_page")
+    local Highlights = require("lib/bookshelf_book_highlights")
+    local fp = book.filepath
+    local hls = Highlights.list(fp)
+    local o = { tab = (#hls > 0) and 1 or 2, pg = 1 }
+    local specs = {}
+    pcall(function()
+        local RC = require("readcollection")
+        local inc = RC.getCollectionsWithFile and RC:getCollectionsWithFile(fp) or {}
+        inc[RC.default_collection_name] = nil
+        specs = bw:_buildPillSpecs(book, inc, nil, nil) or {}
+    end)
+    local SECTIONS = {
+        { cat = "author", title = _("Author(s)") }, { cat = "series", title = _("Series") },
+        { cat = "collections", title = _("Collections") }, { cat = "genres", title = _("Genres") },
+        { cat = "folder", title = _("Folder") },
+    }
+    local page
+    page = Page:new{
+        caption = _("Notes"),
+        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.86) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            y = bookTop(bb, book, x, y, w)
+            local key = S(52)
+            local foot_y = r.y + r.h - S(14) - key
+            local room = foot_y - S(12) - y
+            local pages = 1
+            if o.tab == 1 then
+                -- highlights, as many as fit a page
+                local ry, n = y, 0
+                local function height(hl, draw_at)
+                    local hh = Page.wrap(draw_at and bb or nil, "\u{201C}" .. Highlights.rowText(hl) .. "\u{201D}",
+                        Page.serif(14, false, true), x + S(4), draw_at or 0, w - S(8), 4, S(22)) + S(8)
+                    local where = Highlights.whereLine(hl, _)
+                    if where then
+                        if draw_at then Look.label(bb, where, x + S(4), draw_at + hh, w - S(8), S(18), 9, { color = Look.GRAY, keep_case = true }) end
+                        hh = hh + S(20)
+                    end
+                    if hl.note then
+                        hh = hh + Page.wrap(draw_at and bb or nil, hl.note, Page.serif(13), x + S(16), (draw_at or 0) + hh, w - S(24), 2, S(20)) + S(4)
+                    end
+                    return hh + S(14)
+                end
+                -- (split into pages by height)
+                local pg_of, cur, used = {}, 1, 0
+                for i, hl in ipairs(hls) do
+                    local hh = height(hl)
+                    if used > 0 and used + hh > room then cur, used = cur + 1, 0 end
+                    pg_of[i] = cur
+                    used = used + hh
+                end
+                pages = math.max(1, cur)
+                o.pg = math.max(1, math.min(o.pg, pages))
+                if #hls == 0 then
+                    Page.wrap(bb, _("No highlights in this book yet."), Page.serif(14), x, y, w, 2, S(22), Look.GRAY)
+                end
+                for i, hl in ipairs(hls) do
+                    if pg_of[i] == o.pg then
+                        bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT)
+                        local hh = height(hl, ry + S(10))
+                        self:hit(Geom:new{ x = x, y = ry, w = w, h = hh }, function(p)
+                            p:onClose()
+                            UIManager:nextTick(function() Highlights.openAt(bw, fp, hl) end)
+                        end)
+                        ry = ry + hh
+                        n = n + 1
+                    end
+                end
+                if n > 0 then bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT) end
+            else
+                -- tags, by kind
+                local by = {}
+                for _i, sp in ipairs(specs) do
+                    local c = sp.cat or "folder"
+                    by[c] = by[c] or {}
+                    by[c][#by[c] + 1] = sp
+                end
+                local ty = y
+                for _i, sec in ipairs(SECTIONS) do
+                    local list = by[sec.cat]
+                    if list and #list > 0 and ty < foot_y - S(60) then
+                        ty = ty + Page.heading(bb, sec.title, x, ty, w) + S(6)
+                        local items = {}
+                        for j, sp in ipairs(list) do items[j] = { text = sp.label } end
+                        local rects, ht = Page.chips(bb, items, x, ty, w, 11)
+                        for j, rr in ipairs(rects) do
+                            local sp = list[j]
+                            if sp.on_tap then
+                                self:hit(rr, function(p) p:onClose() UIManager:nextTick(sp.on_tap) end)
+                            end
+                        end
+                        ty = ty + ht + S(16)
+                    end
+                end
+                if #specs == 0 then
+                    Page.wrap(bb, _("No tags."), Page.serif(14), x, y, w, 1, S(22), Look.GRAY)
+                end
+            end
+            footTabs(self, bb, x, w, foot_y, key, { T(_("Highlights · %1"), #hls), _("Tags") }, o, pages)
+            return r.y + r.h - S(20)
+        end,
+        on_swipe = pageSwipe(o),
     }
     page:show()
     return page
@@ -888,16 +1133,19 @@ function M.install()
         if not (book and book.filepath) or self:_isRemoteRecord(book) then
             return orig(self, book, opts)
         end
-        if opts and opts.active == "edit" and not opts.cover_state then
-            local okE, errE = pcall(M.editCard, self, book, orig)
+        local card = opts and ((opts.active == "edit" and not opts.cover_state and M.editCard)
+            or (opts.active == "cover" and M.coverCard)
+            or ((opts.active == "highlights" or opts.active == "tags") and M.notesCard))
+        if card then
+            local okE, errE = pcall(card, self, book, opts.cover_state)
             if okE then return end
-            logger.warn("ShelfTechUI: edit card:", errE)
+            logger.warn("ShelfTechUI: book card:", errE)
             return orig(self, book, opts)
         end
         if opts and (opts.active or opts.cover_state) then
             return orig(self, book, opts)
         end
-        local ok, err = pcall(M.homeCard, self, book, orig)
+        local ok, err = pcall(M.homeCard, self, book)
         if not ok then
             logger.warn("ShelfTechUI: book card:", err)
             return orig(self, book, opts)
