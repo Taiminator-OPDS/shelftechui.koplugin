@@ -11,6 +11,9 @@ Wrapped's numbers for one year, worked out from what is on the device:
                                                        series, genres, files
   the vocabulary builder (vocabulary_builder.sqlite3)  words looked up
 
+  `year` is a year (2026) or a month ("2026-11", Recap: the same numbers
+  for one month, with month, days (per day) and span_days added).
+
   M.compute(year) -> the table below (runs for seconds on a big library on an
                      e-reader: Wrapped calls it in a background process and
                      keeps the result, M.cached(year))
@@ -35,6 +38,12 @@ local T = require("ffi/util").template
 local M = {}
 
 local function yearBounds(year)
+    local y, m = tostring(year):match("^(%d+)%-(%d+)$")
+    if y then
+        y, m = tonumber(y), tonumber(m)
+        return os.time({ year = y, month = m, day = 1, hour = 0 }),
+               os.time({ year = m == 12 and y + 1 or y, month = m % 12 + 1, day = 1, hour = 0 })
+    end
     return os.time({ year = year, month = 1, day = 1, hour = 0 }),
            os.time({ year = year + 1, month = 1, day = 1, hour = 0 })
 end
@@ -270,11 +279,11 @@ local function persona(r)
     elseif avg_days and avg_days <= 7 and #r.finished >= 3 then
         noun, noun_fact = _("Sprinter"), { _("Sprinter"), T(_("%1 days a book, on average"), math.max(1, math.floor(avg_days + 0.5))) }
     elseif #r.genres >= 4 then
-        noun, noun_fact = _("Explorer"), { _("Explorer"), T(_("%1 genres this year"), #r.genres) }
+        noun, noun_fact = _("Explorer"), { _("Explorer"), T(r.month and _("%1 genres this month") or _("%1 genres this year"), #r.genres) }
     elseif avg_sitting >= 45 * 60 then
         noun, noun_fact = _("Marathoner"), { _("Marathoner"), T(_("%1 minutes a sitting, on average"), math.floor(avg_sitting / 60 + 0.5)) }
     else
-        noun, noun_fact = _("Reader"), { _("Reader"), T(_("%1 sittings this year"), r.sittings or 0) }
+        noun, noun_fact = _("Reader"), { _("Reader"), T(r.month and _("%1 sittings this month") or _("%1 sittings this year"), r.sittings or 0) }
     end
     local third
     if finish_rate > 0 and noun ~= _("Finisher") then
@@ -297,6 +306,11 @@ function M.compute(year)
     local sc = fromSidecars(year)
     local r = { year = year, at = os.time(), secs = st.secs, months = st.months, hours = st.hours,
         weekdays = st.weekdays, sittings = st.sittings, sitting_secs = st.sitting_secs }
+    local ym, mm = tostring(year):match("^(%d+)%-(%d+)$")
+    if ym then
+        r.year, r.month, r.days = tonumber(ym), tonumber(mm), st.days
+        r.span_days = os.date("*t", y1 - 1).day
+    end
     -- statistics book ↔ file (KOReader's md5, else the title)
     local function fileFor(id)
         local b = st.books[id]

@@ -1217,13 +1217,15 @@ function BookshelfWidget:_rebuild()
         active_chips[#active_chips + 1] = { key = tab.id, label = display }
     end
     -- Wrapped, at the RIGHT edge, the size of the book key: there while the
-    -- year's Wrapped is ready (from 1 December to 9 January), dark until
-    -- you've opened it, light after (bos_wrapped.ready).
+    -- year's Wrapped is ready (from 1 December to 9 January), or last
+    -- month's Recap (the 1st to the 10th), dark until you've opened it,
+    -- light after (bos_wrapped.ready).
     local okW, wrapped_year, wrapped_seen = pcall(function() return require("bos_wrapped").ready() end)
     if okW and wrapped_year then
         active_chips[#active_chips + 1] = {
             key        = "wrapped",
-            nerd_glyph = "\xEF\x81\xAB",  -- fa-gift (U+F06B)
+            -- fa-gift (U+F06B); a Recap ("2026-11"): fa-calendar (U+F073)
+            nerd_glyph = type(wrapped_year) == "string" and "\xEF\x81\xB3" or "\xEF\x81\xAB",
             action     = true,
             selected   = not wrapped_seen,
             wrapped_year = wrapped_year,

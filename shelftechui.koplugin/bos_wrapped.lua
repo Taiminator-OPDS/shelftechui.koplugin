@@ -95,6 +95,14 @@ end
 
 local function serifI(size) return Look.serif(size, false, true) end
 
+-- Recap is Wrapped for one month: r.month is set (bos_wrapped_data)
+local function period(r) return r.month and T("%1 %2", MONTHS[r.month], r.year) or tostring(r.year) end
+--- "2026-11" → "November 2026"; 2026 → "2026"
+local function periodOf(key)
+    local y, m = tostring(key):match("^(%d+)%-(%d+)$")
+    return y and period({ year = y, month = tonumber(m) }) or tostring(key)
+end
+
 local function hours(secs)
     local h = secs / 3600
     if h >= 10 then return tostring(math.floor(h + 0.5)) end
@@ -168,7 +176,7 @@ function CARDS.cover(c, bb, x, y, w, h)
     end
     local cy = y + S(56) + ch + S(44)
     if #books == 0 then cy = y + math.floor(h * 0.3) end
-    local title = r.friend and T(_("%1's %2"), r.friend, r.year) or T(_("My %1"), r.year)
+    local title = r.friend and T(_("%1's %2"), r.friend, r.year) or T(_("My %1"), period(r))
     cy = cy + wrap(bb, title .. "\n" .. _("in books"), Look.serif(44, true), x, cy, w, 4, S(64)) + S(20)
     local n = r.finished_n or #r.finished
     wrap(bb, T(_("%1 hours of reading"), hours(r.secs)), tface(21), x, cy, w, 1, S(32))
@@ -188,25 +196,35 @@ function CARDS.time(c, bb, x, y, w, h)
     local line = days >= 1 and T(_("That's %1 whole days, or %2 minutes on an average day."), string.format("%.1f", days), math.floor(per_day + 0.5))
         or T(_("%1 minutes on an average day."), math.floor(per_day + 0.5))
     cy = cy + wrap(bb, line, serifI(18), x, cy, w, 3, S(26)) + S(24)
-    -- each month
+    -- each month (a Recap: each day)
     local bx, by, bw2, bh2 = x, cy, w - Look.SHADOW, math.min(S(260), y + h - cy - S(30))
     Look.box(bb, bx, by, bw2, bh2, { shadow = Look.SHADOW })
+    local vals, letters, names = r.months, { "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D" }, MONTHS
+    if r.month then
+        vals, letters, names = {}, {}, {}
+        for i = 1, r.span_days or 30 do
+            vals[i] = (r.days or {})[string.format("%04d-%02d-%02d", r.year, r.month, i)] or 0
+            letters[i] = (i == 1 or i % 5 == 0) and tostring(i) or ""
+            names[i] = T("%1 %2", i, MONTHS[r.month])
+        end
+    end
+    local n = #vals
     local top_m, top_v = 1, 0
-    for i = 1, 12 do if r.months[i] > top_v then top_m, top_v = i, r.months[i] end end
-    Look.label(bb, _("Hours each month"), bx + S(14), by + S(10), bw2 - S(28), S(20), 11, {})
+    for i = 1, n do if vals[i] > top_v then top_m, top_v = i, vals[i] end end
+    Look.label(bb, r.month and _("Hours each day") or _("Hours each month"), bx + S(14), by + S(10), bw2 - S(28), S(20), 11, {})
     if top_v > 0 then
-        Look.label(bb, T(_("Top: %1, %2 h"), MONTHS[top_m], hours(top_v)), bx + S(14), by + S(10), bw2 - S(28), S(20), 11,
-            { align = "right", color = Look.GRAY })
+        Look.label(bb, T(_("Top: %1, %2 h"), names[top_m], hours(top_v)), bx + S(14), by + S(10), bw2 - S(28), S(20), 11,
+            { align = "right", color = Look.INK })
     end
     local gx, gy, gw, gh = bx + S(14), by + S(40), bw2 - S(28), bh2 - S(76)
-    local slot = math.floor(gw / 12)
-    local letters = { "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D" }
-    for i = 1, 12 do
-        local v = r.months[i]
+    local slot = math.floor(gw / n)
+    for i = 1, n do
+        local v = vals[i]
         local hh = top_v > 0 and math.floor(gh * v / top_v) or 0
         if v > 0 then hh = math.max(S(3), hh) end
         local cx = gx + (i - 1) * slot
-        Look.box(bb, cx + S(3), gy + gh - hh, slot - S(8), math.max(1, hh), { fill = i == top_m and BLACK or WHITE, border = math.max(1, S(1.5)) })
+        local inset = math.max(1, math.min(S(3), math.floor(slot / 6)))
+        Look.box(bb, cx + inset, gy + gh - hh, slot - 2 * inset - math.max(1, S(2)), math.max(1, hh), { fill = i == top_m and BLACK or WHITE, border = math.max(1, S(1.5)) })
         Look.label(bb, letters[i], cx, gy + gh + S(6), slot - S(2), S(18), 10, { align = "center" })
     end
 end
@@ -221,7 +239,7 @@ function CARDS.finished(c, bb, x, y, w, h)
     cy = cy + bh + S(12)
     local line = T(_("%1 pages."), r.pages)
     if r.longest and r.longest.pages then line = line .. " " .. T(_("Your longest was %1, at %2."), r.longest.title, r.longest.pages) end
-    if count == 0 then line = _("Nothing finished yet this year: there's still time.") end
+    if count == 0 then line = (r.month and _("Nothing finished this month.") or _("Nothing finished yet this year: there's still time.")) end
     cy = cy + wrap(bb, line, serifI(17), x, cy, w, 3, S(25)) + S(18)
     -- the wall
     local cols, gap = 6, S(10)
@@ -276,7 +294,7 @@ end
 function CARDS.top(c, bb, x, y, w, h)
     local r, t = c.r, c.r.top
     local cy = y + S(18)
-    Look.label(bb, _("The book of your year"), x, cy, w, S(24), 14, { align = "center" })
+    Look.label(bb, r.month and _("The book of your month") or _("The book of your year"), x, cy, w, S(24), 14, { align = "center" })
     cy = cy + S(36)
     local cw = math.min(math.floor(w * 0.42), S(230))
     local ch = math.floor(cw * 1.5)
@@ -384,7 +402,7 @@ function CARDS.habits(c, bb, x, y, w, h)
             r.streak.n > 1 and r.streak.from and (os.date("%d %b", r.streak.from):gsub("^0", "") .. " – " .. os.date("%d %b", r.streak.to):gsub("^0", "")) or "")
     end
     cy = cy + S(120) + S(20)
-    wrap(bb, T(_("You read on %1 days of the year."), r.days_read), serifI(17), x, cy, w, 2, S(25))
+    wrap(bb, T(r.month and _("You read on %1 days of the month.") or _("You read on %1 days of the year."), r.days_read), serifI(17), x, cy, w, 2, S(25))
 end
 
 function CARDS.persona(c, bb, x, y, w, h)
@@ -453,7 +471,7 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
     local box_h = bh_title + rows * cell_h + book_h
     Look.box(bb, x, cy, bw2, box_h, { shadow = Look.SHADOW })
     Look.stripes(bb, x + S(8), cy + S(10), bw2 - S(16), S(20))
-    local cap = T(_("My %1 in books"), r.year)
+    local cap = T(_("My %1 in books"), period(r))
     local tw = Look.textWidth(Look.case(cap), 13) + S(20)
     bb:paintRect(x + math.floor((bw2 - tw) / 2), cy + S(6), tw, S(28), Look.PAPER)
     Look.label(bb, cap, x, cy + S(6), bw2, S(28), 13, { align = "center" })
@@ -472,7 +490,7 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
         local cw = S(80)
         cover(bb, r.top, x + S(14), by, cw, math.floor(cw * 1.5) > book_h - S(28) and book_h - S(28) or math.floor(cw * 1.5))
         local tx = x + S(14) + cw + S(18)
-        Look.label(bb, _("Book of the year"), tx, by, bw2 - (tx - x) - S(10), S(18), 10, { color = Look.GRAY })
+        Look.label(bb, r.month and _("Book of the month") or _("Book of the year"), tx, by, bw2 - (tx - x) - S(10), S(18), 10, { color = Look.GRAY })
         wrap(bb, r.top.title or "", Look.serif(19), tx, by + S(24), bw2 - (tx - x) - S(14), 2, S(26))
         Look.label(bb, r.persona.name, tx, by + book_h - S(48), bw2 - (tx - x) - S(14), S(18), 10, {})
     end
@@ -481,8 +499,10 @@ function CARDS.summary(c, bb, x, y, w, h, for_picture)
     local ky = y + h - S(60)
     local gap = S(14)
     local kw = math.floor((w - gap - Look.SHADOW_SMALL) / 2)
-    local rect = Look.button(bb, x, ky, kw, S(52), _("Save as picture"), { size = 13 })
+    -- (a Recap has no Share: the phone's page draws years)
+    local rect = Look.button(bb, x, ky, r.month and w - Look.SHADOW_SMALL or kw, S(52), _("Save as picture"), { size = 13 })
     c:hit(rect, function() M.savePicture(c) end)
+    if r.month then return end
     rect = Look.button(bb, x + kw + gap, ky, kw, S(52), _("Share") .. " ›", { size = 13, on = true })
     c:hit(rect, function() c:go(#c.cards) end)
 end
@@ -560,9 +580,10 @@ end
 
 function CARDS.empty(c, bb, x, y, w, h)
     local cy = y + math.floor(h * 0.25)
-    big(bb, tostring(c.r.year), x, cy, 72)
+    big(bb, period(c.r), x, cy, c.r.month and 48 or 72)
     cy = cy + S(110)
-    wrap(bb, _("Not much to wrap yet: read a little more this year, and your year in books will be here."),
+    wrap(bb, c.r.month and _("Not much to recap: this month had little reading in it.")
+        or _("Not much to wrap yet: read a little more this year, and your year in books will be here."),
         serifI(20), x, cy, w, 4, S(30))
 end
 
@@ -582,7 +603,7 @@ function Story:init()
         self.cards = { "empty" }
     else
         self.cards = { "cover", "time", "finished" }
-        if #r.long_haul > 0 then table.insert(self.cards, "long_haul") end
+        if #r.long_haul > 0 and not r.month then table.insert(self.cards, "long_haul") end
         if r.top then table.insert(self.cards, "top") end
         if #r.authors > 0 then table.insert(self.cards, "authors") end
         table.insert(self.cards, "habits")
@@ -590,7 +611,7 @@ function Story:init()
         if r.highlights > 0 or r.notes > 0 or (r.words or 0) > 0 then table.insert(self.cards, "highlights") end
         table.insert(self.cards, "summary")
         -- (a friend's year: theirs to share, not yours)
-        if not r.friend then table.insert(self.cards, "share") end
+        if not r.friend and not r.month then table.insert(self.cards, "share") end
     end
     self.i = 1
     local all = function() return self.dimen end
@@ -606,6 +627,9 @@ function Story:init()
 end
 
 function Story:hit(rect, fn) table.insert(self.hits, { rect = rect, fn = fn }) end
+function Story:crumb()
+    return self.r.month and T(_("Recap · %1"), MONTHS[self.r.month]) or T(_("Wrapped · %1"), self.r.year)
+end
 
 --- One card, with its frame: the bars along the top, the year, ✕.
 function Story:paintCard(bb, id, for_picture)
@@ -621,13 +645,13 @@ function Story:paintCard(bb, id, for_picture)
     local y
     if for_picture then
         y = S(34)
-        Look.label(bb, T(_("Wrapped · %1"), self.r.year), x, y, w, S(36), 11, { color = ink, keep_case = false })
+        Look.label(bb, self:crumb(), x, y, w, S(36), 11, { color = ink, keep_case = false })
         y = y + S(46)
     else
         -- the nav row every screen shares ([⌂] ‹  Wrapped · 2026), then
         -- the progress bars, one per card
         y = require("bos_page").navBar(bb, {
-            crumb = T(_("Wrapped · %1"), self.r.year),
+            crumb = self:crumb(),
             back = function() self:onClose() end,
             home = function() self:onClose() require("bos_shelf").home() end,
             hit = function(r, fn) self:hit(r, fn) end,
@@ -740,7 +764,8 @@ end
 function M.renderPicture(story)
     local dir = shotDir()
     require("util").makePath(dir)
-    local path = T("%1/wrapped-%2.png", dir, story.r.year)
+    local r = story.r
+    local path = r.month and string.format("%s/recap-%04d-%02d.png", dir, r.year, r.month) or T("%1/wrapped-%2.png", dir, r.year)
     return writeCard(story, "summary", path) and path or nil
 end
 
@@ -768,10 +793,12 @@ end
 M._busy = false
 
 local function show(r)
-    r.days_in_year = (os.date("*t").year == r.year) and tonumber(os.date("%j")) or 365
+    r.days_in_year = r.span_days or (os.date("*t").year == r.year) and tonumber(os.date("%j")) or 365
     -- (drawn from what the link carries, so the phone's cards are these)
     local Share = require("bos_wrapped_share")
-    UIManager:show(Story:new{ r = Share.toR(Share.payload(r), nil, r), src = r })
+    local s = Share.toR(Share.payload(r), nil, r)
+    s.month, s.days, s.span_days = r.month, r.days, r.span_days
+    UIManager:show(Story:new{ r = s, src = r })
 end
 
 --- A friend's Wrapped (its link, from Hardcover), as a story.
@@ -786,15 +813,16 @@ function M.openFriend(link, name)
     UIManager:show(Story:new{ r = r })
 end
 
---- Put the year together (a background process: seconds on a big library),
---- keep it, and show it. A past year's numbers are kept for good; this
---- year's are worked out again after six hours.
+--- Put the year (or a month: "2026-11", Recap) together (a background
+--- process: seconds on a big library), keep it, and show it. A past one's
+--- numbers are kept for good; the current one's are worked out again after
+--- six hours.
 function M.open(year)
     year = year or os.date("*t").year
     if M._busy then return end
     Store.set("wrapped_opened_" .. year, true)
     local kept = Data.cached(year)
-    local this_year = os.date("*t").year == year
+    local this_year = os.date("*t").year == year or os.date("%Y-%m") == year
     if kept and (not this_year or os.time() - (kept.at or 0) < 6 * 3600) then
         show(kept)
         return
@@ -811,7 +839,7 @@ function M.open(year)
         return
     end
     M._busy = true
-    local msg = InfoMessage:new{ text = T(_("Putting your %1 together…"), year) }
+    local msg = InfoMessage:new{ text = T(_("Putting your %1 together…"), periodOf(year)) }
     UIManager:show(msg)
     local waited = 0
     local function poll()
@@ -826,7 +854,7 @@ function M.open(year)
         if r and (r.at or 0) >= os.time() - 300 then
             show(r)
         else
-            UIManager:show(InfoMessage:new{ text = _("Your year couldn't be put together. Is Reading statistics on (Tools → Reading statistics)?") })
+            UIManager:show(InfoMessage:new{ text = T(_("Your %1 couldn't be put together. Is Reading statistics on (Tools → Reading statistics)?"), periodOf(year)) })
         end
     end
     UIManager:scheduleIn(0.5, poll)
@@ -909,7 +937,9 @@ end
 --- or more to wrap.
 --- The Wrapped that's ready now, for home's key: this year's from 1
 --- December, last year's until 10 January (with an hour of reading in it).
---- Returns year, seen (opened once) -- or nil.
+--- Outside those days, last month's Recap ("2026-11") from the 1st to the
+--- 10th (with half an hour in it; Settings → Reading → Monthly recap).
+--- Returns year (or month), seen (opened once) -- or nil.
 local ready_memo = {}
 --- The last day of January the Wrapped key stays on home (0: it goes with
 --- the old year; Settings → Reading → Wrapped key until).
@@ -918,16 +948,18 @@ function M.lastDay()
 end
 
 function M.ready(now)
-    if Store.get("wrapped_notify") == false then return nil end
     local d = os.date("*t", now or os.time())
-    local year
-    if d.month == 12 then year = d.year
-    elseif d.month == 1 and d.day <= M.lastDay() then year = d.year - 1
+    local year, need
+    if d.month == 12 or (d.month == 1 and d.day <= M.lastDay()) then
+        if Store.get("wrapped_notify") == false then return nil end
+        year, need = d.month == 12 and d.year or d.year - 1, 3600
+    elseif d.day <= 10 and Store.get("recap_on") ~= false then
+        year, need = d.month == 1 and string.format("%04d-12", d.year - 1) or string.format("%04d-%02d", d.year, d.month - 1), 1800
     else return nil end
-    -- (the hour of reading asked once a day: it reads the statistics)
+    -- (the reading asked once a day: it reads the statistics)
     local day = os.date("%Y-%m-%d", now or os.time())
     if ready_memo.day ~= day then
-        ready_memo.day, ready_memo.ok = day, Data.secondsIn(year) >= 3600
+        ready_memo.day, ready_memo.ok = day, Data.secondsIn(year) >= need
     end
     if not ready_memo.ok then return nil end
     return year, Store.get("wrapped_opened_" .. year) and true or false
@@ -1096,6 +1128,8 @@ end
 
 function M.settingsItems()
     local this = os.date("*t").year
+    local d = os.date("*t")
+    local last = d.month == 1 and string.format("%04d-12", d.year - 1) or string.format("%04d-%02d", d.year, d.month - 1)
     return {
         {
             text = T(_("Wrapped: this year so far (%1)"), this),
@@ -1144,6 +1178,17 @@ function M.settingsItems()
                     on_close = function() if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end end,
                 }
             end,
+        },
+        {
+            text = T(_("Recap: last month (%1)"), periodOf(last)),
+            enabled_func = function() return Data.secondsIn(last) >= 600 end,
+            callback = function() M.open(last) end,
+        },
+        {
+            text = _("Monthly recap on home"),
+            description = _("The first ten days of each month (outside Wrapped's days): a key at the end of home's shelf tabs with last month in books, as Wrapped does for the year."),
+            checked_func = function() return Store.get("recap_on") ~= false end,
+            callback = function() Store.set("recap_on", Store.get("recap_on") == false and true or false) end,
         },
         {
             text = _("Books read as more than one copy"),
