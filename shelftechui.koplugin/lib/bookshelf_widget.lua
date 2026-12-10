@@ -18034,6 +18034,9 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
         end
     end
 
+    -- (ShelfTechUI's edit card asks for the actions alone: part "specs")
+    if part == "specs" then return tile_specs end
+
     -- Related actions share one card, which opens a short list of them:
     -- Details (Show info, Edit metadata, Refresh metadata), Reading data
     -- (Remove from history, Reset book data), File (Select, Move, Delete).

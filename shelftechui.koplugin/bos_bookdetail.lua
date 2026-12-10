@@ -633,7 +633,12 @@ function M.homeCard(bw, book, orig)
             { text = mark("reading", _("Reading")), callback = setStatus("reading") },
             { text = mark("abandoned", _("On hold")), callback = setStatus("abandoned") },
             { text = mark("complete", _("Finished")), callback = setStatus("complete") },
-            { text = _("Edit details"), callback = full("edit"), separator_before = true },
+            { text = _("Edit details"), separator_before = true, callback = function()
+                if h then h:close() end
+                UIManager:nextTick(function()
+                    M.editCard(bw, book, orig)
+                end)
+            end },
             { text = _("Change cover"), callback = full("cover") },
             { text = _("Highlights and tags"), callback = full("description") },
         }
@@ -678,6 +683,200 @@ function M.homeCard(bw, book, orig)
     return h
 end
 
+--- The book's details to edit, the same card: the cover and title at the
+--- top; along the foot Details · Actions; Details is each field as a row
+--- (tap to change it, Reset when it's yours), Actions are Bookshelf's (show
+--- info, move, delete…, plugins' too).
+local EDIT_FIELDS = {
+    { key = "title",        label = _("Title") },
+    { key = "authors",      label = _("Authors"),     multi = true, hint = _("One per line") },
+    { key = "series",       label = _("Series") },
+    { key = "series_index", label = _("Number in series"), number = true },
+    { key = "language",     label = _("Language") },
+    { key = "keywords",     label = _("Keywords"),    multi = true, hint = _("One per line, or separated by commas") },
+    { key = "description",  label = _("Description"), multi = true },
+}
+function M.editCard(bw, book, orig)
+    local Page = require("bos_page")
+    local TextWidget = require("ui/widget/textwidget")
+    local Repo = repo()
+    local fp = book.filepath
+    local o = { tab = 1, pg = 1 }
+    local page
+    local function follow()
+        local now = Repo.bookProps(fp)
+        local fn = (fp or ""):match("([^/]+)$")
+        book.title = (now.title and now.title ~= "") and now.title or fn
+        book.author = now.authors and (now.authors:gsub("\n", ", ")) or nil
+        book.series_name = now.series
+        book.series_index = tonumber(now.series_index)
+    end
+    local function save(f, value)
+        local v = value
+        if type(v) == "string" then
+            v = v:gsub("^%s+", ""):gsub("%s+$", "")
+            if f.key == "keywords" then v = v:gsub("%s*,%s*", "\n") end
+            if v == "" then v = false end
+        end
+        if f.number and v then v = tonumber(v) or false end
+        Repo.setCustomProps(fp, { [f.key] = v }, "metadata-edit")
+        follow()
+        pcall(function() bw:_allowCoverFetch(fp) end)
+        if bw._hero_current_memo and bw._hero_current_memo.fp == fp then bw._hero_current_memo = nil end
+        o.changed = true
+        if page and not page.closed then page:refresh("ui") end
+    end
+    local function edit(f, cur)
+        local InputDialog = require("ui/widget/inputdialog")
+        local dlg
+        dlg = InputDialog:new{
+            title = f.label, description = f.hint, input = cur or "",
+            allow_newline = f.multi or false, input_type = f.number and "number" or nil,
+            buttons = { {
+                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                { text = _("Save"), is_enter_default = not f.multi, callback = function()
+                    local v = dlg:getInputText()
+                    UIManager:close(dlg)
+                    save(f, v)
+                end },
+            } },
+        }
+        UIManager:show(dlg)
+        dlg:onShowKeyboard()
+    end
+    local function actions()
+        local list = {}
+        pcall(function() list = bw:_buildBookEditTab(book, page, 0, 0, "specs") or {} end)
+        local out = {}
+        for _i, a in ipairs(list) do if a.id ~= "metadata" then out[#out + 1] = a end end
+        return out
+    end
+    page = Page:new{
+        caption = _("Edit"),
+        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.86) },
+        draw = function(self, bb, y, w)
+            local x = self.pad
+            local r = self.card_rect
+            -- the book, small
+            local cw = S(64)
+            local ch = math.floor(cw * 1.5)
+            pcall(function() require("bos_cover").paint(bb, fp, x, y, cw, ch, { shadow = Look.SHADOW_SMALL, title = book.title }) end)
+            local tx, tw = x + cw + S(16), w - cw - S(16)
+            local ty = y + S(4)
+            ty = ty + Page.wrap(bb, book.title or "", Page.serif(17, true), tx, ty, tw, 2, S(24)) + S(2)
+            if book.author and book.author ~= "" then
+                Page.wrap(bb, book.author, Page.serif(13), tx, ty, tw, 1, S(20))
+            end
+            y = y + ch + Look.SHADOW_SMALL + S(14)
+            local key = S(52)
+            local foot_y = r.y + r.h - S(14) - key
+            local rows = {}
+            if o.tab == 1 then
+                local shown, _orig, custom = Repo.bookProps(fp)
+                for _i, f in ipairs(EDIT_FIELDS) do
+                    local v = shown[f.key]
+                    if v ~= nil then v = tostring(v) end
+                    if f.key == "description" and v then v = require("util").htmlToPlainTextIfHtml(v) end
+                    rows[#rows + 1] = { label = f.label, value = (v and v ~= "") and (v:gsub("\n", ", ")) or nil,
+                        reset = custom[f.key] ~= nil and function() save(f, false) end,
+                        tap = function() edit(f, shown[f.key] ~= nil and tostring(shown[f.key]) or "") end }
+                end
+                rows[#rows + 1] = { label = _("Cover"), value = _("Choose another cover"), chevron = true,
+                    tap = function(p) p:onClose() UIManager:nextTick(function() orig(bw, book, { active = "cover" }) end) end }
+            else
+                for _i, a in ipairs(actions()) do
+                    rows[#rows + 1] = { text = a.text, icon = a.icon, enabled = a.enabled ~= false,
+                        danger = a.id == "delete", tap = function() if a.callback then a.callback() end end }
+                end
+            end
+            -- the rows, a page at a time
+            local rh = o.tab == 1 and S(58) or S(54)
+            local per = math.max(1, math.floor((foot_y - S(12) - y) / rh))
+            local pages = math.max(1, math.ceil(#rows / per))
+            o.pg = math.max(1, math.min(o.pg, pages))
+            local ry = y
+            for i = (o.pg - 1) * per + 1, math.min(#rows, o.pg * per) do
+                local row = rows[i]
+                bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT)
+                local rx, rw = x + S(4), w - S(8)
+                local right = rx + rw
+                if row.reset then
+                    local bw2 = Look.textWidth(_("Reset"), 11) + S(22)
+                    local rr = Geom:new{ x = right - bw2, y = ry + math.floor((rh - S(34)) / 2), w = bw2, h = S(34) }
+                    Look.box(bb, rr.x, rr.y, rr.w, rr.h, { border = math.max(1, S(1.5)), round = true })
+                    Look.label(bb, _("Reset"), rr.x, rr.y, rr.w, rr.h, 11, { align = "center", keep_case = true })
+                    self:hit(rr, function() row.reset() end)
+                    right = rr.x - S(10)
+                end
+                if row.chevron then
+                    Look.label(bb, "\u{203A}", right - S(24), ry, S(24), rh, 16, { align = "center" })
+                    right = right - S(30)
+                end
+                if row.label then
+                    Look.label(bb, row.label, rx, ry + S(8), right - rx, S(20), 10, { color = Look.GRAY })
+                    local t = TextWidget:new{ text = row.value or _("(none)"), face = Page.serif(14),
+                        fgcolor = row.value and Look.INK or Look.GRAY, max_width = right - rx, truncate_with_ellipsis = true }
+                    t:paintTo(bb, rx, ry + S(30))
+                    t:free()
+                else
+                    local ink = row.enabled and (row.danger and Look.INK or Look.INK) or Look.LIGHT
+                    if row.icon then
+                        local g = TextWidget:new{ text = row.icon, face = UI.symbolFace(UI.ptForPx(S(22))), fgcolor = ink }
+                        local gs = g:getSize()
+                        g:paintTo(bb, rx + math.floor((S(32) - gs.w) / 2), ry + math.floor((rh - gs.h) / 2))
+                        g:free()
+                    end
+                    Look.label(bb, row.text, rx + S(44), ry, right - rx - S(44), rh, 13,
+                        { color = ink, keep_case = true, bold = row.danger })
+                end
+                if row.enabled ~= false then
+                    self:hit(Geom:new{ x = x, y = ry, w = (right - x), h = rh }, function(p) row.tap(p) end)
+                end
+                ry = ry + rh
+            end
+            bb:paintRect(x, ry, w, math.max(1, S(1)), Look.LIGHT)
+            -- the foot: Details · Actions, the page
+            local ty2 = foot_y + math.floor((key - S(34)) / 2)
+            local lx = x
+            for i, label in ipairs{ _("Details"), _("Actions") } do
+                local lw = Look.label(bb, label, lx, ty2, S(160), S(34), 12,
+                    { bold = i == o.tab, color = i == o.tab and Look.INK or Look.GRAY }) or S(60)
+                if i == o.tab then bb:paintRect(lx, ty2 + S(31), lw, S(3), Look.INK) end
+                self:hit(Geom:new{ x = lx - S(6), y = foot_y, w = lw + S(12), h = key }, function(p)
+                    if o.tab ~= i then o.tab, o.pg = i, 1 p:refresh("ui") end
+                end)
+                lx = lx + lw + S(20)
+            end
+            if pages > 1 then
+                local kw = S(40)
+                local px = x + w - (2 * kw + S(56))
+                local rp = Geom:new{ x = px, y = foot_y, w = kw, h = key }
+                local rn = Geom:new{ x = px + kw + S(56), y = foot_y, w = kw, h = key }
+                Look.label(bb, "\u{2039}", rp.x, foot_y, kw, key, 16, { align = "center", color = o.pg > 1 and Look.INK or Look.LIGHT })
+                Look.label(bb, o.pg .. "/" .. pages, px + kw, foot_y, S(56), key, 11, { align = "center", color = Look.GRAY })
+                Look.label(bb, "\u{203A}", rn.x, foot_y, kw, key, 16, { align = "center", color = o.pg < pages and Look.INK or Look.LIGHT })
+                self:hit(rp, function(p) if o.pg > 1 then o.pg = o.pg - 1 p:refresh("ui") end end)
+                self:hit(rn, function(p) if o.pg < pages then o.pg = o.pg + 1 p:refresh("ui") end end)
+            end
+            o.pages = pages
+            return r.y + r.h - S(20)
+        end,
+        on_swipe = function(self, dir)
+            if (dir == "north" or dir == "west") and o.pg < (o.pages or 1) then o.pg = o.pg + 1 self:refresh("ui")
+            elseif (dir == "south" or dir == "east") and o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui")
+            elseif dir == "south" or dir == "east" then self:onClose() end
+        end,
+        on_close = function()
+            if o.changed then
+                pcall(function() Repo.forgetBook(fp) end)
+                UIManager:nextTick(function() pcall(function() bw:_rebuild() end) end)
+            end
+        end,
+    }
+    page:show()
+    return page
+end
+
 --- Home's book window is the card; the full one (Edit, the cover, the
 --- highlights) opens from the card's ⋯ or when a tab is asked for.
 function M.install()
@@ -686,8 +885,16 @@ function M.install()
     BW._stui_card = true
     local orig = BW._showBookDetail
     BW._showBookDetail = function(self, book, opts)
-        if (opts and (opts.active or opts.cover_state)) or not (book and book.filepath)
-                or self:_isRemoteRecord(book) then
+        if not (book and book.filepath) or self:_isRemoteRecord(book) then
+            return orig(self, book, opts)
+        end
+        if opts and opts.active == "edit" and not opts.cover_state then
+            local okE, errE = pcall(M.editCard, self, book, orig)
+            if okE then return end
+            logger.warn("ShelfTechUI: edit card:", errE)
+            return orig(self, book, opts)
+        end
+        if opts and (opts.active or opts.cover_state) then
             return orig(self, book, opts)
         end
         local ok, err = pcall(M.homeCard, self, book, orig)
