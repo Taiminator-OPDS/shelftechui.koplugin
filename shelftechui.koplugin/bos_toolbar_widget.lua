@@ -95,7 +95,7 @@ function ReadingToolbar:init()
     -- top panel: keys, the book card, Also reading
     self.f_title = Look.serif(20, true)
     self.title_line_h = S(28)
-    self.key_w, self.key_h = S(46), S(40)
+    self.key_h = require("bos_page").KEY
     self.keys_y = S(10)
     self.cover_w = math.min(math.floor(W * 0.17), S(112))
     self.cover_h = math.floor(self.cover_w * 1.5)
@@ -224,13 +224,16 @@ function ReadingToolbar:paintTop(bb)
     local W, pad = self.screen_w, self.pad
     bb:paintRect(0, 0, W, self.panel_top_h, Look.PAPER)
 
-    -- [⌂] pinstripes [⌕]
-    local kw, kh, ky = self.key_w, self.key_h, self.keys_y
-    self:key(bb, "home", pad, ky, kw, kh, Glyphs.home)
+    -- [⌂] pinstripes [⌕]: the home key as on every other screen
+    -- (bos_page.glyphKey), pressed: filled
+    local Page = require("bos_page")
+    local UI = require("bos_ui")
+    local kw, ky = Page.KEY, self.keys_y
+    self.rects.home = Page.glyphKey(bb, pad, ky, UI.GLYPH.home, { on = self.pressed == "home" })
     local sx = W - pad - kw - self.key_shadow
-    self:key(bb, "search", sx, ky, kw, kh, Glyphs.search)
+    self.rects.search = Page.glyphKey(bb, sx, ky, UI.GLYPH.search or "\u{F002}", { on = self.pressed == "search" })
     local gx0, gx1 = pad + kw + self.key_shadow + S(12), sx - S(12)
-    Look.stripes(bb, gx0, ky + math.floor((kh - S(18)) / 2), gx1 - gx0, S(18))
+    Look.stripes(bb, gx0, ky + math.floor((kw - S(18)) / 2), gx1 - gx0, S(18))
 
     -- the book card
     local props = self.ui.doc_props or {}
@@ -246,28 +249,34 @@ function ReadingToolbar:paintTop(bb)
     local tx = pad + cw + S(4) + S(18)
     local tw = bmx - S(12) - tx
     local page = self:shownPage()
+    -- (top down, in the room the rows at the card's foot leave: the title
+    -- takes two lines only if the author and chapter still fit, then the
+    -- author, then the chapter; nothing is drawn over the progress)
+    local row = S(19)
+    local fc = Reading.forecast(self.ui, page)
+    local room = ch - (row * (fc and 3 or 2) + S(6)) - S(4)
+    local authors = (props.authors or ""):gsub("\n", ", ")
+    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
+    local need_rest = (authors ~= "" and S(24) or 0) + (chapter ~= "" and S(22) or 0)
+    local title_lines = (room - need_rest >= 2 * self.title_line_h) and 2 or 1
     local ty = cy
-    for _i, line in ipairs(wrapLines(title, self.f_title, tw, 2)) do
+    for _i, line in ipairs(wrapLines(title, self.f_title, tw, title_lines)) do
         drawText(bb, line, self.f_title, tx, ty, self.title_line_h, BLACK, tw)
         ty = ty + self.title_line_h
     end
-    local authors = (props.authors or ""):gsub("\n", ", ")
-    if authors ~= "" then
+    if authors ~= "" and ty + S(24) <= cy + room then
         Look.label(bb, authors, tx, ty + S(2), bmx - tx - S(8), S(20), 13, { keep_case = true, bold = false })
         ty = ty + S(24)
     end
-    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
-    if chapter ~= "" then
+    if chapter ~= "" and ty + S(20) <= cy + room then
         Look.label(bb, chapter, tx, ty + S(2), bmx - tx - S(8), S(18), 11)
     end
     -- from the bottom of the card up: pages left · forecast · progress
-    local row = S(19)
     local yb = cy + ch - row
     local left = Reading.chapterPagesLeft(self.ui, page)
     Look.label(bb, T(N_("1 page left in chapter", "%1 pages left in chapter", left), left),
         tx, yb, W - pad - tx, row, 10, { color = Look.GRAY })
     yb = yb - row
-    local fc = Reading.forecast(self.ui, page)
     if fc then
         Look.label(bb, fc.short, tx, yb, W - pad - tx, row, 11)
         yb = yb - row
