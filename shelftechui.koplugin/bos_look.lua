@@ -283,7 +283,7 @@ function L.shadow(bb, x, y, w, h, sh, color, round)
 end
 
 --- A box: outline, fill, and the theme's shadow.
---- opts: border, fill, color, shadow, round (rounded whatever the theme)
+--- opts: border, fill, color, shadow, round (rounded whatever the theme; radius: how much, 99 for a circle)
 function L.box(bb, x, y, w, h, opts)
     opts = opts or {}
     local b = opts.border or L.LINE
@@ -296,7 +296,7 @@ function L.box(bb, x, y, w, h, opts)
     local f = opts.round and "round" or th.frame
     if sh > 0 then L.shadow(bb, x, y, w, h, sh, nil, opts.round) end
     if f == "round" then
-        local r = math.min(S(opts.round and L.ROUND or th.radius), math.floor(math.min(w, h) / 2))
+        local r = math.min(S(opts.round and (opts.radius or L.ROUND) or th.radius), math.floor(math.min(w, h) / 2))
         if b > 0 then
             bb:paintRoundedRect(x, y, w, h, c, r)
             bb:paintRoundedRect(x + b, y + b, w - 2 * b, h - 2 * b, fill, math.max(0, r - b))

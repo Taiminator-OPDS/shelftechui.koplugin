@@ -287,12 +287,15 @@ end
 ---   stars    { rating, on_rate(n) }: your stars, tap to rate
 ---   format   { label, on_tap }: a small "EPUB ▾" in the card's top corner
 ---   menu     { { text, callback } … }: behind ⋯ in the top corner
+---   select   { on_tap }: a small check circle in the top corner, left of ⋯
+---   status   { { key, label, on }, …, on_tap(key) }: small keys in the foot
+---            row, left of the action (Reading · On hold · Finished)
 ---   action   { glyph | label, on_tap, dim, note }: the key at the bottom
 ---            right (download, read); note: a word beside it (its state)
 ---   tabs     { { id, label, html } … }: About · Reviews · Quotes
 ---   caption, on_close
 --- Returns a handle: :set{ … the same } changes what shows, :close().
-local FIELDS = { "book", "line", "author_tap", "heart", "matches", "stars", "format", "menu", "action" }
+local FIELDS = { "book", "line", "author_tap", "heart", "matches", "stars", "format", "menu", "action", "select", "status" }
 function M.window(spec)
     local Page = require("bos_page")
     local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -325,10 +328,18 @@ function M.window(spec)
             local sp = h.spec
             local b = sp.book or {}
             local hh = Page.HEADER_H + S(8)
-            -- the top corner: the format, left of ⋯
+            -- the top corner: select (a check circle) and the format, left of ⋯
+            local kw0 = S(44)
+            local right = r.x + r.w - kw0 - S(10) - kw0 - S(8)
+            if sp.select then
+                local cd = S(34)
+                local cr = Geom:new{ x = right - cd, y = r.y + Look.LINE + math.floor((hh - cd) / 2), w = cd, h = cd }
+                Look.box(bb, cr.x, cr.y, cr.w, cr.h, { border = math.max(1, S(1.5)), round = true, radius = 99 })
+                Look.label(bb, "\u{2713}", cr.x, cr.y, cr.w, cr.h, 13, { align = "center", keep_case = true, bold = false })
+                self:hit(Geom:new{ x = cr.x - S(6), y = cr.y - S(6), w = cr.w + S(12), h = cr.h + S(12) }, function() sp.select.on_tap() end)
+                right = cr.x - S(10)
+            end
             if sp.format and sp.format.label then
-                local kw = S(44)
-                local right = r.x + r.w - kw - S(10) - kw - S(8)
                 local fw = Look.textWidth(sp.format.label .. " \u{25BE}", 11) + S(18)
                 local fr = Geom:new{ x = right - fw, y = r.y + Look.LINE + math.floor((hh - S(34)) / 2), w = fw, h = S(34) }
                 Look.box(bb, fr.x, fr.y, fr.w, fr.h, { border = math.max(1, S(1.5)), round = true })
@@ -492,6 +503,24 @@ function M.window(spec)
                     end
                 end
             end
+            -- the status: three small keys left of the action, the book's filled
+            if sp.status and #sp.status > 0 then
+                local gap, sh = S(8), S(44)
+                local n = #sp.status
+                local sw = math.min(S(118), math.floor((ax - lx - S(12) - (n - 1) * gap) / n))
+                if sw >= S(60) then
+                    local sy = foot_y + math.floor((key - sh) / 2)
+                    local sx = ax - S(14) - n * sw - (n - 1) * gap
+                    for i, st in ipairs(sp.status) do
+                        local kx = sx + (i - 1) * (sw + gap)
+                        Look.button(bb, kx, sy, sw, sh, st.label, { size = 10, on = st.on })
+                        self:hit(Geom:new{ x = kx, y = sy, w = sw + Look.SHADOW_SMALL, h = sh }, function()
+                            if sp.status.on_tap then sp.status.on_tap(st.key) end
+                        end)
+                    end
+                    ax = sx
+                end
+            end
             -- the page, between
             if pages > 1 then
                 local kw = S(40)
@@ -613,20 +642,21 @@ function M.homeCard(bw, book)
         end }
     end
     local menu
-    local function setStatus(st)
-        return function()
+    local function statusKeys()
+        local keys = { on_tap = function(st)
+            if st == status then return end
             M.setSummary(fp, "status", st)
             status, changed = st, true
-            h:set{ line = facts(), action = action(), menu = menu() }
+            h:set{ line = facts(), action = action(), status = statusKeys() }
+        end }
+        for _i, o in ipairs{ { "reading", _("Reading") }, { "abandoned", _("On hold") }, { "complete", _("Finished") } } do
+            keys[#keys + 1] = { key = o[1], label = o[2], on = status == o[1] }
         end
+        return keys
     end
     menu = function()
-        local function mark(st, text) return ((status == st) and "\u{2713} " or "") .. text end
         local list = {
-            { text = mark("reading", _("Reading")), callback = setStatus("reading") },
-            { text = mark("abandoned", _("On hold")), callback = setStatus("abandoned") },
-            { text = mark("complete", _("Finished")), callback = setStatus("complete") },
-            { text = _("Edit details"), separator_before = true, callback = function()
+            { text = _("Edit details"), callback = function()
                 if h then h:close() end
                 UIManager:nextTick(function()
                     M.editCard(bw, book)
@@ -674,6 +704,15 @@ function M.homeCard(bw, book)
         end },
         tabs = { { id = "description", label = _("About"), html = desc() } },
         menu = menu(),
+        status = statusKeys(),
+        select = { on_tap = function()
+            if h then h:close() end
+            UIManager:nextTick(function()
+                if not bw._selection:isActive() then bw._selection:enterMode() end
+                bw._selection:add(fp)
+                bw:_rebuild() UIManager:setDirty(bw, "ui")
+            end)
+        end },
         action = action(),
         on_close = function()
             if changed then UIManager:nextTick(function() pcall(function() bw:_rebuild() end) end) end
