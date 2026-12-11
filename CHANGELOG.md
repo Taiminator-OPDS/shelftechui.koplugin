@@ -2,6 +2,25 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.44.0
+
+- **A new look**
+  - Three themes: Modern (black outlines), Retro (a terminal, cassette-futurism) and Tome (double rules, hatching, a gothic display face). Fantasy, Sci-fi, Rustic, wallpapers, frost and theme packs are gone.
+  - Home shows covers or a list. Spines, ornaments and face-out are gone, and the open-book chip is rounded in every theme.
+  - One navigation row on every screen: home at the top left, the breadcrumb beside it.
+  - Settings regrouped; the Insights goal is set by a tap; one Insights screen.
+  - Paper texture (Settings → Look): a scatter of grey dots on the white, with Density and Contrast sliders.
+- **Start menu as a launcher**: an eye key shows all plugins or only downloaded ones (and remembers it), your Hardcover picture opens its own settings page, settings and power are small keys, and the quote has no border. The micromodules are removed.
+- **One book card everywhere** (home, store, Hardcover): the description under the title as the hero, the author a link, ♥ and "+n" beside the title, the format in the corner, download or read at the foot.
+  - On home's card: Select is a check circle in the corner; Reading, On hold and Finished sit beside the Read key.
+  - Edit, Cover, Highlights and tags, Details from Hardcover and its edition list are the same card.
+- **Reader**
+  - The reader menu is redesigned: the book's card at the foot, nav row on top, readable italic subtext, and no overlap with long chapter names.
+  - Contents, Notebook, Pages, X-Ray and Glimpse are separate screens in the new look, led by the book's cover; the swipe-up text sheet is a card with word tabs (every word fits).
+  - The finished-book card fits its buttons.
+- **Monthly Recap**: Wrapped for last month, from home's calendar key for the first ten days of each month (Settings → Reading to turn it off or open it any time).
+- **Smaller things**: the dictionary takes the theme; the word card in the pull-down is a third shorter and a tap anywhere on it looks the word up; "Couldn't connect to Wi-Fi" is no longer shown (Settings → Connect → Hide Wi-Fi progress messages).
+
 ## 1.43.0
 
 - **Calibre in Transfer**: calibre is Transfer's other way in.
