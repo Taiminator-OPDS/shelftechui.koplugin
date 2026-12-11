@@ -11,8 +11,9 @@ and anything else that merely mentions Wi-Fi still show: hiding those would
 make what's behind them do nothing.
 
 "Error connecting to the network" (it stays until tapped: the progress
-sync raises it on every wake away from known Wi-Fi) becomes a note that
-goes by itself.
+sync raises it on every wake away from known Wi-Fi) isn't shown either:
+the Wi-Fi chip says whether it's connected, and the Quick Settings panel
+shows the result when you connect yourself.
 
 On unless turned off: Settings → Connect → Wi-Fi messages.
 
@@ -95,9 +96,9 @@ function M.install()
                 logger.dbg("ShelfTechUI: Wi-Fi message not shown:", widget.text)
                 return
             end
-            -- (the error that waits for a tap: a note that goes)
+            -- (the error that waits for a tap: not shown)
             if type(widget) == "table" and not widget.timeout and widget.text == require("gettext")("Error connecting to the network") then
-                return orig(self, require("ui/widget/notification"):new{ text = require("gettext")("Couldn't connect to Wi-Fi") }, ...)
+                return
             end
         end
         return orig(self, widget, ...)

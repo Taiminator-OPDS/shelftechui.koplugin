@@ -950,7 +950,7 @@ function Page.sections(plugin)
     local Transfer = require("bos_transfer")
     local connect_more = { {
         text = _("Hide Wi-Fi progress messages"),
-        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it; \"Error connecting to the network\" is a note that goes by itself. Questions and the list of networks still show."),
+        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it; \"Error connecting to the network\" isn't shown either. Questions and the list of networks still show."),
         checked_func = function() return Store.get("wifi_quiet") ~= false end,
         callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
     } }
