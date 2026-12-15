@@ -290,6 +290,7 @@ function Page:onPageTap(_, ges)
     for i = #(self.hits or {}), 1, -1 do
         local h = self.hits[i]
         if h.fn and inside(ges.pos, h.rect) then
+            self.tap_pos = ges.pos
             if h.key then
                 self.pressed = h.key
                 self:refresh("fast", h.rect)

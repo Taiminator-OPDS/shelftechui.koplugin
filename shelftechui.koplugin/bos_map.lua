@@ -1,5 +1,5 @@
 --[[
-The places of an X-Ray on an offline world map.
+The places of an X-Ray on maps: the world's (offline), and the book's own.
 
 The map is the one the Whereabouts plugin uses (places: GeoNames, CC BY 4.0;
 map: Natural Earth, public domain): one download of 61 MB, kept in
@@ -7,6 +7,12 @@ map: Natural Earth, public domain): one download of 61 MB, kept in
 is looked up there by its name (real places only: a made-up one isn't on it, and is
 listed as not found); the lookup is kept in the X-Ray file. Nothing is sent
 anywhere, and no book text leaves the device.
+
+The book's own maps are the pictures Glimpse finds in it that are maps (by file
+name or caption; any other picture can be chosen in ⋯), and the fan wiki's
+interactive maps (Fandom's Map: pages, asked for in ⋯), which mark where places
+are. On a book's map a place is placed by hand: tap its name, then the spot. Where
+it is is kept in the X-Ray file as a fraction of the picture (e.spot[map]).
 
     M.open(ui, X, data, focus)   the map page (X = bos_xray; focus = one place to open on)
     M.remove()                   deletes our copy of the map
@@ -185,7 +191,7 @@ function M.geocode(entries)
     local cands = {}
     for i, e in ipairs(entries) do
         local list, ids = {}, {}
-        for _j, v in ipairs(variants(e)) do
+        for _j, v in ipairs(e.geo_off and {} or variants(e)) do
             for _k, key in ipairs({ v, "river " .. v }) do
                 for _l, p in ipairs(rows(pack.places, ROW, key)) do
                     if worthy(p) and not ids[p.id] then ids[p.id] = true list[#list + 1] = p end
@@ -406,86 +412,355 @@ function M.offer(done)
         ok_text = _("Download"), ok = function() M.download(done) end }
 end
 
--- ---------------------------------------------------------------- the page
 
-local function pinsOf(ui, X, data)
-    local pins = {}
-    for _i, e in ipairs(data.places) do
-        if e.geo then
-            local n = #X.visibleHits(ui, e)
-            if n > 0 or not X.spoilerFree() then pins[#pins + 1] = { e = e, n = X.spoilerFree() and n or (e.count or 0) } end
-        end
-    end
-    table.sort(pins, function(a, b) return a.n < b.n end) -- (the most mentioned last: on top, first in line for a tap)
-    return pins
+-- ---------------------------------------------------------------- the book's own maps, and the fan wiki's
+
+local function clean(s)
+    s = tostring(s or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    return s
 end
 
---- The map: every place of the book that is on it, or `focus` and the places around.
-function M.open(ui, X, data, focus)
-    if not M.pack() then return M.offer(function() M.open(ui, X, data, focus) end) end
-    local geo_v = pack.manifest.version .. "/1" -- (the map, and how places are looked up in it)
-    if data.geo_v ~= geo_v then
-        local ok, err = pcall(M.geocode, data.places)
-        if not ok then return notify(_("The map couldn't be read.")) end
-        data.geo_v = geo_v
-        pcall(function() X.saveTo(X.savePath(ui), data) end)
+--- The maps printed in the book, as Glimpse finds its pictures (a file name or caption
+--- that says map), and the ones chosen by hand (data.maps_extra): { { key, name, im } }.
+local function bookMaps(ui, data)
+    local g = ui.glimpse
+    if not (g and g._getScan) then return {}, {} end
+    local ok, scan = pcall(g._getScan, g, false)
+    local out, all = {}, {}
+    local extra = {}
+    for _i, p in ipairs(data.maps_extra or {}) do extra[p] = true end
+    for _i, im in ipairs(ok and type(scan) == "table" and scan.images or {}) do
+        if not im.is_cover then
+            all[#all + 1] = im
+            local s = (clean(im.caption) .. " " .. (im.path:match("[^/]+$") or "")):lower()
+            if extra[im.path] or s:find("%f[%a]maps?%f[%A]") or s:find("%f[%a]cartes?%f[%A]") or s:find("%f[%a]karte%f[%A]") then
+                local cap = clean(im.caption)
+                out[#out + 1] = { key = im.path, im = im,
+                    name = (cap ~= "" and #cap <= 40) and cap or T(_("Map %1"), #out + 1) }
+            end
+        end
     end
-    local pins = pinsOf(ui, X, data)
-    local lost = {}
-    for _i, e in ipairs(data.places) do if not e.geo then lost[#lost + 1] = e.name end end
-    if #pins == 0 then
-        return notify(X.spoilerFree() and #lost < #data.places and _("None of the places on the map are in what you've read yet.")
-            or _("None of this book's places are on the real map."))
+    if #out == 1 and out[1].name == T(_("Map %1"), 1) then out[1].name = _("The book's map") end
+    return out, all
+end
+
+--- Background: the fan wiki's interactive maps (Fandom's Map: pages) on which two
+--- of the book's places or more are marked. names[i] = the names of place i.
+--- { { name, file, spots = { [i] = { fx, fy } } } }, at most 3, the pictures saved in dir.
+function M.fetchFanMaps(X, fandom, names, dir)
+    if not (fandom and fandom:match("^[%w%-%.]+$")) then return {} end
+    local rapidjson = require("rapidjson")
+    local get, enc = X._getJSON, X._urlencode
+    local base = string.format(X.endpoints().fandom, fandom) .. "/api.php"
+    local function norm(s)
+        return (tostring(s or ""):lower():gsub("%b()", ""):gsub("_", " "):gsub("^%s*the%s+", ""):gsub("[^%w]+", " "):gsub("^ ", ""):gsub(" $", ""))
+    end
+    local index = {}
+    for i, list in ipairs(names) do
+        for _j, n in ipairs(list) do local k = norm(n) if k ~= "" and not index[k] then index[k] = i end end
+    end
+    local si = get(base .. "?action=query&meta=siteinfo&siprop=namespaces&format=json&formatversion=2")
+    local ns
+    for id, n in pairs(si and si.query and si.query.namespaces or {}) do
+        if type(n) == "table" and (n.canonical == "Map" or n.name == "Map") then ns = n.id or tonumber(id) end
+    end
+    if not ns then return {} end
+    local ap = get(base .. "?action=query&list=allpages&aplimit=25&format=json&formatversion=2&apnamespace=" .. ns)
+    local found = {}
+    for _i, pg in ipairs(ap and ap.query and ap.query.allpages or {}) do
+        local rv = get(base .. "?action=query&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2&titles=" .. enc(pg.title))
+        local page = rv and rv.query and rv.query.pages and rv.query.pages[1]
+        local rev = page and page.revisions and page.revisions[1]
+        local content = rev and (rev.slots and rev.slots.main and rev.slots.main.content or rev.content)
+        local ok, m = pcall(rapidjson.decode, content or "")
+        local b = ok and type(m) == "table" and m.mapBounds
+        if type(b) == "table" and type(m.mapImage) == "string" and type(m.markers) == "table" and not m.mapImage:lower():match("%.svg$")
+            and type(b[1]) == "table" and type(b[2]) == "table" and b[2][1] ~= b[1][1] and b[2][2] ~= b[1][2] then
+            local spots, n = {}, 0
+            for _j, mk in ipairs(m.markers) do
+                local pop, p = type(mk.popup) == "table" and mk.popup or {}, mk.position
+                local i = index[norm(pop.title)] or (type(pop.link) == "table" and index[norm(pop.link.url)])
+                if i and not spots[i] and type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) then
+                    local a, c = p[1], p[2]
+                    if m.coordinateOrder == "yx" then a, c = c, a end
+                    local fx, fy = (a - b[1][1]) / (b[2][1] - b[1][1]), (c - b[1][2]) / (b[2][2] - b[1][2])
+                    if m.origin ~= "top-left" then fy = 1 - fy end
+                    if fx >= 0 and fx <= 1 and fy >= 0 and fy <= 1 then spots[i] = { fx, fy } n = n + 1 end
+                end
+            end
+            if n >= 2 then found[#found + 1] = { name = (pg.title:gsub("^[^:]*:", "")), image = m.mapImage, spots = spots, n = n } end
+        end
+    end
+    table.sort(found, function(a, c) return a.n > c.n end)
+    local out = {}
+    for k = 1, math.min(3, #found) do
+        local f = found[k]
+        local ii = get(base .. "?action=query&prop=imageinfo&iiprop=url&iiurlwidth=1800&format=json&formatversion=2&titles=" .. enc(f.image))
+        local pg = ii and ii.query and ii.query.pages and ii.query.pages[1]
+        local info = pg and pg.imageinfo and pg.imageinfo[1]
+        local url = info and (info.thumburl or info.url)
+        local ext = (f.image:match("%.(%w+)$") or "jpg"):lower()
+        local file = dir .. "/stui_xray_map" .. k .. "." .. (ext == "jpeg" and "jpg" or ext)
+        if url and X._download(url, file) then out[#out + 1] = { name = f.name, file = file, spots = f.spots } end
+    end
+    return out
+end
+
+--- Looks for the fan wiki's maps in the background; done(how many) afterwards.
+function M.fanMaps(ui, X, data, done)
+    if not data.fandom or M._fan then return done and done(0) end
+    local dir = X.savePath(ui):gsub("/[^/]*$", "")
+    local names = {}
+    for i, e in ipairs(data.places) do
+        local list = { e.name }
+        for _j, n in ipairs(e.names or {}) do list[#list + 1] = n end
+        names[i] = list
+    end
+    M._fan = true
+    require("bos_store").Async.run(function() return M.fetchFanMaps(X, data.fandom, names, dir) end, function(ok, maps)
+        M._fan = nil
+        if not ok or type(maps) ~= "table" then return done and done(0) end
+        data.fanmaps = {}
+        for _i, e in ipairs(data.places) do
+            for k, sp in pairs(e.spot or {}) do if sp.fan then e.spot[k] = nil end end
+        end
+        for k, f in ipairs(maps) do
+            local key = "fan" .. k
+            data.fanmaps[k] = { key = key, name = f.name, file = f.file }
+            for i, sp in pairs(f.spots) do
+                local e = data.places[i]
+                if e then
+                    e.spot = e.spot or {}
+                    if not e.spot[key] then e.spot[key] = { sp[1], sp[2], fan = true } end
+                end
+            end
+        end
+        pcall(function() X.saveTo(X.savePath(ui), data) end)
+        if done then done(#maps) end
+    end, 120)
+end
+
+-- ---------------------------------------------------------------- the page
+
+--- A picture as a greyscale buffer (the book's, through Glimpse, or a saved file).
+local function loadPicture(ui, view)
+    local bb
+    pcall(function()
+        if view.file then
+            bb = require("ui/renderimage"):renderImageFile(view.file, false)
+        else
+            local g = ui.glimpse
+            local read, close = g:_makeReader()
+            bb = g:_render(read, view.im)
+            close()
+        end
+    end)
+    if not bb then return nil end
+    local w, h = bb:getWidth(), bb:getHeight()
+    local g8 = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8)
+    g8:fill(WHITE)
+    g8:blitFrom(bb, 0, 0, 0, 0, w, h)
+    bb:free()
+    return g8
+end
+
+--- The map: the world (the places that are real) and the book's own maps (the
+--- ones pinned by hand or by the fan wiki); `focus`, a place to open on.
+function M.open(ui, X, data, focus)
+    local P = M.pack()
+    local maps = bookMaps(ui, data)
+    for _i, f in ipairs(data.fanmaps or {}) do
+        if lfs.attributes(f.file, "mode") == "file" then maps[#maps + 1] = { key = f.key, name = T(_("Fan · %1"), f.name), file = f.file, fan = true } end
+    end
+    if not P and #maps == 0 and not data.fandom then return M.offer(function() M.open(ui, X, data, focus) end) end
+    if P then
+        local geo_v = P.manifest.version .. "/1" -- (the map, and how places are looked up in it)
+        if data.geo_v ~= geo_v then
+            if not pcall(M.geocode, data.places) then return notify(_("The map couldn't be read.")) end
+            data.geo_v = geo_v
+            pcall(function() X.saveTo(X.savePath(ui), data) end)
+        end
+    end
+    local function save() pcall(function() X.saveTo(X.savePath(ui), data) end) end
+
+    local page
+    local o = { sel = focus }
+    local views = {}
+    local function seen(e)
+        local n = #X.visibleHits(ui, e)
+        if X.spoilerFree() then return n > 0 and n or nil end
+        return e.count or 0
+    end
+    -- the pins of a view: { e, n } with the most mentioned last (drawn on top)
+    local function pinsOf(view)
+        local pins = {}
+        for _i, e in ipairs(data.places) do
+            local here = view.key == "world" and e.geo or (e.spot and e.spot[view.key])
+            local n = here and seen(e)
+            if n then pins[#pins + 1] = { e = e, n = n } end
+        end
+        table.sort(pins, function(a, b) return a.n < b.n end)
+        return pins
+    end
+    local function buildViews()
+        views = {}
+        if P then
+            local any = false
+            for _i, e in ipairs(data.places) do if e.geo then any = true break end end
+            if any or #maps == 0 then views[1] = { key = "world", name = _("World") } end
+        elseif #maps == 0 or not focus or not focus.spot then
+            views[1] = { key = "world", name = _("World"), missing = true }
+        end
+        for _i, m in ipairs(maps) do views[#views + 1] = m end
+    end
+    buildViews()
+    if #views == 0 then return notify(_("This book has no map, and none of its places are on the real map.")) end
+    -- (the view to open: where the focus is pinned, else the world, else the first map)
+    o.view = views[1]
+    if focus then
+        if not (focus.geo and views[1].key == "world") then
+            for _i, v in ipairs(views) do if focus.spot and focus.spot[v.key] then o.view = v break end end
+        end
     end
 
-    local tiles = newTiles()
-    local o = { sel = focus, mapbb = nil }
-    local page
+    local tiles = P and newTiles()
     if X.mapPage then pcall(function() X.mapPage:onClose() end) end
 
-    local function setView(lon, lat, z)
-        o.z = math.max(2, math.min(pack.manifest.max_zoom + 2, z))
-        o.cx, o.cy = project(lon, lat, o.z)
-    end
+    -- ------------------------------------------------ moving about
+    local function maxZ() return P.manifest.max_zoom + 2 end
     local function constrain()
-        local wz = world(o.z)
-        o.cx = o.cx % wz
-        if o.mh >= wz then o.cy = wz / 2 else o.cy = math.max(o.mh / 2, math.min(wz - o.mh / 2, o.cy)) end
+        local v = o.view
+        if v.key == "world" then
+            local wz = world(o.z)
+            o.cx = o.cx % wz
+            if o.mh >= wz then o.cy = wz / 2 else o.cy = math.max(o.mh / 2, math.min(wz - o.mh / 2, o.cy)) end
+        elseif o.img then
+            local iw, ih = o.img:getWidth(), o.img:getHeight()
+            o.s = o.s0 * 2 ^ o.k
+            local hw, hh = o.mw / (2 * o.s), o.mh / (2 * o.s)
+            o.ix = iw <= 2 * hw and iw / 2 or math.max(hw, math.min(iw - hw, o.ix))
+            o.iy = ih <= 2 * hh and ih / 2 or math.max(hh, math.min(ih - hh, o.iy))
+        end
     end
-    local function fitAll(only)
-        local pts = {}
-        for _i, p in ipairs(only or pins) do pts[#pts + 1] = { lon = p.e.geo.lon, lat = p.e.geo.lat } end
-        local lon, lat, z = fit(pts, o.mw, o.mh, 2, pack.manifest.max_zoom, S(56))
-        setView(lon, lat, z)
+    local function fitAll()
+        local v = o.view
+        if v.key == "world" then
+            local pts = {}
+            for _i, p in ipairs(pinsOf(v)) do pts[#pts + 1] = { lon = p.e.geo.lon, lat = p.e.geo.lat } end
+            local lon, lat, z = 0, 20, 2
+            if #pts > 0 then lon, lat, z = fit(pts, o.mw, o.mh, 2, P.manifest.max_zoom, S(56)) end
+            o.z = z
+            o.cx, o.cy = project(lon, lat, z)
+        elseif o.img then
+            o.k = 0
+            o.ix, o.iy = o.img:getWidth() / 2, o.img:getHeight() / 2
+        end
         constrain()
+        o.dirty = true
+    end
+    local function goTo(e)
+        local v = o.view
+        if v.key == "world" and e.geo then
+            o.z = math.max(o.z or 0, 5)
+            o.cx, o.cy = project(e.geo.lon, e.geo.lat, o.z)
+        elseif o.img and e.spot and e.spot[v.key] then
+            o.k = math.max(o.k, 1)
+            o.ix, o.iy = e.spot[v.key][1] * o.img:getWidth(), e.spot[v.key][2] * o.img:getHeight()
+        end
+        constrain()
+        o.dirty = true
     end
     local function zoom(dz)
-        local z = math.max(2, math.min(pack.manifest.max_zoom + 2, o.z + dz))
-        if z == o.z then return end
-        local f = 2 ^ (z - o.z)
-        o.cx, o.cy, o.z = o.cx * f, o.cy * f, z
+        if o.view.key == "world" then
+            if not o.z then return end
+            local z = math.max(2, math.min(maxZ(), o.z + dz))
+            if z == o.z then return end
+            local f = 2 ^ (z - o.z)
+            o.cx, o.cy, o.z = o.cx * f, o.cy * f, z
+        elseif o.img then
+            local k = math.max(0, math.min(3, o.k + dz))
+            if k == o.k then return end
+            o.k = k
+        else
+            return
+        end
         constrain()
         o.dirty = true
         page:refresh("ui")
     end
-    local function select(p)
-        o.sel = p and p.e
+    local function show(v)
+        if v.missing then return M.offer(function() P = M.pack() if P then page:onClose() M.open(ui, X, data, focus) end end) end
+        if o.img then o.img:free() o.img = nil end
+        o.view, o.placing, o.started = v, nil, false
+        if v.key ~= "world" then
+            o.img = loadPicture(ui, v)
+            if not o.img then notify(_("The map picture couldn't be opened.")) end
+        end
+        o.dirty = true
         page:refresh("ui")
     end
 
-    local function paintTiles()
-        o.mapbb:fill(Blitbuffer.Color8(0xD8)) -- (the sea; the map has no tiles beyond the poles)
-        local n = 2 ^ o.z
-        local left, top = math.floor(o.cx - o.mw / 2), math.floor(o.cy - o.mh / 2)
-        for ty = math.floor(top / TILE), math.floor((top + o.mh - 1) / TILE) do
-            if ty >= 0 and ty < n then
-                for tx = math.floor(left / TILE), math.floor((left + o.mw - 1) / TILE) do
-                    local t = tiles:get(o.z, tx % n, ty)
-                    if t then o.mapbb:blitFrom(t, tx * TILE - left, ty * TILE - top) end
+    -- ------------------------------------------------ drawing
+    local function paintGround()
+        local bb = o.mapbb
+        bb:fill(Blitbuffer.Color8(0xD8)) -- (the sea; the world has no tiles beyond the poles)
+        if o.view.key == "world" then
+            local n = 2 ^ o.z
+            local left, top = math.floor(o.cx - o.mw / 2), math.floor(o.cy - o.mh / 2)
+            for ty = math.floor(top / TILE), math.floor((top + o.mh - 1) / TILE) do
+                if ty >= 0 and ty < n then
+                    for tx = math.floor(left / TILE), math.floor((left + o.mw - 1) / TILE) do
+                        local t = tiles:get(o.z, tx % n, ty)
+                        if t then bb:blitFrom(t, tx * TILE - left, ty * TILE - top) end
+                    end
                 end
+            end
+        elseif o.img then
+            bb:fill(WHITE)
+            local img = o.img
+            local iw, ih = img:getWidth(), img:getHeight()
+            local left, top = o.ix - o.mw / (2 * o.s), o.iy - o.mh / (2 * o.s)
+            local sx, sy = math.max(0, math.floor(left)), math.max(0, math.floor(top))
+            local ex, ey = math.min(iw, math.ceil(left + o.mw / o.s)), math.min(ih, math.ceil(top + o.mh / o.s))
+            if ex > sx and ey > sy then
+                local crop = Blitbuffer.new(ex - sx, ey - sy, Blitbuffer.TYPE_BB8)
+                crop:blitFrom(img, 0, 0, sx, sy, ex - sx, ey - sy)
+                local dw, dh = math.max(1, math.floor((ex - sx) * o.s + 0.5)), math.max(1, math.floor((ey - sy) * o.s + 0.5))
+                local scaled = require("ui/renderimage"):scaleBlitBuffer(crop, dw, dh)
+                bb:blitFrom(scaled, math.floor((sx - left) * o.s), math.floor((sy - top) * o.s), 0, 0, math.min(dw, o.mw), math.min(dh, o.mh))
+                scaled:free()
             end
         end
         o.dirty = false
+    end
+
+    --- Where pins go on the screen, every copy in view: { { p, x, y } }.
+    local function placed(pins, x, y)
+        local out, r = {}, S(10)
+        if o.view.key == "world" then
+            local wz = world(o.z)
+            local left, top = o.cx - o.mw / 2, o.cy - o.mh / 2
+            for _i, p in ipairs(pins) do
+                local px, py = project(p.e.geo.lon, p.e.geo.lat, o.z)
+                local sx, sy = (px - left) % wz, py - top
+                for _k, ox in ipairs({ sx, sx - wz }) do
+                    if ox > -r and ox < o.mw + r and sy > -r and sy < o.mh + r then
+                        out[#out + 1] = { p = p, x = x + math.floor(ox), y = y + math.floor(sy) }
+                    end
+                end
+            end
+        elseif o.img then
+            local iw, ih = o.img:getWidth(), o.img:getHeight()
+            local left, top = o.ix - o.mw / (2 * o.s), o.iy - o.mh / (2 * o.s)
+            for _i, p in ipairs(pins) do
+                local sp = p.e.spot[o.view.key]
+                local sx, sy = (sp[1] * iw - left) * o.s, (sp[2] * ih - top) * o.s
+                if sx > -r and sx < o.mw + r and sy > -r and sy < o.mh + r then
+                    out[#out + 1] = { p = p, x = x + math.floor(sx), y = y + math.floor(sy) }
+                end
+            end
+        end
+        return out
     end
 
     -- Text with a white edge, as on a printed map: it reads on any ground.
@@ -505,7 +780,6 @@ function M.open(ui, X, data, focus)
         tw:paintTo(bb, x, y)
         tw:free()
     end
-
     local function overlap(a, b) return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h end
 
     local function drawMap(self, bb, x, y)
@@ -514,109 +788,167 @@ function M.open(ui, X, data, focus)
             o.mapbb = Blitbuffer.new(o.mw, o.mh, Blitbuffer.TYPE_BB8)
             o.dirty = true
         end
-        if o.dirty then paintTiles() end
+        if o.dirty then paintGround() end
         bb:blitFrom(o.mapbb, x, y)
         bb:paintBorder(x, y, o.mw, o.mh, Look.LINE, BLACK)
-        local wz = world(o.z)
-        local left, top = o.cx - o.mw / 2, o.cy - o.mh / 2
+        -- (a tap on the map itself: where a place goes, while placing one)
+        self:hit(Geom:new{ x = x, y = y, w = o.mw, h = o.mh }, function(p)
+            local at = p.tap_pos
+            if not (o.placing and at and o.img) then return end
+            local iw, ih = o.img:getWidth(), o.img:getHeight()
+            local fx = (o.ix - o.mw / (2 * o.s) + (at.x - x) / o.s) / iw
+            local fy = (o.iy - o.mh / (2 * o.s) + (at.y - y) / o.s) / ih
+            if fx < 0 or fx > 1 or fy < 0 or fy > 1 then return end
+            local e = o.placing
+            e.spot = e.spot or {}
+            e.spot[o.view.key] = { fx, fy }
+            o.placing, o.sel = nil, e
+            save()
+            p:refresh("ui")
+        end)
         local r, ring = S(7), S(3)
-        -- every pin, in view (the world repeats when it's small)
-        local shown, boxes = {}, {}
-        for i = #pins, 1, -1 do
-            local p = pins[i]
-            local px, py = project(p.e.geo.lon, p.e.geo.lat, o.z)
-            local sx, sy = ((px - left) % wz), py - top
-            for _k, ox in ipairs({ sx, sx - wz }) do
-                if ox > -r and ox < o.mw + r and sy > -r and sy < o.mh + r then
-                    shown[#shown + 1] = { p = p, x = x + math.floor(ox), y = y + math.floor(sy) }
-                end
-            end
-        end
+        local shown = placed(pinsOf(o.view), x, y)
         -- (the chosen one first for a label, then by mentions)
         table.sort(shown, function(a, b)
             if (a.p.e == o.sel) ~= (b.p.e == o.sel) then return a.p.e == o.sel end
             return a.p.n > b.p.n
         end)
-        for _i, s in ipairs(shown) do boxes[#boxes + 1] = { x = s.x - r - ring, y = s.y - r - ring, w = 2 * (r + ring), h = 2 * (r + ring) } end
-        local area = { x = x, y = y, w = o.mw, h = o.mh }
+        local boxes = {}
+        for i, s in ipairs(shown) do boxes[i] = { x = s.x - r - ring, y = s.y - r - ring, w = 2 * (r + ring), h = 2 * (r + ring) } end
         local nlab = 0
-        for _i, s in ipairs(shown) do
+        for i, s in ipairs(shown) do
             local sel = s.p.e == o.sel
             local rr = sel and r + S(3) or r
             bb:paintCircle(s.x, s.y, rr + ring, WHITE)
             bb:paintCircle(s.x, s.y, rr, BLACK)
             if sel then bb:paintCircle(s.x, s.y, S(3), WHITE) end
-            if nlab < 24 or sel then
+            -- (a book's map has its own lettering: only the chosen place is named)
+            if sel or (nlab < 24 and o.view.key == "world") then
                 local lw = lettering(s.p.e.name, 12, sel)
                 local tw, th = lw:getSize().w + S(6), lw:getSize().h
-                local placed = false
                 local spots = { { s.x + rr + ring + S(2), s.y - th / 2 }, { s.x - rr - ring - S(2) - tw, s.y - th / 2 },
                     { s.x - tw / 2, s.y - rr - ring - th }, { s.x - tw / 2, s.y + rr + ring } }
+                local done = false
                 for _k, at in ipairs(spots) do
                     local try = { x = math.floor(at[1]), y = math.floor(at[2]), w = tw, h = th }
-                    local free = try.x >= area.x and try.x + tw <= area.x + area.w and try.y >= area.y and try.y + th <= area.y + area.h
-                    for _j, b in ipairs(boxes) do
+                    local free = try.x >= x and try.x + tw <= x + o.mw and try.y >= y and try.y + th <= y + o.mh
+                    for j, b in ipairs(boxes) do
                         if not free then break end
-                        if b ~= boxes[_i] then free = not overlap(try, b) end
+                        if j ~= i then free = not overlap(try, b) end
                     end
                     if free then
                         outlined(bb, lw, try.x + S(3), try.y)
-                        placed = true
                         boxes[#boxes + 1] = try
-                        nlab = nlab + 1
+                        nlab, done = nlab + 1, true
                         break
                     end
                 end
-                if not placed then lw:free() end
+                if not done then lw:free() end
             end
-            self:hit(Geom:new{ x = s.x - S(24), y = s.y - S(24), w = S(48), h = S(48) }, function() select(s.p) end)
+            if not o.placing then
+                self:hit(Geom:new{ x = s.x - S(24), y = s.y - S(24), w = S(48), h = S(48) }, function(p) o.sel = s.p.e p:refresh("ui") end)
+            end
         end
-        outlined(bb, lettering("GeoNames · Natural Earth", 8), x + S(6), y + o.mh - S(18))
+        local credit = o.view.key == "world" and "GeoNames · Natural Earth" or o.view.fan and T(_("%1 fan wiki"), data.fandom) or nil
+        if credit then outlined(bb, lettering(credit, 8), x + S(6), y + o.mh - S(18)) end
         -- zoom and fit, at the top right
         local k, kx = S(46), x + o.mw - S(46) - S(8) - Look.SHADOW_SMALL
-        local ky = y + S(8)
         for i, key in ipairs({ { "+", function() zoom(1) end }, { "\u{2212}", function() zoom(-1) end },
-            { "\u{25CE}", function() fitAll() o.dirty = true page:refresh("ui") end } }) do
-            local rc = Look.button(bb, kx, ky + (i - 1) * (k + S(8)), k, k, key[1], { size = 16, keep_case = true })
-            self:hit(rc, key[2])
+            { "\u{25CE}", function(p) fitAll() p:refresh("ui") end } }) do
+            self:hit(Look.button(bb, kx, y + S(8) + (i - 1) * (k + S(8)), k, k, key[1], { size = 16, keep_case = true }), key[2])
+        end
+    end
+
+    -- ------------------------------------------------ the strip under the map
+    local function strip(self, bb, x, y, w)
+        local v = o.view
+        local kw = S(160)
+        local function key(i, text, fn, on)
+            local r = Look.button(bb, x + w - kw - Look.SHADOW_SMALL, y + S(2) + (i - 1) * S(52), kw, S(44), text, { size = 11, on = on })
+            self:hit(r, fn)
+        end
+        if o.placing then
+            Page.wrap(bb, T(_("Tap where %1 is on the map."), o.placing.name), Look.serif(17, true), x, y, w - kw - S(12), 2, S(26))
+            Page.wrap(bb, _("Drag and zoom first if it helps."), Look.serif(13, false, true), x, y + S(58), w - kw - S(12), 1, S(20), Look.GRAY)
+            key(1, _("Cancel"), function(p) o.placing = nil p:refresh("ui") end)
+            return
+        end
+        local e = o.sel
+        local here = e and (v.key == "world" and e.geo or e.spot and e.spot[v.key])
+        if e then
+            local n = #X.visibleHits(ui, e)
+            local tw = w - kw - S(12)
+            local ty = y + Page.wrap(bb, e.name, Look.serif(20, true), x, y, tw, 1, S(28))
+            local sub = {}
+            if v.key == "world" and e.geo then sub[1] = e.geo.where
+            elseif not here then sub[1] = _("Not on this map yet")
+            elseif here.fan then sub[1] = T(_("Marked by the %1 fan wiki"), data.fandom) end
+            sub[#sub + 1] = T(n == 1 and _("%1 mention") or _("%1 mentions"), X.spoilerFree() and n or (e.count or 0))
+            Page.wrap(bb, table.concat(sub, "  ·  "), Look.serif(13, false, true), x, ty, tw, 2, S(20), Look.GRAY)
+            key(1, _("Passages"), function() X.openEntry(ui, e, "places") end, true)
+            if v.key == "world" then
+                key(2, _("Not this place"), function(p)
+                    e.geo, e.geo_off, o.sel = false, true, nil
+                    save()
+                    p:refresh("ui")
+                end)
+            else
+                key(2, here and _("Move it") or _("Place it"), function(p) o.placing = e p:refresh("ui") end)
+            end
+            return
+        end
+        local pins = pinsOf(v)
+        if v.key == "world" then
+            local lost = {}
+            for _i, p in ipairs(data.places) do if not p.geo and seen(p) then lost[#lost + 1] = p.name end end
+            Page.wrap(bb, T(_("%1 of the places are on the map. Tap a pin."), #pins), Look.serif(14), x, y, w, 1, S(22))
+            if #lost > 0 then
+                Page.wrap(bb, T(_("Not on it (made up, or too small): %1"), table.concat(lost, ", ")),
+                    Look.serif(12, false, true), x, y + S(28), w, 3, S(19), Look.GRAY)
+            end
+            return
+        end
+        -- a book's map: the places not on it yet, to place
+        local todo = {}
+        for _i, p in ipairs(data.places) do
+            if seen(p) and not (p.spot and p.spot[v.key]) then todo[#todo + 1] = p end
+        end
+        Page.wrap(bb, #todo == 0 and _("Every place is on this map. Tap a pin.")
+            or T(_("%1 placed. Tap a name, then where it is:"), #pins), Look.serif(14), x, y, w, 1, S(22))
+        local items = {}
+        for i, p in ipairs(todo) do items[i] = { text = p.name } end
+        local rects = Page.chips(bb, items, x, y + S(30), w, 10)
+        for i, r in ipairs(rects or {}) do
+            if r.y + r.h <= y + o.info then self:hit(r, function(p) o.placing = todo[i] p:refresh("ui") end) end
         end
     end
 
     page = Page:new{ caption = _("Map"), cover = ui.document and ui.document.file,
         draw = function(self, bb, y, w)
             local W, H = Screen:getWidth(), Screen:getHeight()
-            local info = S(120)
-            local first = not o.mw
-            o.mw, o.mh = W, H - y - info
-            if first then
-                if focus and focus.geo then
-                    setView(focus.geo.lon, focus.geo.lat, 6)
-                else
-                    fitAll()
-                end
+            if #views > 1 then
+                local cells = {}
+                for i, v in ipairs(views) do cells[i] = { key = i, text = v.name } end
+                local cur
+                for i, v in ipairs(views) do if v == o.view then cur = i end end
+                local rects = Page.tabs(bb, self.pad, y - S(4), w, S(36), cells, cur, 11)
+                for i, r in pairs(rects) do self:hit(r, function() if views[i] ~= o.view then show(views[i]) end end) end
+                y = y + S(40)
             end
+            o.info = S(150)
+            o.mw, o.mh = W, H - y - o.info
+            if not o.started then
+                o.started = true
+                if o.view.key ~= "world" and not o.img then o.img = loadPicture(ui, o.view) end
+                if o.img then o.s0 = math.min(o.mw / o.img:getWidth(), o.mh / o.img:getHeight()) o.k = 0 end
+                fitAll()
+                if o.sel then goTo(o.sel) end
+            end
+            if o.img then o.s0 = math.min(o.mw / o.img:getWidth(), o.mh / o.img:getHeight()) end
             constrain()
-            o.x, o.y = 0, y
+            o.y = y
             drawMap(self, bb, 0, y)
-            -- the strip below: the chosen place, or what is on the map
-            local x, iy = self.pad, y + o.mh + S(12)
-            if o.sel then
-                local e = o.sel
-                local n = #X.visibleHits(ui, e)
-                local kw = S(150)
-                iy = iy + Page.wrap(bb, e.name, Look.serif(20, true), x, iy, w - kw - S(12), 1, S(28))
-                local sub = { e.geo and e.geo.where or nil,
-                    T(n == 1 and _("%1 mention") or _("%1 mentions"), X.spoilerFree() and n or (e.count or 0)) }
-                Page.wrap(bb, table.concat(sub, "  ·  "), Look.serif(13, false, true), x, iy, w - kw - S(12), 2, S(20), Look.GRAY)
-                local rk = Look.button(bb, x + w - kw - Look.SHADOW_SMALL, y + o.mh + S(14), kw, S(44), _("Passages"), { size = 11, on = true })
-                self:hit(rk, function() X.openEntry(ui, e, "places") end)
-            else
-                Page.wrap(bb, T(_("%1 of %2 places are on the map. Tap a pin."), #pins, #data.places), Look.serif(14), x, iy, w, 1, S(22))
-                if #lost > 0 then
-                    Page.wrap(bb, T(_("Not found (made up, or too small): %1"), table.concat(lost, ", ")),
-                        Look.serif(12, false, true), x, iy + S(28), w, 2, S(19), Look.GRAY)
-                end
-            end
+            strip(self, bb, self.pad, y + o.mh + S(12), w)
         end,
         on_swipe = function(self, dir, ges)
             local inMap = ges and ges.pos and o.y and ges.pos.y >= o.y and ges.pos.y < o.y + o.mh
@@ -625,33 +957,64 @@ function M.open(ui, X, data, focus)
                 return
             end
             local e = ges.end_pos or ges.pos
-            o.cx, o.cy = o.cx - (e.x - ges.pos.x), o.cy - (e.y - ges.pos.y)
+            local dx, dy = e.x - ges.pos.x, e.y - ges.pos.y
+            if o.view.key == "world" then o.cx, o.cy = o.cx - dx, o.cy - dy
+            elseif o.img then o.ix, o.iy = o.ix - dx / o.s, o.iy - dy / o.s end
             constrain()
             o.dirty = true
             self:refresh("ui")
         end,
         on_zoom = function(_p, dz) zoom(dz) end,
         on_more = function(self, rect)
-            require("bos_ui").openList({
+            local items = {
                 { text = X.spoilerFree() and _("Spoiler-free: on (only what you've read)") or _("Spoiler-free: off (the whole book)"),
                   callback = function()
                       require("bos_settings_store").set("xray_spoiler_free", not X.spoilerFree())
-                      pins = pinsOf(ui, X, data)
                       self:refresh("ui")
                   end },
-                { text = pack.dir == ownDir() and _("Delete the map (frees 120 MB)") or _("The map is Whereabouts'"),
-                  callback = function()
-                      if pack.dir ~= ownDir() then return end
-                      self:onClose()
-                      M.remove()
-                      notify(_("Map deleted"))
-                  end },
-            }, rect)
+            }
+            if data.fandom then
+                items[#items + 1] = { text = T(_("Maps from the %1 fan wiki (may spoil)"), data.fandom), callback = function()
+                    require("ui/network/manager"):runWhenOnline(function()
+                        notify(_("Looking for the fan wiki's maps…"))
+                        M.fanMaps(ui, X, data, function(n)
+                            notify(n > 0 and T(n == 1 and _("%1 map found") or _("%1 maps found"), n) or _("The fan wiki has no map of this book's places."))
+                            if n > 0 and not self.closed then self:onClose() M.open(ui, X, data, o.sel) end
+                        end)
+                    end)
+                end }
+            end
+            local _maps, all = bookMaps(ui, data)
+            if #all > 0 then
+                items[#items + 1] = { text = _("Use a picture of the book as a map…"), callback = function()
+                    local list = {}
+                    for _i, im in ipairs(all) do
+                        local cap = clean(im.caption)
+                        list[#list + 1] = { text = cap ~= "" and cap or (im.path:match("[^/]+$") or im.path), callback = function()
+                            data.maps_extra = data.maps_extra or {}
+                            table.insert(data.maps_extra, im.path)
+                            save()
+                            self:onClose()
+                            M.open(ui, X, data)
+                        end }
+                    end
+                    require("bos_ui").openList(list, rect)
+                end }
+            end
+            if P and P.dir == ownDir() then
+                items[#items + 1] = { text = _("Delete the world map (frees 120 MB)"), callback = function()
+                    self:onClose()
+                    M.remove()
+                    notify(_("Map deleted"))
+                end }
+            end
+            require("bos_ui").openList(items, rect)
         end,
         on_close = function()
             X.mapPage = nil
-            tiles:clear()
+            if tiles then tiles:clear() end
             if o.mapbb then o.mapbb:free() o.mapbb = nil end
+            if o.img then o.img:free() o.img = nil end
         end,
     }
     X.mapPage = page

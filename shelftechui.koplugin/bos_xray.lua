@@ -96,6 +96,26 @@ local function getJSON(url, depth, retry)
     return ok and data or nil
 end
 
+--- Saves `url` to `file` (background only); true when it's there.
+function M._download(url, file)
+    local http = url:match("^https") and require("ssl.https") or require("socket.http")
+    local socketutil = require("socketutil")
+    local ltn12 = require("ltn12")
+    for _i = 1, 3 do
+        local f = io.open(file .. ".part", "wb")
+        if not f then return false end
+        socketutil:set_timeout(10, 60)
+        local _r, code, headers = http.request{ url = url, method = "GET", sink = ltn12.sink.file(f), headers = { ["User-Agent"] = M.UA } }
+        socketutil:reset_timeout()
+        if code == 200 then return os.rename(file .. ".part", file) and true or false end
+        os.remove(file .. ".part")
+        if not ((code == 301 or code == 302 or code == 307 or code == 308) and headers and headers.location) then return false end
+        url = headers.location
+    end
+    return false
+end
+M._getJSON, M._urlencode = getJSON, urlencode
+
 local function plainText(html)
     if type(html) ~= "string" then return nil end
     local s = html
@@ -750,7 +770,7 @@ function M.openEntry(ui, e, kind)
             y = y + Page.wrap(bb, table.concat(sub, "  ·  "), Look.serif(13, false, true), x, y, w, 2, S(20), Look.GRAY) + S(10)
             strip(bb, ui, e, x, y, w - Look.SHADOW_SMALL, S(14))
             y = y + S(28)
-            if kind == "places" and e.geo ~= false then
+            if kind == "places" then
                 local rm = Look.button(bb, x, y, S(210), S(38), _("Show on the map"), { size = 11 })
                 self:hit(rm, function() local d = M.load(ui) if d then require("bos_map").open(ui, M, d, e) end end)
                 y = y + S(52)
@@ -1028,7 +1048,7 @@ function Popup:layout(bb)
     local kh = S(38)
     local keys = {}
     if e then keys[#keys + 1] = { text = _("Passages"), fn = function() self:onClose() M.openEntry(ui, e, self.kind) end } end
-    if e and self.kind == "places" and e.geo ~= false then
+    if e and self.kind == "places" then
         keys[#keys + 1] = { text = _("On map"), fn = function() self:onClose() require("bos_map").open(ui, M, self.data, e) end }
     end
     keys[#keys + 1] = { text = _("Everyone in X-Ray"), fn = function() self:onClose() M.openList(ui, self.data) end }
