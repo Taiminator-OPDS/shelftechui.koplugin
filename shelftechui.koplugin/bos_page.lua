@@ -162,6 +162,8 @@ function Page:init()
         PageTap = { GestureRange:new{ ges = "tap", range = all } },
         PageHold = { GestureRange:new{ ges = "hold", range = all } },
         PageSwipe = { GestureRange:new{ ges = "swipe", range = all } },
+        PagePinch = { GestureRange:new{ ges = "pinch", range = all } },
+        PageSpread = { GestureRange:new{ ges = "spread", range = all } },
     }
     if Device:hasKeys() then
         self.key_events = { Close = { { Device.input.group.Back } } }
@@ -310,7 +312,7 @@ function Page:onPageHold(_, ges)
 end
 
 function Page:onPageSwipe(_, ges)
-    if self.on_swipe then self.on_swipe(self, ges.direction) return true end
+    if self.on_swipe then self.on_swipe(self, ges.direction, ges) return true end
     if self.card_rect then
         -- (a card: swiped down or away, it goes)
         if ges.direction == "south" or ges.direction == "east" then self:onClose() end
@@ -319,6 +321,10 @@ function Page:onPageSwipe(_, ges)
     if ges.direction == "east" then self:onClose() end
     return true
 end
+
+-- (a page with on_zoom(self, ±1) takes pinches and spreads)
+function Page:onPagePinch() if self.on_zoom then self.on_zoom(self, -1) return true end end
+function Page:onPageSpread() if self.on_zoom then self.on_zoom(self, 1) return true end end
 
 function Page:refresh(mode, rect)
     UIManager:setDirty(self, mode or "ui", rect or self.card_rect and Geom:new{

@@ -23,6 +23,10 @@ reader menu's X-Ray key: the whole X-Ray, people and places. When the book isn't
 own title and author, the closest matches (Open Library's works, Wikidata's
 books) are listed to choose from, with a search of your own.
 
+The places are also on an offline world map (bos_map.lua): a Map key on the
+Places tab, "Show on the map" on a place, and "On map" in the pop-up. Each place
+is looked up by name once and kept in the X-Ray file (e.geo).
+
   M.has(ui)                 is there an X-Ray for this book?
   M.open(ui, word)          the X-Ray (asks to download it when there's none)
   M.download(ui, done)      download and build it
@@ -688,7 +692,8 @@ end
 local function spoilerFree() return require("bos_settings_store").get("xray_spoiler_free") ~= false end
 
 --- The passages to show: up to where you are, when spoiler-free.
-local function visibleHits(ui, e)
+local visibleHits
+function visibleHits(ui, e)
     if not spoilerFree() then return e.hits or {} end
     local cur = ui.getCurrentPage and ui:getCurrentPage() or (ui.document and ui.document:getCurrentPage()) or math.huge
     local out = {}
@@ -699,6 +704,8 @@ local function visibleHits(ui, e)
     end
     return out
 end
+
+M.visibleHits, M.spoilerFree, M.savePath = visibleHits, spoilerFree, path
 
 --- Where the mentions are, across the book: a strip.
 local function strip(bb, ui, e, x, y, w, h)
@@ -738,10 +745,16 @@ function M.openEntry(ui, e, kind)
             y = y + Page.wrap(bb, e.name, Look.serif(22, true), x, y, w, 2, S(30)) + S(2)
             local sub = {}
             if e.short then sub[#sub + 1] = e.short end
+            if kind == "places" and e.geo then sub[#sub + 1] = e.geo.where end
             sub[#sub + 1] = T(e.count == 1 and _("%1 mention") or _("%1 mentions"), e.count or 0)
             y = y + Page.wrap(bb, table.concat(sub, "  ·  "), Look.serif(13, false, true), x, y, w, 2, S(20), Look.GRAY) + S(10)
             strip(bb, ui, e, x, y, w - Look.SHADOW_SMALL, S(14))
             y = y + S(28)
+            if kind == "places" and e.geo ~= false then
+                local rm = Look.button(bb, x, y, S(210), S(38), _("Show on the map"), { size = 11 })
+                self:hit(rm, function() local d = M.load(ui) if d then require("bos_map").open(ui, M, d, e) end end)
+                y = y + S(52)
+            end
             if o.pg == 1 then
                 local room = H - y - S(260)
                 if e.wiki then
@@ -794,6 +807,7 @@ function M.openEntry(ui, e, kind)
                     -- (to the book: the list goes too)
                     self:onClose()
                     if M.list then pcall(function() M.list:onClose() end) end
+                    if M.mapPage then pcall(function() M.mapPage:onClose() end) end
                     jump(ui, h)
                 end)
                 if k < per and hits[(o.hpg - 1) * per + k + 1] then bb:paintRect(x, ry + rh - S(8), w, 1, Look.LIGHT) end
@@ -850,7 +864,12 @@ function M.openList(ui, data)
         draw = function(self, bb, y, w)
             local x = self.pad
             local H = Screen:getHeight()
-            Look.label(bb, T(_("From %1"), table.concat(data.sources or {}, ", ")), x, y, w, S(18), 9, { color = Look.GRAY, keep_case = true })
+            local onMap = o.tab == "places" and #data.places > 0
+            Look.label(bb, T(_("From %1"), table.concat(data.sources or {}, ", ")), x, y, onMap and w - S(130) or w, S(18), 9, { color = Look.GRAY, keep_case = true })
+            if onMap then
+                local rm = Look.button(bb, x + w - S(116) - Look.SHADOW_SMALL, y - S(8), S(116), S(34), _("Map"), { size = 10 })
+                self:hit(rm, function() require("bos_map").open(ui, M, data) end)
+            end
             y = y + S(28)
             local cells = { { key = "people", text = T(_("People %1"), #data.people) }, { key = "places", text = T(_("Places %1"), #data.places) } }
             local segs = Page.tabs(bb, x, y, w, S(36), cells, o.tab, 12)
@@ -1009,6 +1028,9 @@ function Popup:layout(bb)
     local kh = S(38)
     local keys = {}
     if e then keys[#keys + 1] = { text = _("Passages"), fn = function() self:onClose() M.openEntry(ui, e, self.kind) end } end
+    if e and self.kind == "places" and e.geo ~= false then
+        keys[#keys + 1] = { text = _("On map"), fn = function() self:onClose() require("bos_map").open(ui, M, self.data, e) end }
+    end
     keys[#keys + 1] = { text = _("Everyone in X-Ray"), fn = function() self:onClose() M.openList(ui, self.data) end }
     local gap = S(10)
     local kw = math.floor((iw - Look.SHADOW_SMALL - (#keys - 1) * gap) / #keys)
