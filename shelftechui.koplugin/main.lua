@@ -573,6 +573,8 @@ function BookshelfOS:onReaderReady()
     pcall(function() require("bos_hardcover_sync").opened(self.ui) end)
     -- past the last page: our Finished card (bos_bookdetail)
     pcall(function() require("bos_bookdetail").installEnd(self.ui) end)
+    -- the Kindle's status lines, in place of KOReader's footer
+    pcall(function() require("bos_statusbar").Reader.install(self.ui) end)
 end
 
 function BookshelfOS:onPageUpdate()

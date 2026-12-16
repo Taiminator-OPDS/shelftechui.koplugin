@@ -10,6 +10,19 @@ ShelfTechUI → Home status bar (bos_controls). By default:
     ⚙  Settings   the Settings app
 
 A chip stays filled while its menu is open.
+
+In a book (StatusBar.Reader), the lines at the top and foot of the page, as
+on a Kindle, in place of KOReader's own status bar (its footer):
+
+    Chapter name            12:53       (odd pages: the chapter; even: the
+                                         book and its author)
+    12 mins left in chapter   43%
+
+A tap on the foot changes what its left side says (time left in the
+chapter, in the book, the page, nothing); a hold has the choices. The lines
+sit in the page's top and bottom margins. Only in books that flow (EPUB and
+the like): a PDF or comic page is left clear. Off (Settings → Reading →
+Kindle status bars), or while the Bookends plugin is there: KOReader's own.
 --]]
 
 local Geom = require("ui/geometry")
@@ -376,6 +389,216 @@ function StatusBar:onHoldChip(_, ges)
         self:afterAction(c)
     end)
     return true
+end
+
+-- ---------------------------------------------------------------- in a book
+
+local Blitbuffer = require("ffi/blitbuffer")
+local Device = require("device")
+local Font = require("ui/font")
+local _ = require("gettext")
+local T = require("ffi/util").template
+local Screen = Device.screen
+
+local Reader = {}
+Reader.__index = Reader
+StatusBar.Reader = Reader
+
+local READOUTS = { "chapter", "book", "page", "none" }
+local INK = Blitbuffer.Color8(0x40)
+local function face() return Font:getFace("cfont", 13) end
+
+--- The height of a line's band: the text, with room above and below.
+local function band()
+    local tw = TextWidget:new{ text = "Ag", face = face() }
+    local h = tw:getSize().h
+    tw:free()
+    return h + 2 * S(8), h
+end
+
+function Reader.enabled(ui)
+    return Store.get("reader_status") ~= false and not (ui and ui.bookends)
+end
+
+--- KOReader's footer hidden while ours shows, and back when ours is off.
+function Reader:sync()
+    self:margins()
+    local footer = self.ui.view.footer
+    if not footer or not footer.mode_list then return end
+    if Reader.enabled(self.ui) then
+        if footer.mode ~= footer.mode_list.off then
+            footer:applyFooterMode(footer.mode_list.off)
+            footer:onUpdateFooter(true)
+        end
+    elseif footer.mode == footer.mode_list.off then
+        local was = G_reader_settings:readSetting("reader_footer_mode")
+        if was and was ~= footer.mode_list.off then
+            footer:applyFooterMode(was)
+            footer:onUpdateFooter(true)
+        end
+    end
+end
+
+--- The page's margins made at least a band deep at the top and foot, so the
+--- lines never sit on the text (the margins you set are kept when deeper).
+function Reader:margins()
+    local ui, doc = self.ui, self.ui.document
+    if not doc._stui_margins then
+        local orig = doc.setPageMargins
+        doc._stui_margins = true
+        doc.setPageMargins = function(d, l, t, r, b)
+            if Reader.enabled(ui) then
+                local need = band()
+                if Store.get("reader_status_head") ~= false or Store.get("reader_status_clock") ~= false then t = math.max(t, need) end
+                b = math.max(b, need)
+            end
+            return orig(d, l, t, r, b)
+        end
+    end
+    if ui.typeset and ui.typeset.unscaled_margins then
+        pcall(function() ui.typeset:onSetPageMargins(ui.typeset.unscaled_margins) end)
+    end
+end
+
+local function minutes(sec)
+    local m = math.max(1, math.ceil(sec / 60))
+    if m < 60 then return T(m == 1 and _("%1 min") or _("%1 mins"), m) end
+    local h, r = math.floor(m / 60), m % 60
+    local hs = T(h == 1 and _("%1 hr") or _("%1 hrs"), h)
+    return r == 0 and hs or hs .. " " .. T(r == 1 and _("%1 min") or _("%1 mins"), r)
+end
+
+function Reader:readout(page, total)
+    local which = Store.get("reader_status_readout") or "chapter"
+    if which == "none" then return nil end
+    if which == "page" then return T(_("Page %1 of %2"), page, total) end
+    local doc, st = self.ui.document, self.ui.statistics
+    local avg = st and st.settings and st.settings.is_enabled and st.avg_time
+    if not avg or avg ~= avg or avg <= 0 then return _("Learning reading speed") end
+    if which == "book" then
+        return T(_("%1 left in book"), minutes(avg * doc:getTotalPagesLeft(page)))
+    end
+    local left = self.ui.toc and self.ui.toc:getChapterPagesLeft(page, true) or doc:getTotalPagesLeft(page)
+    return T(_("%1 left in chapter"), minutes(avg * (left + 1)))
+end
+
+function Reader:head(page)
+    local props = self.ui.doc_props or {}
+    local title = props.display_title or props.title or ""
+    local author = (props.authors or ""):gsub("\n.*", "")
+    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
+    if page % 2 == 1 and chapter ~= "" then return chapter end
+    if author ~= "" and title ~= "" then return title .. "  \u{00B7}  " .. author end
+    return title ~= "" and title or chapter
+end
+
+function Reader:paintTo(bb, x, y)
+    local ui = self.ui
+    if not Reader.enabled(ui) or not ui.document then return end
+    local doc = ui.document
+    local page, total = doc:getCurrentPage(), doc:getPageCount()
+    if not page or not total or total < 1 then return end
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    local c = doc.configurable or {}
+    local hm = c.h_page_margins or { 15, 15 }
+    local ml = math.max(S(16), Screen:scaleBySize(hm[1] or 15))
+    local mr = math.max(S(16), Screen:scaleBySize(hm[2] or 15))
+    local need, lh = band()
+    local off = math.floor((need - lh) / 2)
+    local function put(text, side, top, maxw)
+        if not text or text == "" then return 0 end
+        local tw = TextWidget:new{ text = text, face = face(), fgcolor = INK, max_width = maxw, truncate_with_ellipsis = true }
+        local sz = tw:getSize()
+        local ty = top and y + off or y + H - need + off
+        local tx = side == "left" and x + ml or side == "right" and x + W - mr - sz.w or x + math.floor((W - sz.w) / 2)
+        tw:paintTo(bb, tx, ty)
+        tw:free()
+        return sz.w
+    end
+    local room = W - ml - mr
+    -- the top: the running head, and the time
+    local clock = Store.get("reader_status_clock") ~= false
+        and require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")) or nil
+    local cw = clock and put(clock, "right", true, room) or 0
+    if Store.get("reader_status_head") ~= false then
+        put(self:head(page), "left", true, room - cw - S(24))
+    end
+    -- the foot: how far, and how much is left
+    local pct = math.floor(100 * page / total)
+    local pw = put(pct .. "%", "right", false, room)
+    put(self:readout(page, total), "left", false, room - pw - S(24))
+end
+
+function Reader:refresh()
+    UIManager:setDirty(self.ui, "ui")
+end
+
+function Reader:cycle()
+    local cur = Store.get("reader_status_readout") or "chapter"
+    local nxt = READOUTS[1]
+    for i, k in ipairs(READOUTS) do if k == cur then nxt = READOUTS[i % #READOUTS + 1] end end
+    Store.set("reader_status_readout", nxt ~= "chapter" and nxt or nil)
+    self:refresh()
+end
+
+function Reader:menu(ges)
+    local cur = Store.get("reader_status_readout") or "chapter"
+    local names = { chapter = _("Time left in chapter"), book = _("Time left in book"), page = _("Page"), none = _("Nothing") }
+    local items = {}
+    for _i, k in ipairs(READOUTS) do
+        items[#items + 1] = { text = (k == cur and "\u{2713}  " or "     ") .. names[k], callback = function()
+            Store.set("reader_status_readout", k ~= "chapter" and k or nil)
+            self:refresh()
+        end }
+    end
+    local function flag(key, label)
+        local on = Store.get(key) ~= false
+        items[#items + 1] = { text = (on and "\u{2713}  " or "     ") .. label, callback = function()
+            Store.set(key, not on and nil or false)
+            self:margins()
+            self:refresh()
+        end }
+    end
+    flag("reader_status_clock", _("Clock at the top"))
+    flag("reader_status_head", _("Chapter and book at the top"))
+    local p = ges and ges.pos
+    UI.openList(items, p and require("ui/geometry"):new{ x = p.x, y = p.y, w = 1, h = 1 } or nil)
+end
+
+-- the clock changes once a minute
+function Reader:tick()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    if not (ReaderUI and ReaderUI.instance == self.ui and self.ui.document) then self.ticking = false return end
+    if Reader.enabled(self.ui) and Store.get("reader_status_clock") ~= false
+        and UIManager:getTopmostVisibleWidget() == self.ui then
+        self:refresh()
+    end
+    UIManager:scheduleIn(61 - os.time() % 60, function() self:tick() end)
+end
+
+--- A reader's status lines (once per book; nothing in a PDF or comic).
+function Reader.install(ui)
+    if not (ui and ui.document and ui.view and ui.rolling) or ui.view.view_modules.stui_status then return end
+    local r = setmetatable({ ui = ui }, Reader)
+    ui.view:registerViewModule("stui_status", r)
+    local footer = ui.view.footer
+    if footer and not footer._stui then
+        footer._stui = true
+        local tap, hold = footer.TapFooter, footer.onHoldFooter
+        footer.TapFooter = function(f, ges)
+            local mine = ui.view.view_modules.stui_status
+            if mine and Reader.enabled(ui) and not ui.view.flipping_visible then mine:cycle() return true end
+            return tap(f, ges)
+        end
+        footer.onHoldFooter = function(f, ges)
+            local mine = ui.view.view_modules.stui_status
+            if mine and Reader.enabled(ui) then mine:menu(ges) return true end
+            return hold(f, ges)
+        end
+    end
+    r:sync()
+    r.ticking = true
+    UIManager:scheduleIn(61 - os.time() % 60, function() r:tick() end)
 end
 
 return StatusBar
