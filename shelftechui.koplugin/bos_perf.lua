@@ -16,6 +16,9 @@ where <what> is one of
 
 so a hiccup can be put down to whoever caused it.
 
+What a background process (a fork) does holds no screen: it's never a
+stall, and its slow calls are marked "(background)".
+
 A step that goes on for more than STALL_MS (3 s) is also caught in the act:
 a light hook looks at the clock every few thousand Lua instructions, and the
 first time it finds the step past 3 s it writes where the code is then
@@ -58,6 +61,17 @@ end
 
 local STALL_MS = tonumber(os.getenv("STUI_PERF_STALL_MS") or "") or 3000
 
+-- A background process (a fork, for a download or a sync) inherits all of
+-- this: its waiting holds no screen, so it isn't a stall, and its slow calls
+-- are written down as "background".
+local ffi = require("ffi")
+pcall(ffi.cdef, "int getpid(void);")
+local main_pid
+local function inBackground()
+    local ok, pid = pcall(function() return ffi.C.getpid() end)
+    return ok and main_pid ~= nil and pid ~= main_pid
+end
+
 -- The outermost step being timed: when it started, what it is, whether its
 -- stall was written down already. Nested steps (a task run while painting)
 -- belong to it.
@@ -66,6 +80,7 @@ local step = nil
 local function stallHook()
     local st = step
     if not st or st.done then return end
+    if inBackground() then st.done = true return end
     local ms = (function()
         local ok, t = pcall(function() local TM = require("ui/time") return TM.to_ms(TM.now()) end)
         return ok and t or os.clock() * 1000
@@ -120,7 +135,8 @@ function M.timeCall(name, fn, describe)
                 local ok, d = pcall(describe, ...)
                 if ok and d then what = what .. "(" .. tostring(d):sub(1, 80) .. ")" end
             end
-            logger.info(string.format("ShelfTechUI perf: slow call %d ms  %s, from:\n%s", ms, what, stackLines(3)))
+            logger.info(string.format("ShelfTechUI perf: slow call %d ms  %s%s, from:\n%s", ms,
+                inBackground() and "(background) " or "", what, stackLines(3)))
         end
         return unpack(r, 1, r.n)
     end
@@ -179,6 +195,7 @@ end
 M._watchCalls = watchCalls
 
 local function log(ms, what)
+    if inBackground() then return end
     logger.info(string.format("ShelfTechUI perf: %4d ms  %s", ms, what))
 end
 
@@ -197,6 +214,7 @@ end
 function M.install()
     if not M.on() or M._installed then return end
     M._installed = true
+    pcall(function() main_pid = ffi.C.getpid() end)
     logger.info("ShelfTechUI perf: on (koreader/settings/stui_perf); steps over " .. THRESHOLD_MS .. " ms are logged")
     pcall(watchCalls)
     -- scheduled tasks, each timed as it runs
