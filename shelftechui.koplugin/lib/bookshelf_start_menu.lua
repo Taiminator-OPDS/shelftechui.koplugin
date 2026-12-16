@@ -2,7 +2,7 @@
 The start menu (≡ on home's bar, the reader's launcher): an app launcher, as
 a desktop's start menu, over most of the screen.
 
-    Wednesday, December 9                                  👁  ×
+    Wednesday, December 9                                  ⇅  👁  ×
     “The quote of the day…”  — Book, Author     tap: whole; hold: another
   [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it;
                                a hold moves it (a d-pad round its place
@@ -14,7 +14,9 @@ a desktop's start menu, over most of the screen.
   (◉)        Close book        ‹ 1/2 ›                       ⚙   ⏻
 
 👁: every plugin, KOReader's own too; crossed out, only the ones you
-installed (remembered: "startmenu_all"). (◉): your Hardcover picture, which
+installed (remembered: "startmenu_all"). ⇅ (left of it): the order: yours
+(as moved), A to Z, newest first (the plugin folder's date), most opened,
+last opened (counted here: "startmenu_uses"). (◉): your Hardcover picture, which
 opens Hardcover's settings. A plugin opens the way it does from KOReader's
 menu (lib/bookshelf_plugin_scan): its own screen, or its menu of settings. The quote's source and the rest are in
 Settings → Home → Quote in the start menu (bos_daily.quoteItems).
@@ -65,6 +67,7 @@ local function plugins()
         -- ShelfTechUI and the parts of it KOReader sees as plugins)
         if dir and dir ~= "shelftechui" and not path:find("shelftechui.koplugin", 1, true) then
             p.yours = not BUNDLED[dir or p.key]
+            p.added = require("libs/libkoreader-lfs").attributes(path, "modification") or 0
             -- (the icon you chose for it, held down on its tile)
             local mine = (require("bos_settings_store").get("startmenu_icons") or {})[p.key]
             p.own_icon = p.icon
@@ -76,18 +79,45 @@ local function plugins()
         if a.yours ~= b.yours then return a.yours end
         return a.title:lower() < b.title:lower()
     end)
-    -- (then the order you moved them into: "startmenu_order", the keys in turn)
-    local rank = {}
-    for i, k in ipairs(require("bos_settings_store").get("startmenu_order") or {}) do rank[k] = i end
+    -- (then the order chosen with the sort key: "startmenu_sort"; by default
+    -- yours, the order you moved them into: "startmenu_order", keys in turn)
+    local Store = require("bos_settings_store")
+    local how = Store.get("startmenu_sort") or "mine"
+    local uses = Store.get("startmenu_uses") or {}
     for i, p in ipairs(out) do p._i = i end
-    table.sort(out, function(a, b)
-        local ra, rb = rank[a.key], rank[b.key]
-        if ra and rb then return ra < rb end
-        if ra or rb then return ra ~= nil end
-        return a._i < b._i
-    end)
+    local by
+    if how == "az" then
+        by = function(a, b) return a.title:lower() < b.title:lower() end
+    elseif how == "added" then
+        by = function(a, b) if a.added ~= b.added then return a.added > b.added end return a._i < b._i end
+    elseif how == "used" or how == "recent" then
+        local f = how == "used" and "n" or "t"
+        by = function(a, b)
+            local ua, ub = (uses[a.key] or {})[f] or 0, (uses[b.key] or {})[f] or 0
+            if ua ~= ub then return ua > ub end
+            return a._i < b._i
+        end
+    else
+        local rank = {}
+        for i, k in ipairs(Store.get("startmenu_order") or {}) do rank[k] = i end
+        by = function(a, b)
+            local ra, rb = rank[a.key], rank[b.key]
+            if ra and rb then return ra < rb end
+            if ra or rb then return ra ~= nil end
+            return a._i < b._i
+        end
+    end
+    table.sort(out, by)
     return out
 end
+
+local SORTS = {
+    { "mine", _("Your order") },
+    { "az", _("A to Z") },
+    { "added", _("Newest first") },
+    { "used", _("Most opened") },
+    { "recent", _("Last opened") },
+}
 
 -- The d-pad that moves a plugin: arrows round its place number (a tap on
 -- the number asks for one). move(delta) or move(nil, n); place() → n, of.
@@ -157,6 +187,12 @@ end
 local function launch(p)
     local fn = require("lib/bookshelf_plugin_scan").resolve(p.key, p.method)
     if fn then
+        -- (how often, and when, each is opened: for the sort)
+        local Store = require("bos_settings_store")
+        local uses = Store.get("startmenu_uses") or {}
+        local u = uses[p.key] or {}
+        uses[p.key] = { n = (u.n or 0) + 1, t = os.time() }
+        Store.set("startmenu_uses", uses)
         local ok, err = pcall(fn)
         if not ok then require("logger").warn("ShelfTechUI: start menu:", p.key, err) end
     else
@@ -283,6 +319,24 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     p:refresh("ui")
                 end)
             end
+            -- the sort, left of the eye
+            local sr = Geom:new{ x = er.x - key - S(6), y = er.y, w = key, h = hh }
+            glyph(bb, "\u{F0DC}", sr, S(20))
+            self:hit(sr, function(p)
+                local cur = Store.get("startmenu_sort") or "mine"
+                local items = {}
+                for _i, s in ipairs(SORTS) do
+                    items[#items + 1] = { text = (s[1] == cur and "\u{2713}  " or "     ") .. s[2], callback = function()
+                        Store.set("startmenu_sort", s[1] ~= "mine" and s[1] or nil)
+                        all = plugins()
+                        mine = {}
+                        for _j, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
+                        o.pg = 1
+                        p:refresh("ui")
+                    end }
+                end
+                UI.openList(items, sr)
+            end)
             local foot_h = S(52)
             local foot = r.y + r.h - S(12) - foot_h
             -- the quote of the day, unframed
@@ -360,6 +414,7 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                             for _i, q in ipairs(l) do keys[#keys + 1] = q.key seen[q.key] = true end
                             for _i, q in ipairs(all) do if not seen[q.key] then keys[#keys + 1] = q.key end end
                             Store.set("startmenu_order", keys)
+                            Store.set("startmenu_sort", nil) -- (a move is your order)
                             all = plugins()
                             mine = {}
                             for _i, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
