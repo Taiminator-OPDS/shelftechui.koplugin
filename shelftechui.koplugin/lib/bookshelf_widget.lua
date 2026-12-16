@@ -4208,7 +4208,10 @@ function BookshelfWidget:_launchReader(open_path, after_open_callback)
     -- the effect OFF there's no flex, so DON'T suppress the message -- opening
     -- a book with no feedback at all read as an unresponsive freeze (Reddit).
     -- Let the native "Opening <file>" message show and take the normal arrival.
+    -- (unless ShelfTechUI's opening card, a highlight from the book, takes the
+    -- message's place: then it shows, after the flex)
     local seamless = BookshelfSettings.nilOrTrue("open_cover_effect")
+        and require("bos_settings_store").get("skin_opening") == false
     self._seamless_open_full_pending = seamless or nil
     local ReaderUI = require("apps/reader/readerui")
     -- Issue 396. showReader broadcasts ShowingReader, and any live reader --

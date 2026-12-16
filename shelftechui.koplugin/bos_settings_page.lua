@@ -1338,13 +1338,13 @@ function Page.items()
             _("Aa opens ShelfTechUI's sheet for fonts, size, spacing and margins. Off: KOReader's original bottom menu.")),
         {
             text = _("KOReader screens"),
-            description = _("The dictionary, search, the skim bar, the highlight menu, notifications, pop-ups, KOReader's menu and the calendar, in your theme."),
+            description = _("The dictionary, search, the skim bar, the highlight menu, notifications, pop-ups, KOReader's menu, the calendar and the message while a book opens, in your theme."),
             mandatory_func = function()
                 local n = 0
-                for _i, k in ipairs{ "dictionary", "skim", "search", "highlight", "toasts", "dialogs", "menu", "calendar" } do
+                for _i, k in ipairs{ "dictionary", "skim", "search", "highlight", "toasts", "dialogs", "menu", "calendar", "opening" } do
                     if Store.get("skin_" .. k) ~= false then n = n + 1 end
                 end
-                return T(_("%1 of 8"), n)
+                return T(_("%1 of 9"), n)
             end,
             sub_item_table_func = function()
                 return {
@@ -1365,6 +1365,8 @@ function Page.items()
                         _("Its tab bar in your theme, the open tab inverted.")),
                     toggle("skin_calendar", _("The reading calendar"),
                         _("A themed grid: today in black, books as bars.")),
+                    toggle("skin_opening", _("Opening a book"),
+                        _("While a book opens, a card with its title and one of your highlights from it, in place of KOReader's \"Opening file\" message.")),
                     { heading = _("Note") },
                     { text = _("Changes apply the next time each screen opens."), enabled = false },
                 }

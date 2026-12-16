@@ -15,6 +15,9 @@ KOReader's stock look.
   Search — the search dialogs (in a book and in the file browser), with
       chip buttons and a Bookshelf title.
   Toasts — KOReader's small notifications as a black chip.
+  Opening a book — in place of "Opening file '…'.", a card with the book's
+      title and author and one of your highlights from it, picked at random
+      (from its sidecar), shown for as long as the book takes to open.
 
 How: class-level hooks, installed once. Buttons, button tables and title bars
 take the Bookshelf look only while one of these screens is being built (a
@@ -29,6 +32,7 @@ local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Store = require("bos_settings_store")
 local UI = require("bos_ui")
@@ -657,6 +661,99 @@ local function installToasts()
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Opening a book: one of your highlights while it loads
+-- ---------------------------------------------------------------------------
+
+--- The book's title, author and a highlight of yours from it (or none).
+function Skin.highlightOf(file)
+    local DocSettings = require("docsettings")
+    local props, pick = {}, nil
+    if DocSettings:hasSidecarFile(file) then
+        local ds = DocSettings:open(file)
+        props = ds:readSetting("doc_props") or {}
+        local pool = {}
+        for _i, a in ipairs(ds:readSetting("annotations") or {}) do
+            local t = type(a.text) == "string" and a.text:gsub("%s+", " ") or ""
+            if #t >= 20 and #t <= 700 then pool[#pool + 1] = { text = t, page = a.pageref or a.pageno, chapter = a.chapter } end
+        end
+        if #pool > 0 then pick = pool[math.random(#pool)] end
+    end
+    local title = props.title and props.title ~= "" and props.title or (file:match("([^/]+)%.[^.]+$") or file)
+    return title, (props.authors or ""):gsub("\n.*", ""), pick
+end
+
+local OpeningCard = require("ui/widget/widget"):extend{ file = nil }
+function OpeningCard:init()
+    local Look = require("bos_look")
+    local Page = require("bos_page")
+    self.title, self.author, self.hl = Skin.highlightOf(self.file)
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    self.w = math.min(W - 2 * S(40), S(880))
+    self.pad = S(28)
+    local iw = self.w - 2 * self.pad
+    local h = S(30) + Page.wrap(nil, self.title, Look.serif(20, true), 0, 0, iw, 2, S(30))
+    if self.author ~= "" then h = h + S(26) end
+    if self.hl then
+        h = h + S(24) + Page.wrap(nil, "\u{201C}" .. self.hl.text .. "\u{201D}", Look.serif(16, false, true), 0, 0, iw, 8, S(26)) + S(34)
+    end
+    self.h = h + 2 * self.pad - S(4)
+    self.dimen = Geom:new{ x = math.floor((W - self.w) / 2), y = math.floor((H - self.h) / 2), w = self.w, h = self.h }
+    -- (drawn straight on the screen, not through home's copy-on-write stand-in:
+    -- the book replaces it all a moment later)
+    self._underlay_whole = true
+end
+function OpeningCard:getSize() return Geom:new{ w = self.w, h = self.h } end
+function OpeningCard:paintTo(bb)
+    local Look = require("bos_look")
+    local Page = require("bos_page")
+    local r = self.dimen
+    Look.box(bb, r.x, r.y, r.w, r.h, { shadow = Look.SHADOW_SMALL })
+    local x, y, iw = r.x + self.pad, r.y + self.pad, r.w - 2 * self.pad
+    Look.label(bb, _("Opening"), x, y - S(6), iw, S(24), 10, { color = Look.GRAY })
+    y = y + S(26)
+    y = y + Page.wrap(bb, self.title, Look.serif(20, true), x, y, iw, 2, S(30))
+    if self.author ~= "" then
+        Page.wrap(bb, self.author, Look.serif(14, false, true), x, y, iw, 1, S(24), Look.GRAY)
+        y = y + S(26)
+    end
+    if self.hl then
+        y = y + S(12)
+        bb:paintRect(x, y, S(48), Look.LINE, Look.INK)
+        y = y + S(12)
+        y = y + Page.wrap(bb, "\u{201C}" .. self.hl.text .. "\u{201D}", Look.serif(16, false, true), x, y, iw, 8, S(26))
+        local where = self.hl.chapter and self.hl.chapter ~= "" and self.hl.chapter
+            or self.hl.page and T(_("page %1"), self.hl.page) or nil
+        if where then Page.wrap(bb, "\u{2014} " .. where, Look.serif(12), x, y + S(8), iw, 1, S(20), Look.GRAY) end
+    end
+end
+-- (gone when the book has opened, as KOReader's message is: closed on the
+-- next tick, which comes once the book's loading is done)
+function OpeningCard:onShow()
+    UIManager:scheduleIn(0, function() UIManager:close(self) end)
+    return true
+end
+
+local function installOpening()
+    local ReaderUI = require("apps/reader/readerui")
+    local orig = ReaderUI.showReaderCoroutine
+    ReaderUI.showReaderCoroutine = function(self, file, provider, seamless)
+        if seamless or not on("opening") or type(file) ~= "string" then return orig(self, file, provider, seamless) end
+        local show = UIManager.show
+        -- (KOReader's message is the first thing it shows: ours goes up instead)
+        UIManager.show = function(um, widget, ...)
+            UIManager.show = show
+            local ok, card = pcall(OpeningCard.new, OpeningCard, { file = file })
+            if ok and card and type(widget) == "table" and widget.text then return show(um, card, ...) end
+            return show(um, widget, ...)
+        end
+        local r = table.pack(pcall(orig, self, file, provider, seamless))
+        if UIManager.show ~= show and not rawequal(UIManager.show, show) then UIManager.show = show end
+        if not r[1] then error(r[2], 0) end
+        return unpack(r, 2, r.n)
+    end
+end
+
 function Skin.install()
     if Skin.installed then return end
     Skin.installed = true
@@ -670,6 +767,7 @@ function Skin.install()
     try("retro menu", function() require("bos_retro").installMenu() end)
     try("retro file search", function() require("bos_retro").installSearch() end)
     try("toasts", installToasts)
+    try("opening", installOpening)
 end
 
 return Skin
