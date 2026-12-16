@@ -14,9 +14,8 @@ A chip stays filled while its menu is open.
 In a book (StatusBar.Reader), the lines at the top and foot of the page, as
 on a Kindle, in place of KOReader's own status bar (its footer):
 
-    Chapter name            12:53       (odd pages: the chapter; even: the
-                                         book and its author)
-    12 mins left in chapter   43%
+    Author · Book          12:53          Chapter
+    12 mins left in chapter                   43%
 
 A tap on the foot changes what its left side says (time left in the
 chapter, in the book, the page, nothing); a hold has the choices. The lines
@@ -482,14 +481,13 @@ function Reader:readout(page, total)
     return T(_("%1 left in chapter"), minutes(avg * (left + 1)))
 end
 
+--- The book and its author, and the chapter.
 function Reader:head(page)
     local props = self.ui.doc_props or {}
     local title = props.display_title or props.title or ""
     local author = (props.authors or ""):gsub("\n.*", "")
-    local chapter = self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
-    if page % 2 == 1 and chapter ~= "" then return chapter end
-    if author ~= "" and title ~= "" then return title .. "  \u{00B7}  " .. author end
-    return title ~= "" and title or chapter
+    local book = (author ~= "" and title ~= "") and author .. "  \u{00B7}  " .. title or title
+    return book, self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
 end
 
 function Reader:paintTo(bb, x, y)
@@ -516,12 +514,15 @@ function Reader:paintTo(bb, x, y)
         return sz.w
     end
     local room = W - ml - mr
-    -- the top: the running head, and the time
+    -- the top: the book and author, the time, the chapter
     local clock = Store.get("reader_status_clock") ~= false
         and require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")) or nil
-    local cw = clock and put(clock, "right", true, room) or 0
+    local cw = clock and put(clock, "centre", true, room) or 0
     if Store.get("reader_status_head") ~= false then
-        put(self:head(page), "left", true, room - cw - S(24))
+        local book, chapter = self:head(page)
+        local side = math.floor((room - cw) / 2) - S(20)
+        put(book, "left", true, side)
+        put(chapter, "right", true, side)
     end
     -- the foot: how far, and how much is left
     local pct = math.floor(100 * page / total)
@@ -560,7 +561,7 @@ function Reader:menu(ges)
         end }
     end
     flag("reader_status_clock", _("Clock at the top"))
-    flag("reader_status_head", _("Chapter and book at the top"))
+    flag("reader_status_head", _("Book and chapter at the top"))
     local p = ges and ges.pos
     UI.openList(items, p and require("ui/geometry"):new{ x = p.x, y = p.y, w = 1, h = 1 } or nil)
 end

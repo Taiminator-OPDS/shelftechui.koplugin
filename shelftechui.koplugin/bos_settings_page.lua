@@ -1310,7 +1310,7 @@ function Page.items()
         toggle("end_card", _("ShelfTechUI's book page"),
             _("KOReader's Book status, and the page past a book's end, in the ShelfTechUI look: how far you are, its status, your stars (sent to Hardcover too, when you're signed in there), your review, and -- once it's finished -- what to read next, with Close book. Off: KOReader's own.")),
         toggle("reader_status", _("Kindle status bars"),
-            _("In a book, the Kindle's lines at the top and foot of the page: the chapter (and, every other page, the book and its author) with the time, and how far you are. Tap the foot to change what it says; hold it for the choices. Off, or while the Bookends plugin is installed: KOReader's own status bar."),
+            _("In a book, the Kindle's lines at the top and foot of the page: the author and book, the time and the chapter, and how far you are. Tap the foot to change what it says; hold it for the choices. Off, or while the Bookends plugin is installed: KOReader's own status bar."),
             function()
                 local ReaderUI = package.loaded["apps/reader/readerui"]
                 local ui = ReaderUI and ReaderUI.instance
