@@ -5,8 +5,10 @@ a desktop's start menu, over most of the screen.
     Wednesday, December 9                                  👁  ×
     “The quote of the day…”  — Book, Author     tap: whole; hold: another
   [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it;
-                               a hold changes its icon (any glyph, or a
-                               picture in koreader/icons: "startmenu_icons")
+                               a hold moves it (a d-pad round its place
+                               number: "startmenu_order") or changes its
+                               icon (a glyph, or a picture in koreader/icons:
+                               "startmenu_icons")
   [ Storefront ] [ LocalSend ] …   (its own screen, or its settings menu)
   ─────────────────────────────────────────────────────────────
   (◉)        Close book        ‹ 1/2 ›                       ⚙   ⏻
@@ -25,6 +27,7 @@ local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Look = require("bos_look")
 local Page = require("bos_page")
@@ -73,7 +76,82 @@ local function plugins()
         if a.yours ~= b.yours then return a.yours end
         return a.title:lower() < b.title:lower()
     end)
+    -- (then the order you moved them into: "startmenu_order", the keys in turn)
+    local rank = {}
+    for i, k in ipairs(require("bos_settings_store").get("startmenu_order") or {}) do rank[k] = i end
+    for i, p in ipairs(out) do p._i = i end
+    table.sort(out, function(a, b)
+        local ra, rb = rank[a.key], rank[b.key]
+        if ra and rb then return ra < rb end
+        if ra or rb then return ra ~= nil end
+        return a._i < b._i
+    end)
     return out
+end
+
+-- The d-pad that moves a plugin: arrows round its place number (a tap on
+-- the number asks for one). move(delta) or move(nil, n); place() → n, of.
+local DPad = require("ui/widget/container/inputcontainer"):extend{ width = nil }
+function DPad:init()
+    self.k = S(60)
+    self.gap = S(10)
+    self.height = 3 * self.k + 2 * self.gap + S(56)
+    self.dimen = Geom:new{ w = self.width, h = self.height }
+    local range = function() return self.dimen end
+    self.ges_events = { TapRow = { require("ui/gesturerange"):new{ ges = "tap", range = range } } }
+end
+function DPad:getSize() return Geom:new{ w = self.width, h = self.height } end
+function DPad:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
+    bb:paintRect(x, y, self.width, self.height, Look.PAPER)
+    local n, of = self.place()
+    Look.label(bb, T(_("Move %1"), self.title), x, y, self.width, S(24), 12, { keep_case = true, bold = true })
+    Look.label(bb, T(_("place %1 of %2 · tap the number to type one"), n, of), x, y + S(24), self.width, S(20), 9,
+        { color = Look.GRAY, keep_case = true })
+    local k, g = self.k, self.gap
+    local gx = x + math.floor((self.width - 3 * k - 2 * g) / 2)
+    local gy = y + S(52)
+    self.keys = {}
+    for _i, c in ipairs({ { 1, 0, "\u{2191}", "up" }, { 0, 1, "\u{2190}", "left" }, { 1, 1, tostring(n), "number" },
+            { 2, 1, "\u{2192}", "right" }, { 1, 2, "\u{2193}", "down" } }) do
+        local r = Look.button(bb, gx + c[1] * (k + g), gy + c[2] * (k + g), k, k, c[3],
+            { size = c[4] == "number" and 16 or 18, keep_case = true, on = c[4] == "number" })
+        self.keys[#self.keys + 1] = { r = r, what = c[4] }
+    end
+end
+function DPad:onTapRow(_arg, ges)
+    local p = ges and ges.pos
+    for _i, key in ipairs(self.keys or {}) do
+        local r = key.r
+        if p and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h then
+            if key.what == "number" then
+                local n, of = self.place()
+                local InputDialog = require("ui/widget/inputdialog")
+                local dlg
+                dlg = InputDialog:new{
+                    title = T(_("Move %1 to place (1–%2)"), self.title, of),
+                    input = tostring(n), input_type = "number",
+                    buttons = { {
+                        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                        { text = _("Move"), is_enter_default = true, callback = function()
+                            local v = tonumber(dlg:getInputText())
+                            UIManager:close(dlg)
+                            if v then self.move(nil, math.floor(v)) end
+                            UIManager:setDirty(self._menu, "ui")
+                        end },
+                    } },
+                }
+                UIManager:show(dlg)
+                dlg:onShowKeyboard()
+            else
+                local d = ({ left = -1, right = 1, up = -self.cols(), down = self.cols() })[key.what]
+                self.move(d)
+                UIManager:setDirty(self._menu, "ui")
+            end
+            return true
+        end
+    end
+    return true
 end
 
 local function launch(p)
@@ -233,12 +311,14 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             -- the plugins
             local list = o.all and all or mine
             local cols = W > H and 6 or 4
+            o.cols = cols
             local gap = S(10)
             local tw = math.floor((w - (cols - 1) * gap) / cols)
             local th = S(112)
             local rows = math.max(1, math.floor((foot - S(14) - y + gap) / (th + gap)))
             local per = rows * cols
             local pages = math.max(1, math.ceil(#list / per))
+            o.per = per
             o.pg = math.max(1, math.min(o.pg, pages))
             if #list == 0 then
                 Page.wrap(bb, _("No plugins to show."), Look.serif(15, false, true), x, y, w, 2, S(23), Look.GRAY)
@@ -254,7 +334,7 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     UIManager:close(pg)
                     UIManager:nextTick(function() launch(p) end)
                 end, function(pg)
-                    -- held: its icon
+                    -- held: move it, or change its icon
                     local function set(v)
                         local icons = Store.get("startmenu_icons") or {}
                         icons[p.key] = v
@@ -262,7 +342,36 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                         p.icon, p.custom = v or p.own_icon, v ~= nil
                         pg:refresh("ui")
                     end
-                    local items = { { text = _("Change icon…"), callback = function()
+                    local items = { { text = _("Move…"), callback = function()
+                        local key = p.key
+                        local function shown() return o.all and all or mine end
+                        local function place()
+                            for i, q in ipairs(shown()) do if q.key == key then return i, #shown() end end
+                            return 1, #shown()
+                        end
+                        local function move(delta, to)
+                            local l = shown()
+                            local from = place()
+                            to = math.max(1, math.min(#l, to or (from + delta)))
+                            if to == from then return end
+                            table.insert(l, to, table.remove(l, from))
+                            -- (the order kept: these, then the rest as they were)
+                            local keys, seen = {}, {}
+                            for _i, q in ipairs(l) do keys[#keys + 1] = q.key seen[q.key] = true end
+                            for _i, q in ipairs(all) do if not seen[q.key] then keys[#keys + 1] = q.key end end
+                            Store.set("startmenu_order", keys)
+                            all = plugins()
+                            mine = {}
+                            for _i, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
+                            o.pg = math.floor((to - 1) / (o.per or 1)) + 1
+                            pg:refresh("ui")
+                        end
+                        UIManager:show(UI.ChipMenu:new{ anchor = rect, width = S(420),
+                            build = function(_m, iw)
+                                return { DPad:new{ width = iw, title = p.title, place = place, move = move,
+                                    cols = function() return o.cols or 4 end } }
+                            end })
+                    end }, { text = _("Change icon…"), callback = function()
                         require("lib/bookshelf_icons_library"):show(function(v)
                             if v and v ~= "" then set(v) end
                         end, { dynamic = false, svg = true })
