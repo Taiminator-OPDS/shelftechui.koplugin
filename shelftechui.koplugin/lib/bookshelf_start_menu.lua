@@ -4,7 +4,9 @@ a desktop's start menu, over most of the screen.
 
     Wednesday, December 9                                  👁  ×
     “The quote of the day…”  — Book, Author     tap: whole; hold: another
-  [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it
+  [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it;
+                               a hold changes its icon (any glyph, or a
+                               picture in koreader/icons: "startmenu_icons")
   [ Storefront ] [ LocalSend ] …   (its own screen, or its settings menu)
   ─────────────────────────────────────────────────────────────
   (◉)        Close book        ‹ 1/2 ›                       ⚙   ⏻
@@ -60,6 +62,10 @@ local function plugins()
         -- ShelfTechUI and the parts of it KOReader sees as plugins)
         if dir and dir ~= "shelftechui" and not path:find("shelftechui.koplugin", 1, true) then
             p.yours = not BUNDLED[dir or p.key]
+            -- (the icon you chose for it, held down on its tile)
+            local mine = (require("bos_settings_store").get("startmenu_icons") or {})[p.key]
+            p.own_icon = p.icon
+            if type(mine) == "string" and mine ~= "" then p.icon, p.custom = mine, true end
             out[#out + 1] = p
         end
     end
@@ -87,12 +93,28 @@ local function tile(bb, x, y, w, h, p)
     Look.box(bb, bx, y, box, box, { shadow = Look.SHADOW_SMALL })
     local TextWidget = require("ui/widget/textwidget")
     local mark = p.icon
-    local face = mark and UI.symbolFace(22) or Look.serif(24, true)
-    if not mark then mark = (p.title:match("[%w]") or "?"):upper() end
-    local t = TextWidget:new{ text = mark, face = face, fgcolor = Look.INK }
-    local sz = t:getSize()
-    t:paintTo(bb, bx + math.floor((box - sz.w) / 2), y + math.floor((box - sz.h) / 2))
-    t:free()
+    -- (a picture from koreader/icons, as the icon picker gives it: [icon=NAME])
+    local img = mark and mark:match("^%[icon=([^%]]+)%]$")
+    if img then
+        local dir = require("datastorage"):getDataDir() .. "/icons/"
+        local lfs = require("libs/libkoreader-lfs")
+        local file = lfs.attributes(dir .. img .. ".svg", "mode") and dir .. img .. ".svg" or dir .. img .. ".png"
+        local d = math.floor(box * 0.56)
+        local ok = pcall(function()
+            local iw = require("ui/widget/imagewidget"):new{ file = file, width = d, height = d, alpha = true }
+            iw:paintTo(bb, bx + math.floor((box - d) / 2), y + math.floor((box - d) / 2))
+            iw:free()
+        end)
+        mark = not ok and (p.title:match("[%w]") or "?"):upper() or nil
+    end
+    local face = (mark and not img) and UI.symbolFace(22) or Look.serif(24, true)
+    if not mark and not img then mark = (p.title:match("[%w]") or "?"):upper() end
+    if mark then
+        local t = TextWidget:new{ text = mark, face = face, fgcolor = Look.INK }
+        local sz = t:getSize()
+        t:paintTo(bb, bx + math.floor((box - sz.w) / 2), y + math.floor((box - sz.h) / 2))
+        t:free()
+    end
     local TextBoxWidget = require("ui/widget/textboxwidget")
     local name = TextBoxWidget:new{ text = p.title, face = Look.text(12) or UI.face(12), width = w,
         alignment = "center", height = h - box - S(8), height_overflow_show_ellipsis = true, fgcolor = Look.INK }
@@ -227,9 +249,26 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 local ty = y + math.floor(k / cols) * (th + gap)
                 local p = list[i]
                 tile(bb, tx, ty, tw, th, p)
-                self:hit(Geom:new{ x = tx, y = ty, w = tw, h = th }, function(pg)
+                local rect = Geom:new{ x = tx, y = ty, w = tw, h = th }
+                self:hit(rect, function(pg)
                     UIManager:close(pg)
                     UIManager:nextTick(function() launch(p) end)
+                end, function(pg)
+                    -- held: its icon
+                    local function set(v)
+                        local icons = Store.get("startmenu_icons") or {}
+                        icons[p.key] = v
+                        Store.set("startmenu_icons", next(icons) and icons or nil)
+                        p.icon, p.custom = v or p.own_icon, v ~= nil
+                        pg:refresh("ui")
+                    end
+                    local items = { { text = _("Change icon…"), callback = function()
+                        require("lib/bookshelf_icons_library"):show(function(v)
+                            if v and v ~= "" then set(v) end
+                        end, { dynamic = false, svg = true })
+                    end } }
+                    if p.custom then items[2] = { text = _("Its own icon"), callback = function() set(nil) end } end
+                    UI.openList(items, rect)
                 end)
             end
             -- the foot: (you) · Close book · ‹ 1/2 › · ⚙ ⏻, no boxes
