@@ -209,7 +209,9 @@ function Page:paintCard(bb)
         bb:paintRect(r.x + S(20) + tw + S(6), r.y + Look.LINE + math.floor((hh - S(20)) / 2), S(11), S(20), BLACK)
     end
     local kx = r.x + r.w - kw - S(10)
-    if self.card.radius and Look.RADIUS > 0 then
+    if self.card.no_close then
+        -- (no ×: a tap outside closes it)
+    elseif self.card.radius and Look.RADIUS > 0 then
         -- (× on a round outlined key, as the rest of a rounded card's keys)
         local d = S(34)
         local bx, by = kx + math.floor((kw - d) / 2), r.y + math.floor((hh - d) / 2)
@@ -225,7 +227,9 @@ function Page:paintCard(bb)
     else
         Look.label(bb, "\u{00D7}", kx, r.y + Look.LINE, kw, hh, 22, { align = "center", keep_case = true })
     end
-    self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)
+    if not self.card.no_close then
+        self:hit(Geom:new{ x = kx - S(8), y = r.y, w = kw + S(14), h = hh }, function(p) p:onClose() end)
+    end
     if self.on_more then
         local mx = kx - kw
         Look.label(bb, "\u{22EF}", mx, r.y + Look.LINE, kw, hh, 18, { align = "center" })

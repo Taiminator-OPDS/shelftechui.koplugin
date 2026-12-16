@@ -2,7 +2,7 @@
 The start menu (≡ on home's bar, the reader's launcher): an app launcher, as
 a desktop's start menu, over most of the screen.
 
-    Wednesday, December 9                                  ⇅  👁  ×
+    Wednesday, December 9                                      ⇅  👁
     “The quote of the day…”  — Book, Author     tap: whole; hold: another
   [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it;
                                a hold moves it (a d-pad round its place
@@ -286,6 +286,19 @@ local function avatar(bb, x, y, d)
     bb:paintBorder(x, y, d, d, math.max(1, S(1.5)), Look.INK, r)
 end
 
+--- The start button drawn again (bars or chevron) as the drawer opens or shuts.
+function StartMenu.launcherDirty(bw, rect)
+    pcall(function()
+        if bw and bw._burger_dimen then
+            UIManager:setDirty(bw, "ui", bw._burger_dimen)
+            return
+        end
+        local rd = package.loaded["apps/reader/readerui"]
+        local ui = rd and rd.instance
+        if ui then UIManager:setDirty(ui, "ui", rect or require("lib/bookshelf_reader_buttons").tapRect()) end
+    end)
+end
+
 function StartMenu.open(bw, bottom_inset, _burger, context)
     if StartMenu._live and not StartMenu._live.closed then UIManager:close(StartMenu._live) end
     local Quotes = require("lib/bookshelf_quotes")
@@ -303,14 +316,15 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     local page
     page = Page:new{
         caption = os.date("%A, %B ") .. tonumber(os.date("%d")),
-        card = { w = W, h = math.floor(H * 0.74), bottom = (bottom_inset or S(48)) + S(6) },
+        card = { w = W, h = math.floor(H * 0.74), bottom = (bottom_inset or S(48)) + S(6), no_close = true },
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
             local key = S(44)
-            -- the eye, in line with the date (left of ×)
+            -- the eye, in line with the date, at the right (no ×: a tap outside
+            -- puts the drawer away, and the start button shows it's open)
             local hh = Page.HEADER_H + S(8)
-            local er = Geom:new{ x = r.x + r.w - 2 * key - S(14), y = r.y + Look.LINE, w = key, h = hh }
+            local er = Geom:new{ x = r.x + r.w - key - S(14), y = r.y + Look.LINE, w = key, h = hh }
             glyph(bb, o.all and "\u{F06E}" or "\u{F070}", er, S(22), #mine == 0 and Look.LIGHT or nil)
             if #mine > 0 then
                 self:hit(er, function(p)
@@ -496,10 +510,14 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             elseif dir == "east" and o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui")
             elseif dir == "south" then self:onClose() end
         end,
-        on_close = function() StartMenu._live = nil end,
+        on_close = function()
+            StartMenu._live = nil
+            StartMenu.launcherDirty(bw, _burger)
+        end,
     }
     StartMenu._live = page
     page:show()
+    StartMenu.launcherDirty(bw, _burger)
     return page
 end
 

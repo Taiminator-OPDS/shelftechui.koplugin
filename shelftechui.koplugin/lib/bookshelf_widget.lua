@@ -6228,6 +6228,12 @@ function BookshelfWidget:_buildStartMenuIcon(focused, frame_width)
     local bars_ink = self:_chromeInk()
     function BarsWidget:paintTo(bb, x, y)
         local top = y + math.floor((art_size - span) / 2)
+        local RB = require("lib/bookshelf_reader_buttons")
+        if RB.drawerOpen() then
+            -- (the drawer is open: a chevron down, to put it away)
+            RB.paintBars(bb, x, top, bar_w, bar_t, gap, bars_ink, true)
+            return
+        end
         for i = 0, 2 do
             require("lib/bookshelf_color").paintRect(bb, x, top + i * (bar_t + gap), bar_w, bar_t, bars_ink)
         end

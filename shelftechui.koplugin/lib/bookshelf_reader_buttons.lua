@@ -181,16 +181,39 @@ function ReaderButtons.previewWidget()
     return W:new{}
 end
 
+--- Whether the start menu (the app drawer) is open just now.
+function ReaderButtons.drawerOpen()
+    local SM = package.loaded["lib/bookshelf_start_menu"]
+    return SM and SM._live and not SM._live.closed and true or false
+end
+
+--- The start button: three bars while the drawer is shut; while it's open, a
+--- chevron pointing down (a tap there puts it away). w × span, bars t thick.
+function ReaderButtons.paintBars(bb, left, top, w, t, gap, ink, open)
+    local span = 3 * t + 2 * gap
+    if not open then
+        for i = 0, 2 do bb:paintRect(left, top + i * (t + gap), w, t, ink) end
+        return
+    end
+    local hw = math.floor(w / 2)
+    local h = math.floor(hw * 0.75)
+    local y0 = top + math.floor((span - h) / 2)
+    local s = t + 1
+    for i = 0, hw do
+        local dy = math.floor(i * h / hw)
+        bb:paintRect(left + i, y0 + dy, s, s, ink)
+        bb:paintRect(left + w - i - s, y0 + dy, s, s, ink)
+    end
+end
+
 function ReaderButtons:paintTo(_bb, _x, _y)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     -- Hamburger (start menu), unless the start menu is set to "off".
     if self.show_hamburger then
         local cx, top, m = ReaderButtons.barsGeom(self.side)
         local left = cx - math.floor(m.bar_w / 2)
-        for i = 0, 2 do
-            _bb:paintRect(left, top + i * (m.bar_t + m.gap), m.bar_w, m.bar_t,
-                Blitbuffer.COLOR_BLACK)
-        end
+        ReaderButtons.paintBars(_bb, left, top, m.bar_w, m.bar_t, m.gap, Blitbuffer.COLOR_BLACK,
+            ReaderButtons.drawerOpen())
     end
     self.dimen = Geom:new{ x = 0, y = 0, w = sw, h = sh }
 end
