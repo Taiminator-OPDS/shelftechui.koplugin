@@ -14,7 +14,7 @@ A chip stays filled while its menu is open.
 In a book (StatusBar.Reader), the lines at the top and foot of the page, as
 on a Kindle, in place of KOReader's own status bar (its footer):
 
-    Author · Book          12:53          Chapter
+    Author (Book)          12:53          Chapter   (author and book in turn)
     12 mins left in chapter                   43%
 
 A tap on the foot changes what its left side says (time left in the
@@ -486,7 +486,8 @@ function Reader:head(page)
     local props = self.ui.doc_props or {}
     local title = props.display_title or props.title or ""
     local author = (props.authors or ""):gsub("\n.*", "")
-    local book = (author ~= "" and title ~= "") and author .. "  \u{00B7}  " .. title or title
+    -- (the author on odd pages, the book on even ones, as a printed book does)
+    local book = (page % 2 == 1 and author ~= "") and author or (title ~= "" and title or author)
     return book, self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
 end
 
@@ -514,7 +515,7 @@ function Reader:paintTo(bb, x, y)
         return sz.w
     end
     local room = W - ml - mr
-    -- the top: the book and author, the time, the chapter
+    -- the top: the author or the book, the time, the chapter
     local clock = Store.get("reader_status_clock") ~= false
         and require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")) or nil
     local cw = clock and put(clock, "centre", true, room) or 0
