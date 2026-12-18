@@ -3,16 +3,17 @@ News: court decisions and any RSS or Atom feed, read as books. The start
 menu's news page shows them (lib/bookshelf_start_menu).
 
 Sources (Store "news_sources", a list): { id, name, short, kind, url, on }
-  kind "lexum"  a court's decisions site on Lexum's Norma (the SCC, the
-                Court of Appeal for Ontario): the feed's titles are
-                "Name - citation - date", its descriptions the subjects and
-                "New document published" or "Document updated"; only new
-                decisions are kept. A decision opens as a book of its own:
-                the reasons with their paragraph numbers, the headings as
-                its contents, the footnotes linked (M.lexumBook).
-  kind "rss"    any RSS or Atom feed: an item opens as a book made from its
-                page by KOReader's News downloader (images and all), or from
-                the feed's own text when the page can't be had.
+  kind "sccbrief"  the Supreme Court of Canada's Cases in Brief (scc-csc.ca):
+                   its list is the headlines (date, case, citation); a case
+                   opens as a book of its brief: the result, how the judges
+                   split, and the plain-language summary (M.briefBook). (The
+                   decisions themselves, on decisions.scc-csc.ca, turn
+                   devices away with a browser check.)
+  kind "rss"       any RSS or Atom feed: an item opens as a book of its page
+                   (its <article> only, by KOReader's News downloader), else
+                   of the feed's own text. Presets can say more:
+                   only = text a title must have; feedtext = the book from
+                   the feed's full text (content:encoded), no page fetched.
   The presets (M.PRESETS) can be switched off but not removed; feeds you add
   can be removed.
 State (koreader/settings/stui_news.lua): per source its items (newest first,
@@ -43,8 +44,12 @@ local T = require("ffi/util").template
 local M = {}
 
 M.PRESETS = {
-    { id = "scc", name = _("Supreme Court of Canada"), short = "SCC", kind = "lexum",
-      url = "https://decisions.scc-csc.ca/scc-csc/scc-csc/en/rss.do" },
+    { id = "scc", name = _("Supreme Court of Canada"), short = "SCC", kind = "sccbrief",
+      url = "https://www.scc-csc.ca/judgments-jugements/cb/" },
+    { id = "thecourt", name = _("TheCourt.ca (Osgoode)"), short = "TheCourt", kind = "rss",
+      url = "https://www.yorku.ca/osgoode/thecourt/feed/" },
+    { id = "supremeadv", name = _("Supreme Advocacy (Slaw)"), short = "Slaw", kind = "rss",
+      url = "https://www.slaw.ca/category/today/summaries-sunday/feed/", only = "Supreme", feedtext = true },
 }
 
 M.UA = "Mozilla/5.0 (Linux; Kindle) KOReader ShelfTechUI"
@@ -72,7 +77,7 @@ function M.sources()
     local out = {}
     for _i, p in ipairs(M.PRESETS) do
         out[#out + 1] = { id = p.id, name = p.name, short = p.short, kind = p.kind, url = p.url,
-            preset = true, on = not off[p.id] }
+            only = p.only, feedtext = p.feedtext, preset = true, on = not off[p.id] }
     end
     for _i, c in ipairs(custom) do
         out[#out + 1] = { id = c.id, name = c.name, short = c.short or c.name, kind = "rss", url = c.url,
@@ -149,6 +154,22 @@ end
 --- The items of an RSS or Atom document: { title, link, date, text }.
 function M.parse(xml, kind)
     local out = {}
+    if kind == "sccbrief" then
+        -- the table's rows: date, case (its link), case number, citation
+        local host = "https://www.scc-csc.ca"
+        for row in xml:gmatch("<tr>(.-)</tr>") do
+            local href, name = row:match('<a href="(/judgments%-jugements/cb/[^"]+)">(.-)</a>')
+            if href then
+                local cells = {}
+                for c in row:gmatch("<td[^>]*>(.-)</td>") do cells[#cells + 1] = plain(c) end
+                local cite = cells[4]
+                out[#out + 1] = { title = plain(name), link = host .. href, date = M.isoDate(cells[1]),
+                    cite = cite and cite:find("%d") and cite or nil }
+                if #out >= KEEP then break end
+            end
+        end
+        return out
+    end
     local blocks = {}
     for b in xml:gmatch("<item[%s>].-</item>") do blocks[#blocks + 1] = b end
     if #blocks == 0 then for b in xml:gmatch("<entry[%s>].-</entry>") do blocks[#blocks + 1] = b end end
@@ -161,33 +182,25 @@ function M.parse(xml, kind)
         local it = {
             title = tag(b, "title") or "",
             link = link,
-            date = M.isoDate(tag(b, "decision:date") or tag(b, "pubDate") or tag(b, "published") or tag(b, "updated") or tag(b, "dc:date")),
+            date = M.isoDate(tag(b, "pubDate") or tag(b, "published") or tag(b, "updated") or tag(b, "dc:date")),
             text = tag(b, "description") or tag(b, "summary") or tag(b, "content"),
         }
-        if kind == "lexum" then
-            -- "Name - citation - [report] - date"; subjects, then whether it's new
-            local parts = {}
-            for p in (it.title .. " - "):gmatch("(.-)%s+%-%s+") do parts[#parts + 1] = p end
-            if #parts >= 2 then
-                if M.isoDate(parts[#parts]) then it.date = it.date or parts[#parts] table.remove(parts) end
-                it.title = table.remove(parts, 1)
-                it.cite = table.concat(parts, " · ")
-            end
-            local subj, new = {}, false
-            for line in (it.text or ""):gmatch("[^\n]+") do
-                if line:find("New document published") then new = true
-                elseif not line:find("Document updated") then subj[#subj + 1] = line end
-            end
-            it.subjects = table.concat(subj, ", ")
-            it.text = nil
-            if not new then it = nil end
-        end
-        if it and it.link then out[#out + 1] = it end
+        if it.link then out[#out + 1] = it end
     end
     return out
 end
 
--- (background only) a page: body, code
+--- (background only) an item's full text in its feed (content:encoded), as HTML.
+function M.feedText(xml, link)
+    for b in xml:gmatch("<item[%s>].-</item>") do
+        if tag(b, "link") == link then
+            local v = b:match("<content:encoded[^>]*>(.-)</content:encoded>")
+            return v and (v:gsub("^%s*<!%[CDATA%[", ""):gsub("%]%]>%s*$", ""))
+        end
+    end
+end
+
+--- (background only) a page: body, code
 function M._get(url)
     local http = url:match("^https") and require("ssl.https") or require("socket.http")
     local socketutil = require("socketutil")
@@ -235,7 +248,7 @@ function M.refresh(done, force)
         return
     end
     local todo = {}
-    for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, kind = s.kind } end end
+    for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, kind = s.kind, only = s.only } end end
     if #todo == 0 then return end
     M._busy = true
     require("bos_store").Async.run(function()
@@ -245,6 +258,11 @@ function M.refresh(done, force)
             local why = M.problem(body, code)
             local ok, items = false, nil
             if not why then ok, items = pcall(M.parse, body, s.kind) end
+            if ok and s.only then
+                local keep = {}
+                for _j, it in ipairs(items) do if it.title:find(s.only, 1, true) then keep[#keep + 1] = it end end
+                items = keep
+            end
             res[s.id] = { err = why or (not ok and "feed") or nil, items = ok and items or nil, title = body and body:match("<title[^>]*>(.-)</title>") }
         end
         return res
@@ -266,8 +284,13 @@ function M.refresh(done, force)
                     if not gone[it.link] then keep[#keep + 1] = it end
                     old[it.link] = nil
                 end
-                -- (what the feed no longer lists stays, newest first, to KEEP)
-                for _l, it in pairs(old) do keep[#keep + 1] = it end
+                -- (what the feed no longer lists stays, newest first, to KEEP;
+                -- but not from another site, as when a source moves)
+                local host = function(u) return (u or ""):match("^%a+://([^/]+)") end
+                local here = host(r.items[1] and r.items[1].link)
+                for _l, it in pairs(old) do
+                    if not here or host(it.link) == here then keep[#keep + 1] = it end
+                end
                 table.sort(keep, function(a, b) return (a.date or "") > (b.date or "") end)
                 while #keep > KEEP do table.remove(keep) end
                 all[id] = keep
@@ -320,20 +343,15 @@ end
 
 local CSS = [[
 body { font-family: serif; line-height: 1.35; }
-h1 { font-size: 1.4em; margin: 0 0 .3em; }
+h1 { font-size: 1.4em; margin: 0 0 .3em; text-align: left; }
 h2 { font-size: 1.2em; margin: 1.2em 0 .4em; }
 h3, h4, h5, h6 { font-size: 1.05em; margin: 1em 0 .3em; }
 p { margin: .35em 0; text-indent: 0; text-align: justify; }
-p.para { margin: .7em 0; }
 p.cite, p.subj { margin: 0; color: #444; }
 p.subj { font-style: italic; margin-bottom: 1em; }
 table { border-collapse: collapse; margin: .6em 0; }
 td, th { border: 1px solid #888; padding: .15em .4em; vertical-align: top; }
-table.Grilledutableau1 td { border: none; }
-hr { margin: 1.5em 0 .5em; }
-.MsoFootnoteText { font-size: .9em; }
-.SCCLsocPartyRole { display: block; font-style: italic; margin-left: 1.5em; }
-p.SCCLsocVersus { text-align: center; }
+ul.info { margin: .4em 0 1em; padding-left: 1.2em; font-size: .92em; }
 ]]
 
 local function xmlEsc(s) return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")) end
@@ -395,53 +413,43 @@ function M.writeEpub(path, meta, body, toc)
     return os.rename(tmp, path) and true or false
 end
 
---- A decision page from a Lexum site, made into a book's body and contents.
-function M.lexumBook(page, item)
-    local a = page:find('<div id="document%-content"') or page:find("<body") or 1
-    local b = page:find('<div id="decisia%-reflex2%-dialog"', a) or page:find("</body>", a) or #page
-    local s = page:sub(a, b - 1)
-    s = s:gsub("<script.-</script>", ""):gsub("<style.-</style>", ""):gsub("<img[^>]*>", "")
-    s = s:gsub("<!%-%-.-%-%->", "")
-    -- (Word's spacing runs after a number, and its table of contents)
-    s = s:gsub('<span style="font:%s*7[^"]*">.-</span>', " ")
-    s = s:gsub('<p class="MsoToc%d+"[^>]*>.-</p>', "")
-    s = s:gsub("<p[^>]*>%s*&nbsp;%s*</p>", ""):gsub("<p[^>]*>%s*<b>%s*&nbsp;%s*</b>%s*</p>", "")
-    -- (the headings: a book's contents)
-    local toc = { { level = 1, id = "case", text = item.title or "" } }
-    local n = 0
-    s = s:gsub('<p class="Title(%d)Level[^"]*"[^>]*>(.-)</p>', function(lv, inner)
-        n = n + 1
-        local id = "h" .. n
-        local txt = plain(inner):gsub("^([%w%.%(%)]+)%s+", "%1 ")
-        toc[#toc + 1] = { level = math.min(5, tonumber(lv) + 1), id = id, text = txt }
-        local h = math.min(6, tonumber(lv) + 1)
-        return string.format('<h%d id="%s">%s</h%d>', h, id, inner, h)
-    end)
-    -- (numbered paragraphs keep their anchors: "at para 42")
-    s = s:gsub('<p class="ParaNoNdepar%-AltN"[^>]*>', '<p class="para">')
-    s = s:gsub(' style="[^"]*"', ""):gsub(" lang=\"[^\"]*\"", ""):gsub(' align="[^"]*"', "")
-        :gsub(' valign="[^"]*"', ""):gsub(' width="[^"]*"', ""):gsub(' target="[^"]*"', "")
-    s = s:gsub("&nbsp;[&nbsp; ]*&nbsp;", " ")
-    -- (the footnotes, under a heading of their own)
-    local fn = s:find('<hr[^>]*>')
-    if fn and s:find("MsoFootnoteText", fn) then
-        toc[#toc + 1] = { level = 2, id = "notes", text = _("Footnotes") }
-        s = s:gsub("<hr[^>]*>", '<h2 id="notes">' .. _("Footnotes") .. "</h2>", 1)
+-- HTML balanced for a book's XHTML (unclosed tags closed), else as it was.
+local function balance(body)
+    local ok, cre = pcall(require, "libs/libkoreader-cre")
+    local okB, bal = pcall(function() return ok and cre.getBalancedHTML("<html><body>" .. body .. "</body></html>", 0x0) end)
+    if okB and type(bal) == "string" and bal:find("<body") then
+        return (bal:gsub("^.-<body[^>]*>", ""):gsub("</body>.*$", ""))
     end
-    local head = { '<h1 id="case">' .. xmlEsc(item.title or "") .. "</h1>" }
+    return body
+end
+
+-- a book's heading: the title, then "citation · date"
+local function head(item)
+    local h = '<h1 id="t">' .. xmlEsc(item.title or "") .. "</h1>"
     local cite = {}
     if item.cite and item.cite ~= "" then cite[#cite + 1] = item.cite end
     if item.date then cite[#cite + 1] = item.date end
-    if #cite > 0 then head[#head + 1] = '<p class="cite">' .. xmlEsc(table.concat(cite, " · ")) .. "</p>" end
-    if item.subjects and item.subjects ~= "" then head[#head + 1] = '<p class="subj">' .. xmlEsc(item.subjects) .. "</p>" end
-    local body = table.concat(head) .. s
-    local ok, cre = pcall(require, "libs/libkoreader-cre")
-    -- (balanced, for the book's XHTML: unclosed tags from Word closed)
-    local okB, bal = pcall(function() return ok and cre.getBalancedHTML("<html><body>" .. body .. "</body></html>", 0x0) end)
-    if okB and type(bal) == "string" and bal:find("<body") then
-        body = bal:gsub("^.-<body[^>]*>", ""):gsub("</body>.*$", "")
-    end
-    return body, toc
+    if #cite > 0 then h = h .. '<p class="cite">' .. xmlEsc(table.concat(cite, " \u{00B7} ")) .. "</p>" end
+    return h
+end
+
+--- A Case in Brief page made into a book's body: the details (date,
+--- citation, how the judges split, where it came from) and the summary.
+function M.briefBook(page, item)
+    local main = page:match("<main.-</main>") or page
+    -- (the details box's list, less the lines that only link elsewhere, the
+    -- lower courts' rulings, on CanLII, and what the heading says)
+    local info = main:match('<div class="float%-box%-content">%s*<ul[^>]*>(.*)</ul>%s*</div>%s*</div>') or ""
+    info = info:gsub("<li>%s*<strong>Lower court rulings</strong>.-</ul>%s*</li>", "")
+        :gsub("<li>%s*<a [^>]*>.-</a>%s*</li>", "")
+        -- (the date and citation: in the heading already)
+        :gsub("<li>%s*<strong>Date</strong>.-</li>", ""):gsub("<li>%s*<strong>Neutral citation</strong>.-</li>", "")
+    local sum = main:match('PDF Version</a>%s*</div>(.-)<div class="">')
+        or main:match('<h3[^>]*>Case summary</h3>(.-)</main>') or ""
+    local body = head(item) .. (info:find("<li>") and ('<ul class="info">' .. info .. "</ul>") or "") .. sum
+    body = body:gsub("<a [^>]*>(.-)</a>", "%1"):gsub("<img[^>]*>", ""):gsub("<div[^>]*>", ""):gsub("</div>", "")
+        :gsub('(<[uo]l) class="ps%-0"', "%1")
+    return balance(body), { { level = 1, id = "t", text = item.title or "" } }
 end
 
 local function safe(s)
@@ -460,47 +468,43 @@ function M.build(item, src, dir)
     local name = item.title or "item"
     if item.cite and item.cite ~= "" then name = name .. " - " .. (item.cite:match("^[^·]+") or ""):gsub("%s+$", "") end
     local path = dir .. "/" .. safe(name):sub(1, 150) .. ".epub"
-    if src.kind == "lexum" then
-        local url = item.link:find("iframe=") and item.link or (item.link .. (item.link:find("?", 1, true) and "&" or "?") .. "iframe=true")
-        local page, code = M._get(url)
+    if src.kind == "sccbrief" then
+        local page, code = M._get(item.link)
         local why = M.problem(page, code)
-        local logger = require("logger")
-        if why then
-            logger.warn("ShelfTechUI news:", url, code, why, (page or ""):sub(1, 160))
-            -- (the decision's PDF, as the court publishes it, when its page
-            -- won't come)
-            local pdf_url = item.link:gsub("/item/(%d+)/index%.do.*$", "/%1/1/document.do")
-            if pdf_url == item.link then return nil, why end
-            local pdf, pcode = M._get(pdf_url)
-            if pcode == 200 and pdf and pdf:sub(1, 5) == "%PDF-" then
-                local pdf_path = path:gsub("%.epub$", ".pdf")
-                local f = io.open(pdf_path, "wb")
-                if not f then return nil, "write" end
-                f:write(pdf)
-                f:close()
-                return pdf_path
-            end
-            logger.warn("ShelfTechUI news:", pdf_url, pcode, M.problem(pdf, pcode), (pdf or ""):sub(1, 160))
-            return nil, why
+        if why then return nil, why end
+        local body, toc = M.briefBook(page, item)
+        if not M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
+                body, toc) then
+            return nil, "epub"
         end
-        local body, toc = M.lexumBook(page, item)
-        local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link,
-            subject = item.subjects, lang = item.link:find("/fr/") and "fr" or "en" }, body, toc)
-        return ok and path or nil, ok and nil or "epub"
+        return path
     end
-    -- a feed's item: the page as KOReader's News downloader makes it, else
-    -- the feed's own text
-    local page, code = M._get(item.link)
-    local why = M.problem(page, code)
-    if not why then
-        local okB, Backend = pcall(dofile, "plugins/newsdownloader.koplugin/epubdownloadbackend.lua")
-        if okB and Backend and Backend.createEpub then
-            local okE = pcall(Backend.createEpub, Backend, path, page, item.link, true, "")
-            if okE and require("libs/libkoreader-lfs").attributes(path, "mode") == "file" then return path end
+    local why
+    if src.feedtext then
+        -- the feed's own full text (no page fetched)
+        local feed, code = M._get(src.url)
+        why = M.problem(feed, code)
+        local html = not why and M.feedText(feed, item.link)
+        if html then
+            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
+                balance(head(item) .. html), { { level = 1, id = "t", text = item.title or "" } })
+            if ok then return path end
+        end
+    else
+        -- the page, its article only, as KOReader's News downloader makes it
+        local page, code = M._get(item.link)
+        why = M.problem(page, code)
+        if not why then
+            local okB, Backend = pcall(dofile, "plugins/newsdownloader.koplugin/epubdownloadbackend.lua")
+            if okB and Backend and Backend.createEpub then
+                local filter = page:find("<article") and "article" or (page:find("<main") and "main") or nil
+                local okE = pcall(Backend.createEpub, Backend, path, page, item.link, true, "", filter ~= nil, filter)
+                if okE and require("libs/libkoreader-lfs").attributes(path, "mode") == "file" then return path end
+            end
         end
     end
     if item.text and item.text ~= "" then
-        local body = "<h1 id=\"t\">" .. xmlEsc(item.title or "") .. "</h1><p>" .. xmlEsc(item.text):gsub("\n", "</p><p>") .. "</p>"
+        local body = head(item) .. "<p>" .. xmlEsc(item.text):gsub("\n", "</p><p>") .. "</p>"
         local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link }, body,
             { { level = 1, id = "t", text = item.title or "" } })
         if ok then return path end
