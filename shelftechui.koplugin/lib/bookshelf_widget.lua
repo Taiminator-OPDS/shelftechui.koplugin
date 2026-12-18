@@ -6204,8 +6204,9 @@ function BookshelfWidget:_buildBucketIcon(focused, frame_width)
     end)
 end
 
--- _buildStartMenuIcon(focused, frame_width) — Footer hamburger; opens the start menu. Hidden in multi-select (the close-X takes the slot).
--- Custom-painted three bars rather than the obvious U+2630 glyph: the
+-- _buildStartMenuIcon(focused, frame_width) — Footer start button (a painted
+-- newspaper: the start menu is the news page); opens it. Hidden in multi-select (the close-X takes the slot).
+-- Custom-painted rather than a glyph: the
 -- fallback face that renders U+2630 has a font box far taller than the
 -- art size (odd ascent/descent), which both inflated the button frame
 -- (so it reached up under the start-menu panel) and left the bar ink
@@ -6231,15 +6232,9 @@ function BookshelfWidget:_buildStartMenuIcon(focused, frame_width)
     local bars_ink = self:_chromeInk()
     function BarsWidget:paintTo(bb, x, y)
         local top = y + math.floor((art_size - span) / 2)
+        -- (a newspaper: the start menu is the news page; solid while open)
         local RB = require("lib/bookshelf_reader_buttons")
-        if RB.drawerOpen() then
-            -- (the drawer is open: a chevron down, to put it away)
-            RB.paintBars(bb, x, top, bar_w, bar_t, gap, bars_ink, true)
-            return
-        end
-        for i = 0, 2 do
-            require("lib/bookshelf_color").paintRect(bb, x, top + i * (bar_t + gap), bar_w, bar_t, bars_ink)
-        end
+        RB.paintBars(bb, x, top, bar_w, bar_t, gap, bars_ink, RB.drawerOpen())
     end
     local bw_ref = self
     local btn = self:_wrapAsFooterButton(BarsWidget:new{}, frame_width, focused, function()

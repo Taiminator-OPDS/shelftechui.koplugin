@@ -1,25 +1,33 @@
 --[[
-The start menu (≡ on home's bar, the reader's launcher): an app launcher, as
-a desktop's start menu, over most of the screen.
+The start menu (the newspaper on home's bar, the reader's launcher): the news
+page, over most of the screen, with your plugins down its left side.
 
-    Wednesday, December 9                                      ⇅  👁
-    “The quote of the day…”  — Book, Author     tap: whole; hold: another
-  [ S ] [ L ] [ B ] [ K ]      the plugins, a tile each: a tap opens it;
-                               a hold moves it (a d-pad round its place
-                               number: "startmenu_order") or changes its
-                               icon (a glyph, or a picture in koreader/icons:
-                               "startmenu_icons")
-  [ Storefront ] [ LocalSend ] …   (its own screen, or its settings menu)
+    News · Friday, December 18                              ⟳  ☰  🗑
+    PLUGINS            ⇅ 👁  │  All  SCC  ONCA  …          (the sources)
+    [S] Storefront           │  checked 17:42
+    [L] LocalSend            │  ● Quebec (Attorney General) v. Luamba
+    [K] Kindle extensions    │    SCC · 2026 SCC 45 · 2026-12-18 · Constitutional law
+    …                        │  ● R. v. Anderson
+    ‹ 1/2 ›                  │    …                               ‹ 1/3 ›
   ─────────────────────────────────────────────────────────────
-  (◉)        Close book        ‹ 1/2 ›                       ⚙   ⏻
+  (◉)        Close book                                       ⚙   ⏻
 
-👁: every plugin, KOReader's own too; crossed out, only the ones you
-installed (remembered: "startmenu_all"). ⇅ (left of it): the order: yours
-(as moved), A to Z, newest first (the plugin folder's date), most opened,
-last opened (counted here: "startmenu_uses"). (◉): your Hardcover picture, which
-opens Hardcover's settings. A plugin opens the way it does from KOReader's
-menu (lib/bookshelf_plugin_scan): its own screen, or its menu of settings. The quote's source and the rest are in
-Settings → Home → Quote in the start menu (bos_daily.quoteItems).
+Plugins: a tap opens one; a hold moves it (a d-pad round its place number:
+"startmenu_order") or changes its icon (a glyph, or a picture in
+koreader/icons: "startmenu_icons"). 👁: every plugin, KOReader's own too;
+crossed out, only the ones you installed ("startmenu_all"). ⇅: the order:
+yours (as moved), A to Z, newest first, most opened, last opened
+("startmenu_uses"). A plugin opens the way it does from KOReader's menu
+(lib/bookshelf_plugin_scan).
+News (bos_news): the sources as chips (All, or one), what's new first, a dot
+for what you haven't opened. A tap opens it as a book (fetched and made the
+first time); a hold pins it (📌: never deleted) or marks it read or not.
+🗑: delete all the news now (pinned items stay), and auto-delete: never, or
+after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
+own when the page opens, every half hour at most); ☰ turns sources on and
+off, adds an RSS or Atom feed, removes one you added.
+(◉): your Hardcover picture, which opens Hardcover's settings. (The quote of
+the day is on the sleep screen now: bos_daily.installSleepQuote.)
 
   StartMenu.open(bw, bottom_inset, _burger, context)   context: "library" | "reader"
   StartMenu._live    the menu while it is open
@@ -200,39 +208,31 @@ local function launch(p)
     end
 end
 
--- A plugin's tile: its glyph (or first letter), unframed, its name under it.
-local function tile(bb, x, y, w, h, p)
-    local box = math.min(w - S(16), S(64))
-    local bx = x + math.floor((w - box) / 2)
+-- A plugin's mark: its glyph, its picture, or its first letter, in a d × d
+-- square.
+local function mark(bb, x, y, d, p)
     local TextWidget = require("ui/widget/textwidget")
-    local mark = p.icon
+    local m = p.icon
     -- (a picture from koreader/icons, as the icon picker gives it: [icon=NAME])
-    local img = mark and mark:match("^%[icon=([^%]]+)%]$")
+    local img = m and m:match("^%[icon=([^%]]+)%]$")
     if img then
         local dir = require("datastorage"):getDataDir() .. "/icons/"
         local lfs = require("libs/libkoreader-lfs")
         local file = lfs.attributes(dir .. img .. ".svg", "mode") and dir .. img .. ".svg" or dir .. img .. ".png"
-        local d = math.floor(box * 0.72)
         local ok = pcall(function()
             local iw = require("ui/widget/imagewidget"):new{ file = file, width = d, height = d, alpha = true }
-            iw:paintTo(bb, bx + math.floor((box - d) / 2), y + math.floor((box - d) / 2))
+            iw:paintTo(bb, x, y)
             iw:free()
         end)
-        mark = not ok and (p.title:match("[%w]") or "?"):upper() or nil
+        if ok then return end
+        m = nil
     end
-    local face = (mark and not img) and UI.symbolFace(28) or Look.serif(30, true)
-    if not mark and not img then mark = (p.title:match("[%w]") or "?"):upper() end
-    if mark then
-        local t = TextWidget:new{ text = mark, face = face, fgcolor = Look.INK }
-        local sz = t:getSize()
-        t:paintTo(bb, bx + math.floor((box - sz.w) / 2), y + math.floor((box - sz.h) / 2))
-        t:free()
-    end
-    local TextBoxWidget = require("ui/widget/textboxwidget")
-    local name = TextBoxWidget:new{ text = p.title, face = Look.text(12) or UI.face(12), width = w,
-        alignment = "center", height = h - box - S(8), height_overflow_show_ellipsis = true, fgcolor = Look.INK }
-    name:paintTo(bb, x, y + box + S(8))
-    name:free()
+    local face = m and UI.symbolFace(UI.ptForPx(math.floor(d * 0.62))) or Look.serif(UI.ptForPx(math.floor(d * 0.66)), true)
+    m = m or (p.title:match("[%w]") or "?"):upper()
+    local t = TextWidget:new{ text = m, face = face, fgcolor = Look.INK }
+    local sz = t:getSize()
+    t:paintTo(bb, x + math.floor((d - sz.w) / 2), y + math.floor((d - sz.h) / 2))
+    t:free()
 end
 
 -- A glyph, centred in a rect.
@@ -300,31 +300,68 @@ end
 
 function StartMenu.open(bw, bottom_inset, _burger, context)
     if StartMenu._live and not StartMenu._live.closed then UIManager:close(StartMenu._live) end
-    local Quotes = require("lib/bookshelf_quotes")
     local Store = require("bos_settings_store")
     local HC = require("bos_hardcover")
-    Quotes.opened = (Quotes.opened or 0) + 1
+    local News = require("bos_news")
     local in_reader = context == "reader"
     local all = plugins()
     local mine = {}
-    for _i, p in ipairs(all) do if p.yours then mine[#mine + 1] = p end end
-    -- (the eye: every plugin, or yours; as it was left)
-    local o = { all = Store.get("startmenu_all") ~= false, pg = 1 }
+    local function regroup()
+        mine = {}
+        for _i, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
+    end
+    regroup()
+    -- (the eye: every plugin, or yours; as it was left. src: the news
+    -- source shown, nil for all of them)
+    local o = { all = Store.get("startmenu_all") ~= false, pg = 1, npg = 1, src = Store.get("news_shown") }
     if #mine == 0 then o.all = true end
     local W, H = Screen:getWidth(), Screen:getHeight()
     local page
     page = Page:new{
-        caption = os.date("%A, %B ") .. tonumber(os.date("%d")),
-        card = { w = W, h = math.floor(H * 0.74), bottom = (bottom_inset or S(48)) + S(6), no_close = true },
+        caption = _("News") .. " \u{00B7} " .. os.date("%A, %B ") .. tonumber(os.date("%d")),
+        card = { w = W, h = math.floor(H * 0.88), bottom = (bottom_inset or S(48)) + S(6), no_close = true },
         draw = function(self, bb, y, w)
             local x = self.pad
             local r = self.card_rect
             local key = S(44)
-            -- the eye, in line with the date, at the right (no ×: a tap outside
-            -- puts the drawer away, and the start button shows it's open)
             local hh = Page.HEADER_H + S(8)
-            local er = Geom:new{ x = r.x + r.w - key - S(14), y = r.y + Look.LINE, w = key, h = hh }
-            glyph(bb, o.all and "\u{F06E}" or "\u{F070}", er, S(22), #mine == 0 and Look.LIGHT or nil)
+            -- the header's keys: delete (the trash, in the corner), the sources
+            -- (☰), and check now (⟳)
+            local rdel = Geom:new{ x = r.x + r.w - key - S(14), y = r.y + Look.LINE, w = key, h = hh }
+            glyph(bb, "\u{F1F8}", rdel, S(19))
+            self:hit(rdel, function(p) StartMenu.trashMenu(p, rdel, o) end)
+            local rsrc = Geom:new{ x = rdel.x - key - S(6), y = rdel.y, w = key, h = hh }
+            glyph(bb, "\u{F1DE}", rsrc, S(20))
+            self:hit(rsrc, function(p) StartMenu.sourcesMenu(p, rsrc, o) end)
+            local rref = Geom:new{ x = rsrc.x - key - S(6), y = rsrc.y, w = key, h = hh }
+            glyph(bb, "\u{F021}", rref, S(19), News._busy and Look.LIGHT or nil)
+            self:hit(rref, function(p)
+                News.refresh(function() if not p.closed then p:refresh("ui") end end, true)
+                p:refresh("ui")
+            end)
+            local foot_h = S(52)
+            local foot = r.y + r.h - S(12) - foot_h
+            local bottom = foot - S(16)
+            local lw = math.max(S(140), math.floor(w * 0.25))
+            local gapc = S(24)
+            local nx, nw = x + lw + gapc, w - lw - gapc
+            bb:paintRect(x + lw + math.floor(gapc / 2), y, Look.LINE, bottom - y, Look.LIGHT)
+            local function pager(px, pw, at, n, of, set)
+                -- (‹ n/m ›, at the foot of a column)
+                if of <= 1 then return end
+                local rp = Geom:new{ x = px, y = at, w = key, h = S(40) }
+                local rn = Geom:new{ x = px + pw - key, y = at, w = key, h = S(40) }
+                glyph(bb, "\u{F053}", rp, S(15), n > 1 and Look.INK or Look.LIGHT)
+                glyph(bb, "\u{F054}", rn, S(15), n < of and Look.INK or Look.LIGHT)
+                Look.label(bb, n .. "/" .. of, px + key, at, pw - 2 * key, S(40), 11, { align = "center" })
+                if n > 1 then self:hit(rp, function(p) set(n - 1) p:refresh("ui") end) end
+                if n < of then self:hit(rn, function(p) set(n + 1) p:refresh("ui") end) end
+            end
+
+            -- ---------------------------------------------------- the plugins
+            local sk = S(38)
+            local er = Geom:new{ x = x + lw - sk, y = y, w = sk, h = S(34) }
+            glyph(bb, o.all and "\u{F06E}" or "\u{F070}", er, S(18), #mine == 0 and Look.LIGHT or nil)
             if #mine > 0 then
                 self:hit(er, function(p)
                     o.all, o.pg = not o.all, 1
@@ -332,9 +369,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     p:refresh("ui")
                 end)
             end
-            -- the sort, left of the eye
-            local sr = Geom:new{ x = er.x - key - S(6), y = er.y, w = key, h = hh }
-            glyph(bb, "\u{F0DC}", sr, S(20))
+            local sr = Geom:new{ x = er.x - sk - S(2), y = y, w = sk, h = S(34) }
+            glyph(bb, "\u{F0DC}", sr, S(17))
             self:hit(sr, function(p)
                 local cur = Store.get("startmenu_sort") or "mine"
                 local items = {}
@@ -342,61 +378,30 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     items[#items + 1] = { text = (s[1] == cur and "\u{2713}  " or "     ") .. s[2], callback = function()
                         Store.set("startmenu_sort", s[1] ~= "mine" and s[1] or nil)
                         all = plugins()
-                        mine = {}
-                        for _j, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
+                        regroup()
                         o.pg = 1
                         p:refresh("ui")
                     end }
                 end
                 UI.openList(items, sr)
             end)
-            local foot_h = S(52)
-            local foot = r.y + r.h - S(12) - foot_h
-            -- the quote of the day, unframed
-            local okQ, q = pcall(Quotes.ofTheDay)
-            if okQ and q and q.text then
-                local who = {}
-                if q.title and q.title ~= "" then who[#who + 1] = q.title end
-                if q.author and q.author ~= "" then who[#who + 1] = q.author end
-                local face = Look.serif(15, false, true)
-                local text = "\u{201C}" .. q.text .. "\u{201D}"
-                local th = Page.wrap(bb, text, face, x, y, w, 3, S(24))
-                local qh = th + (#who > 0 and S(24) or 0)
-                if #who > 0 then
-                    Look.label(bb, "\u{2014} " .. table.concat(who, ", "), x, y + th, w, S(22), 10,
-                        { color = Look.GRAY, keep_case = true })
-                end
-                self:hit(Geom:new{ x = x, y = y, w = w, h = qh }, function(p)
-                    UIManager:close(p)
-                    require("bos_daily").showQuote(q, { bw = bw })
-                end, function(p)
-                    Quotes.reroll()
-                    p:refresh("ui")
-                end)
-                y = y + qh + S(18)
-            end
-            -- the plugins
+            Look.label(bb, _("Plugins"), x, y, lw - 2 * sk - S(6), S(34), 10, { color = Look.GRAY })
             local list = o.all and all or mine
-            local cols = W > H and 6 or 4
-            o.cols = cols
-            local gap = S(10)
-            local tw = math.floor((w - (cols - 1) * gap) / cols)
-            local th = S(112)
-            local rows = math.max(1, math.floor((foot - S(14) - y + gap) / (th + gap)))
-            local per = rows * cols
-            local pages = math.max(1, math.ceil(#list / per))
-            o.per = per
+            local rh, d = S(58), S(34)
+            local ly = y + S(44)
+            local rows = math.max(1, math.floor((bottom - S(44) - ly) / rh))
+            local pages = math.max(1, math.ceil(#list / rows))
+            o.per = rows
             o.pg = math.max(1, math.min(o.pg, pages))
             if #list == 0 then
-                Page.wrap(bb, _("No plugins to show."), Look.serif(15, false, true), x, y, w, 2, S(23), Look.GRAY)
+                Page.wrap(bb, _("No plugins to show."), Look.serif(14, false, true), x, ly, lw, 2, S(22), Look.GRAY)
             end
-            for i = (o.pg - 1) * per + 1, math.min(#list, o.pg * per) do
-                local k = i - (o.pg - 1) * per - 1
-                local tx = x + (k % cols) * (tw + gap)
-                local ty = y + math.floor(k / cols) * (th + gap)
+            for i = (o.pg - 1) * rows + 1, math.min(#list, o.pg * rows) do
+                local ry = ly + (i - (o.pg - 1) * rows - 1) * rh
                 local p = list[i]
-                tile(bb, tx, ty, tw, th, p)
-                local rect = Geom:new{ x = tx, y = ty, w = tw, h = th }
+                mark(bb, x, ry + math.floor((rh - d) / 2), d, p)
+                Look.label(bb, p.title, x + d + S(14), ry, lw - d - S(14), rh, 12, { keep_case = true })
+                local rect = Geom:new{ x = x, y = ry, w = lw, h = rh }
                 self:hit(rect, function(pg)
                     UIManager:close(pg)
                     UIManager:nextTick(function() launch(p) end)
@@ -410,10 +415,10 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                         pg:refresh("ui")
                     end
                     local items = { { text = _("Move…"), callback = function()
-                        local key = p.key
+                        local key_ = p.key
                         local function shown() return o.all and all or mine end
                         local function place()
-                            for i, q in ipairs(shown()) do if q.key == key then return i, #shown() end end
+                            for j, q2 in ipairs(shown()) do if q2.key == key_ then return j, #shown() end end
                             return 1, #shown()
                         end
                         local function move(delta, to)
@@ -424,20 +429,19 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                             table.insert(l, to, table.remove(l, from))
                             -- (the order kept: these, then the rest as they were)
                             local keys, seen = {}, {}
-                            for _i, q in ipairs(l) do keys[#keys + 1] = q.key seen[q.key] = true end
-                            for _i, q in ipairs(all) do if not seen[q.key] then keys[#keys + 1] = q.key end end
+                            for _j, q2 in ipairs(l) do keys[#keys + 1] = q2.key seen[q2.key] = true end
+                            for _j, q2 in ipairs(all) do if not seen[q2.key] then keys[#keys + 1] = q2.key end end
                             Store.set("startmenu_order", keys)
                             Store.set("startmenu_sort", nil) -- (a move is your order)
                             all = plugins()
-                            mine = {}
-                            for _i, q in ipairs(all) do if q.yours then mine[#mine + 1] = q end end
+                            regroup()
                             o.pg = math.floor((to - 1) / (o.per or 1)) + 1
                             pg:refresh("ui")
                         end
                         UIManager:show(UI.ChipMenu:new{ anchor = rect, width = S(420),
                             build = function(_m, iw)
                                 return { DPad:new{ width = iw, title = p.title, place = place, move = move,
-                                    cols = function() return o.cols or 4 end } }
+                                    cols = function() return 1 end } }
                             end })
                     end }, { text = _("Change icon…"), callback = function()
                         require("lib/bookshelf_icons_library"):show(function(v)
@@ -448,17 +452,118 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     UI.openList(items, rect)
                 end)
             end
-            -- the foot: (you) · Close book · ‹ 1/2 › · ⚙ ⏻, no boxes
+            pager(x, lw, bottom - S(40), o.pg, pages, function(n) o.pg = n end)
+
+            -- ---------------------------------------------------- the news
+            local sources = {}
+            for _i, s in ipairs(News.sources()) do if s.on then sources[#sources + 1] = s end end
+            if o.src then
+                local found = false
+                for _i, s in ipairs(sources) do if s.id == o.src then found = true end end
+                if not found then o.src = nil end
+            end
+            local cx, ch = nx, S(40)
+            local chips = { { id = nil, short = _("All") } }
+            for _i, s in ipairs(sources) do chips[#chips + 1] = s end
+            for _i, c in ipairs(chips) do
+                local cw = Look.textWidth(c.short, 11) + S(30)
+                if cx + cw > nx + nw then break end
+                local rc = Look.button(bb, cx, y, cw, ch, c.short, { size = 11, keep_case = true, on = o.src == c.id })
+                self:hit(rc, function(p)
+                    o.src, o.npg = c.id, 1
+                    Store.set("news_shown", c.id)
+                    p:refresh("ui")
+                end)
+                cx = cx + cw + S(10)
+            end
+            local sy = y + ch + S(10)
+            -- (one source: its state; all: the first that has a problem, else when checked)
+            local status = News.status(o.src)
+            if not o.src then
+                for _i, s in ipairs(sources) do
+                    local st = News.status(s.id)
+                    if News.problemOf(s.id) then status = s.short .. ": " .. st break end
+                end
+            end
+            Look.label(bb, status, nx, sy, nw, S(24), 9, { color = Look.GRAY, keep_case = true })
+            local iy0 = sy + S(34)
+            local items = #sources > 0 and News.items(o.src) or {}
+            -- (pages of items as they fit: titles wrap to two lines)
+            local tface, mface = Look.serif(14, true), Look.serif(10)
+            local gut = S(22)
+            -- (the title face's own line height, so two lines cut short fit exactly)
+            local tl = Page.wrap(nil, "Ag", tface, 0, 0, nw - gut)
+            local heights = {}
+            for i, it in ipairs(items) do
+                heights[i] = Page.wrap(nil, it.title or "", tface, 0, 0, nw - gut, 2, tl) + S(24) + S(16)
+            end
+            local starts, yy = { 1 }, 0
+            local room = bottom - S(44) - iy0
+            for i = 1, #items do
+                if yy + heights[i] > room and yy > 0 then starts[#starts + 1] = i yy = 0 end
+                yy = yy + heights[i]
+            end
+            local npages = #items > 0 and #starts or 1
+            o.npg = math.max(1, math.min(o.npg, npages))
+            local short = {}
+            for _i, s in ipairs(News.sources()) do short[s.id] = s.short end
+            if #sources == 0 then
+                Page.wrap(bb, _("No news sources are on. ☰ above turns them on, or adds a feed."),
+                    Look.serif(14, false, true), nx, iy0, nw, 3, S(22), Look.GRAY)
+            elseif #items == 0 then
+                Page.wrap(bb, News._busy and _("Checking for news…") or _("Nothing yet. ⟳ above checks now (on Wi-Fi)."),
+                    Look.serif(14, false, true), nx, iy0, nw, 3, S(22), Look.GRAY)
+            end
+            local iy = iy0
+            local last = (starts[o.npg + 1] or (#items + 1)) - 1
+            for i = starts[o.npg] or 1, math.min(#items, last) do
+                local it = items[i]
+                local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut, 2, tl)
+                if it.pinned then
+                    glyph(bb, "\u{F08D}", Geom:new{ x = nx - S(4), y = iy, w = gut, h = tl }, S(13))
+                elseif not it.read then
+                    local dd = S(10)
+                    bb:paintRect(nx + S(2), iy + S(8), dd, dd, Look.INK)
+                end
+                local meta = {}
+                if not o.src then meta[#meta + 1] = short[it.src] end
+                if it.cite and it.cite ~= "" then meta[#meta + 1] = it.cite end
+                if it.date then meta[#meta + 1] = it.date end
+                if it.subjects and it.subjects ~= "" then meta[#meta + 1] = it.subjects end
+                Look.label(bb, table.concat(meta, " \u{00B7} "), nx + gut, iy + th - S(2), nw - gut, S(24), 10,
+                    { color = Look.GRAY, keep_case = true, face = mface })
+                local rect = Geom:new{ x = nx, y = iy, w = nw, h = heights[i] - S(6) }
+                self:hit(rect, function(p)
+                    UIManager:close(p)
+                    UIManager:nextTick(function() News.open(it) end)
+                end, function(p)
+                    UI.openList({
+                        { text = it.pinned and _("Unpin (deleting can take it)") or _("Pin (never deleted)"), callback = function()
+                            News.pin(it, not it.pinned)
+                            p:refresh("ui")
+                        end },
+                        { text = it.read and _("Mark as not read") or _("Mark as read"), callback = function()
+                            it.read = not it.read or nil
+                            News.markRead(it, it.read)
+                            p:refresh("ui")
+                        end },
+                    }, rect)
+                end)
+                iy = iy + heights[i]
+            end
+            pager(nx, nw, bottom - S(40), o.npg, npages, function(n) o.npg = n end)
+
+            -- the foot: (you) · Close book · ⚙ ⏻, no boxes
             bb:paintRect(r.x + S(12), foot - S(8), r.w - S(24), Look.LINE, Look.INK)
             local ax = x
             if HC.signedIn() then
-                local d = S(40)
-                avatar(bb, ax, foot + math.floor((foot_h - d) / 2), d)
-                self:hit(Geom:new{ x = ax - S(6), y = foot, w = d + S(12), h = foot_h }, function(p)
+                local dv = S(40)
+                avatar(bb, ax, foot + math.floor((foot_h - dv) / 2), dv)
+                self:hit(Geom:new{ x = ax - S(6), y = foot, w = dv + S(12), h = foot_h }, function(p)
                     UIManager:close(p)
                     UIManager:nextTick(function() require("bos_hardcover_ui").settings() end)
                 end)
-                ax = ax + d + S(18)
+                ax = ax + dv + S(18)
                 HC.fetchAvatar(function() if not self.closed then self:refresh("ui") end end)
             end
             if in_reader then
@@ -490,23 +595,11 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 UIManager:close(p)
                 UIManager:nextTick(function() require("dispatcher"):execute({ bookshelfos_settings = true }) end)
             end)
-            if pages > 1 then
-                -- (the page, between: ‹ n/m ›; a swipe turns it too)
-                local pw = S(170)
-                local px = rs.x - S(16) - pw
-                local rp = Geom:new{ x = px, y = foot, w = key, h = foot_h }
-                local rn = Geom:new{ x = px + pw - key, y = foot, w = key, h = foot_h }
-                glyph(bb, "\u{F053}", rp, S(16), o.pg > 1 and Look.INK or Look.LIGHT)
-                glyph(bb, "\u{F054}", rn, S(16), o.pg < pages and Look.INK or Look.LIGHT)
-                Look.label(bb, o.pg .. "/" .. pages, px + key, foot, pw - 2 * key, foot_h, 11, { align = "center" })
-                if o.pg > 1 then self:hit(rp, function(p) o.pg = o.pg - 1 p:refresh("ui") end) end
-                if o.pg < pages then self:hit(rn, function(p) o.pg = o.pg + 1 p:refresh("ui") end) end
-            end
         end,
         on_swipe = function(self, dir)
-            -- (a page of plugins along; down, it goes)
-            if dir == "west" then o.pg = o.pg + 1 self:refresh("ui")
-            elseif dir == "east" and o.pg > 1 then o.pg = o.pg - 1 self:refresh("ui")
+            -- (a page of news along; down, it goes)
+            if dir == "west" then o.npg = o.npg + 1 self:refresh("ui")
+            elseif dir == "east" and o.npg > 1 then o.npg = o.npg - 1 self:refresh("ui")
             elseif dir == "south" then self:onClose() end
         end,
         on_close = function()
@@ -517,7 +610,87 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     StartMenu._live = page
     page:show()
     StartMenu.launcherDirty(bw, _burger)
+    -- (old news deleted as set; news checked on its own: every half hour at most, on Wi-Fi)
+    if News.autoPurge() > 0 then page:refresh("ui") end
+    News.refresh(function() if not page.closed then page:refresh("ui") end end)
     return page
+end
+
+--- The trash: delete all the news now (pinned items stay), and auto-delete.
+function StartMenu.trashMenu(page, anchor, o)
+    local News = require("bos_news")
+    local Store = require("bos_settings_store")
+    local cur = Store.get("news_keep_days")
+    local items = { { text = _("Delete all news now (pinned stay)"), callback = function()
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = _("Delete all news items, and the books made from them? Pinned items stay."),
+            ok_text = _("Delete"),
+            ok_callback = function()
+                local n = News.purge()
+                o.npg = 1
+                page:refresh("ui")
+                UIManager:show(require("ui/widget/notification"):new{ text = T(_("%1 deleted"), n) })
+            end,
+        })
+    end } }
+    local function pick(days, label)
+        items[#items + 1] = { text = (cur == days and "\u{2713}  " or "     ") .. label, callback = function()
+            Store.set("news_keep_days", days)
+            if News.autoPurge() > 0 then o.npg = 1 end
+            page:refresh("ui")
+        end }
+    end
+    pick(nil, _("Auto-delete: never"))
+    for _i, d in ipairs(News.KEEP_DAYS) do
+        pick(d, d == 1 and _("Auto-delete after a day") or T(_("Auto-delete after %1 days"), d))
+    end
+    UI.openList(items, anchor)
+end
+
+--- ☰: the news sources on or off, a feed added, one you added removed.
+function StartMenu.sourcesMenu(page, anchor, o)
+    local News = require("bos_news")
+    local items = {}
+    for _i, s in ipairs(News.sources()) do
+        items[#items + 1] = { text = (s.on and "\u{2713}  " or "     ") .. s.name, callback = function()
+            News.toggle(s.id)
+            page:refresh("ui")
+            News.refresh(function() if not page.closed then page:refresh("ui") end end, true)
+        end }
+    end
+    items[#items + 1] = { text = _("Add a feed (RSS or Atom)…"), callback = function()
+        local InputDialog = require("ui/widget/inputdialog")
+        local dlg
+        dlg = InputDialog:new{
+            title = _("Add a feed"),
+            input_hint = "https://example.com/feed.xml",
+            buttons = { {
+                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                { text = _("Add"), is_enter_default = true, callback = function()
+                    local url = dlg:getInputText()
+                    UIManager:close(dlg)
+                    local id = News.addFeed(url)
+                    if id then
+                        o.src, o.npg = id, 1
+                        page:refresh("ui")
+                        News.refresh(function() if not page.closed then page:refresh("ui") end end, true)
+                    end
+                end },
+            } },
+        }
+        UIManager:show(dlg)
+        dlg:onShowKeyboard()
+    end }
+    for _i, s in ipairs(News.sources()) do
+        if not s.preset then
+            items[#items + 1] = { text = T(_("Remove %1"), s.name), callback = function()
+                News.remove(s.id)
+                if o.src == s.id then o.src = nil end
+                page:refresh("ui")
+            end }
+        end
+    end
+    UI.openList(items, anchor)
 end
 
 return StartMenu

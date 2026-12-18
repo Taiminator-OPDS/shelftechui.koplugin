@@ -13,8 +13,8 @@ API -- never by statting sibling .sdr paths):
 
 Refresh mode (micromodule_quote_of_day_refresh, its key kept from the module
 it came from): "daily" (default -- one pick per calendar day, stable across
-restarts) or "open" (a fresh pick each time the start menu opens:
-Quotes.opened, which the start menu counts up). reroll() bumps a session
+restarts) or "open" (a fresh pick each time the Kindle sleeps:
+Quotes.opened, which the sleep screen counts up). reroll() bumps a session
 nonce so "New quote" steps to a different pick without waiting for the date.
 ]]
 local SafeText = require("lib/bookshelf_text_safe")

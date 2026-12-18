@@ -7,6 +7,9 @@ Daily things for home (Aleph ideas B7, B8, B9):
   wordOfDay()      a word you looked up (KOReader's Vocabulary builder), a new
                    one each day: { word, context, book }
   showWord(w)      the word in a sheet, with its sentence and LOOK UP
+  installSleepQuote()  the quote of the day on KOReader's sleep screen
+                   (Store "sleep_quote"): a card under the cover picture, or
+                   alone on white when the sleep screen shows nothing
   xrayActions()    X-Ray's actions (xray.koplugin), when it's installed: for
                    the Quick Settings tiles
 --]]
@@ -144,7 +147,82 @@ function M.showQuote(q, ctx)
         buttons = buttons }
 end
 
---- The start menu's quote, its settings (KOReader menu items, for Settings →
+--- The quote on the sleep screen: KOReader's own screen, with a card added
+--- to it as it goes up (under a cover or a picture; on white, alone, when
+--- it shows nothing). Other kinds of sleep screen (book status, progress)
+--- are left alone.
+function M.installSleepQuote()
+    local Screensaver = require("ui/screensaver")
+    if Screensaver._stui_quote then return end
+    Screensaver._stui_quote = true
+    local orig = Screensaver.show
+    Screensaver.show = function(self, ...)
+        local Store = require("bos_settings_store")
+        local kind = self.screensaver_type
+        if not Store.get("sleep_quote") or (self.prefix or "") ~= ""
+            or not (kind == "cover" or kind == "random_image" or kind == "disable") then
+            return orig(self, ...)
+        end
+        local Quotes = require("lib/bookshelf_quotes")
+        Quotes.opened = (Quotes.opened or 0) + 1
+        local ok, q = pcall(Quotes.ofTheDay)
+        if not ok or not q or not q.text then return orig(self, ...) end
+        local alone = kind == "disable" and not self.show_message
+        if alone then self.show_message = true end -- (so there's a screen to put it on)
+        local ui_show = UIManager.show
+        UIManager.show = function(um, w, ...)
+            if w and w == self.screensaver_widget and w[1] then
+                local okC, card = pcall(M.sleepCard, q)
+                if okC and card then
+                    local W, H = Screen:getWidth(), Screen:getHeight()
+                    local Container = require(alone and "ui/widget/container/centercontainer"
+                        or "ui/widget/container/bottomcontainer")
+                    local placed = Container:new{ dimen = Geom:new{ w = W, h = alone and H or H - S(70) }, card }
+                    if alone then
+                        w[1][1] = placed
+                        w[1].background = WHITE
+                        w.covers_fullscreen = true
+                    else
+                        w[1][1] = require("ui/widget/overlapgroup"):new{
+                            dimen = Geom:new{ w = W, h = H }, w[1][1], placed }
+                    end
+                end
+            end
+            return ui_show(um, w, ...)
+        end
+        local res = { pcall(orig, self, ...) }
+        UIManager.show = ui_show
+        if alone then self.show_message = false end
+        if not res[1] then error(res[2]) end
+        return unpack(res, 2)
+    end
+end
+
+--- The sleep screen's card: the quote in italics, the book and author under it.
+function M.sleepCard(q)
+    local Frame = require("ui/widget/container/framecontainer")
+    local VGroup = require("ui/widget/verticalgroup")
+    local VSpan = require("ui/widget/verticalspan")
+    local TextBox = require("ui/widget/textboxwidget")
+    local W = Screen:getWidth()
+    local inner = math.floor(W * 0.80) - 2 * S(28)
+    local who = {}
+    if q.title and q.title ~= "" then who[#who + 1] = q.title end
+    if q.author and q.author ~= "" then who[#who + 1] = q.author end
+    local group = VGroup:new{ align = "center",
+        TextBox:new{ text = "\u{201C}" .. q.text .. "\u{201D}", face = Look.serif(15, false, true),
+            width = inner, alignment = "center", fgcolor = BLACK },
+    }
+    if #who > 0 then
+        group[#group + 1] = VSpan:new{ width = S(14) }
+        group[#group + 1] = TextBox:new{ text = "\u{2014} " .. table.concat(who, ", "),
+            face = Look.serif(11), width = inner, alignment = "center", fgcolor = BLACK }
+    end
+    return Frame:new{ background = WHITE, color = BLACK, bordersize = Look.LINE, radius = S(10),
+        padding = S(28), group }
+end
+
+--- The quote on the sleep screen, its settings (KOReader menu items, for Settings →
 --- Home): where quotes come from, how often a new one, books and highlight
 --- colours left out, and a scan of the library for highlights.
 function M.quoteItems()
@@ -155,6 +233,12 @@ function M.quoteItems()
             checked_func = function() return read() == value end, callback = function() set(value) end }
     end
     local items = {
+        { text = _("On the sleep screen"), keep_menu_open = true,
+            checked_func = function() return require("bos_settings_store").get("sleep_quote") ~= false end,
+            callback = function()
+                local St = require("bos_settings_store")
+                St.set("sleep_quote", St.get("sleep_quote") == false)
+            end },
         { text = _("Quotes from"), sub_item_table = {
             radio(_("Your highlights"), Quotes.readSource, "highlights", Quotes.setSource),
             radio(_("Quotes files"), Quotes.readSource, "files", Quotes.setSource),
@@ -163,7 +247,7 @@ function M.quoteItems()
         } },
         { text = _("A new quote"), sub_item_table = {
             radio(_("Once a day"), Quotes.readRefresh, "daily", function(v) Store.save(Quotes.REFRESH_KEY, v) end),
-            radio(_("Each time the start menu opens"), Quotes.readRefresh, "open", function(v) Store.save(Quotes.REFRESH_KEY, v) end),
+            radio(_("Each time the Kindle sleeps"), Quotes.readRefresh, "open", function(v) Store.save(Quotes.REFRESH_KEY, v) end),
         } },
         { text = _("Books left out"),
             mandatory_func = function() return tostring(Quotes.skippedBookCount()) end,

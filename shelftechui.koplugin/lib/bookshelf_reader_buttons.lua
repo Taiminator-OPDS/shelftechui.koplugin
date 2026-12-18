@@ -187,22 +187,57 @@ function ReaderButtons.drawerOpen()
     return SM and SM._live and not SM._live.closed and true or false
 end
 
---- The start button: three bars while the drawer is shut; while it's open, a
---- chevron pointing down (a tap there puts it away). w × span, bars t thick.
+--- The start button: a newspaper (the start menu is the news page), w wide,
+--- centred on the bars' old span (3 strokes t and 2 gaps). Open: inverted,
+--- solid with paper lines. A dot at its corner when there's unread news.
 function ReaderButtons.paintBars(bb, left, top, w, t, gap, ink, open)
     local span = 3 * t + 2 * gap
-    if not open then
-        for i = 0, 2 do bb:paintRect(left, top + i * (t + gap), w, t, ink) end
-        return
+    local h = math.floor(w * 0.78)
+    local y = top + math.floor((span - h) / 2)
+    local paper = require("ffi/blitbuffer").COLOR_WHITE
+    local line = math.max(1, t)
+    local fg = ink
+    if open then
+        bb:paintRect(left, y, w, h, ink)
+        fg = paper
+    else
+        bb:paintRect(left, y, w, h, paper)
+        bb:paintBorder(left, y, w, h, line, ink)
     end
-    local hw = math.floor(w / 2)
-    local h = math.floor(hw * 0.75)
-    local y0 = top + math.floor((span - h) / 2)
-    local s = t + 1
-    for i = 0, hw do
-        local dy = math.floor(i * h / hw)
-        bb:paintRect(left + i, y0 + dy, s, s, ink)
-        bb:paintRect(left + w - i - s, y0 + dy, s, s, ink)
+    local p = line + math.max(1, math.floor(w * 0.1))
+    local iw = w - 2 * p
+    local yy = y + p
+    -- the masthead
+    bb:paintRect(left + p, yy, iw, math.max(line, math.floor(h * 0.12)), fg)
+    yy = yy + math.max(line, math.floor(h * 0.12)) + math.max(1, math.floor(h * 0.1))
+    -- a picture, and the column beside it
+    local ph = math.floor(h * 0.3)
+    local pw = math.floor(iw * 0.42)
+    bb:paintRect(left + p, yy, pw, ph, fg)
+    local cx = left + p + pw + math.max(1, math.floor(w * 0.08))
+    local cw = left + p + iw - cx
+    bb:paintRect(cx, yy, cw, line, fg)
+    bb:paintRect(cx, yy + math.floor(ph / 2), cw, line, fg)
+    bb:paintRect(cx, yy + ph - line, cw, line, fg)
+    yy = yy + ph + math.max(1, math.floor(h * 0.1))
+    -- two lines across
+    local gapl = math.max(line + 1, math.floor(h * 0.12))
+    for i = 0, 1 do
+        if yy + i * gapl + line <= y + h - p then bb:paintRect(left + p, yy + i * gapl, iw, line, fg) end
+    end
+    -- unread news: a dot at the top right corner
+    if not open then
+        local okN, n = pcall(function() return require("bos_news").unread() end)
+        if okN and n and n > 0 then
+            local d = math.max(4, math.floor(w * 0.32))
+            local dx, dy = left + w - math.floor(d * 0.6), y - math.floor(d * 0.4)
+            bb:paintRect(dx - 1, dy - 1, d + 2, d + 2, paper)
+            if bb.paintCircle then
+                bb:paintCircle(dx + math.floor(d / 2), dy + math.floor(d / 2), math.floor(d / 2), ink)
+            else
+                bb:paintRect(dx, dy, d, d, ink)
+            end
+        end
     end
 end
 

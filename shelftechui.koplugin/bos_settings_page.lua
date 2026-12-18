@@ -869,7 +869,7 @@ function Page.sections(plugin)
     table.insert(home.items, moreOptions(home_more))
     -- the start menu: its quote, and where its key sits
     local sm_items = {}
-    pick(sm_items, { _("Quote in the start menu") })
+    pick(sm_items, { _("Quote on the sleep screen") })
     table.insert(home.items, { heading = _("Start menu") })
     for _i, it in ipairs(sm_items) do table.insert(home.items, it) end
     Page.foldShelves(home, tabs, used, pick)
@@ -1210,8 +1210,8 @@ function Page.items()
             page_title = _("Home status bar"),
         },
         {
-            text = _("Quote in the start menu"),
-            description = _("The quote at the top of the start menu (≡): from your highlights, quotes files or both, a new one daily or each time it opens, and the books and colors it leaves out. Tap it for the whole passage; hold it for another."),
+            text = _("Quote on the sleep screen"),
+            description = _("A quote on the sleep screen, under the cover: from your highlights, quotes files or both, a new one daily or each time it sleeps, and the books and colors it leaves out."),
             sub_item_table_func = function() return require("bos_daily").quoteItems() end,
         },
         {

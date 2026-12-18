@@ -829,6 +829,7 @@ function Skin.install()
     try("toasts", installToasts)
     try("opening", installOpening)
     try("exit", installExit)
+    try("sleep quote", function() require("bos_daily").installSleepQuote() end)
 end
 
 return Skin
