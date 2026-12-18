@@ -17,7 +17,6 @@ local Blitbuffer = require("ffi/blitbuffer")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local UnderlineContainer = require("ui/widget/container/underlinecontainer")
 local OverlapGroup = require("ui/widget/overlapgroup")
-local Math = require("optmath")
 local ImageWidget = require("ui/widget/imagewidget")
 local CenterContainer = require("ui/widget/container/centercontainer")
 

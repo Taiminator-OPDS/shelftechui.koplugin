@@ -2,6 +2,22 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.45.0
+
+- **X-Ray maps**
+  - Places on an offline world map: Show on the map from a place, the Places tab and the dictionary pop-up. It uses Whereabouts' map pack if you have it, or offers its own download (61 MB). Spoiler-free X-Ray hides what you haven't reached.
+  - The book's own maps (from Glimpse, or any picture of the book) and fan-wiki interactive maps, beside the world: pin places by hand, or let the wiki's markers find them.
+- **Kindle status bars** in a book, in place of KOReader's footer: the author and the book in turn at the top left, the time in the middle, the chapter at the right; time left, page or nothing at the bottom, the percent at the right. Settings → Reading → Kindle status bars (off while Bookends is installed).
+- **Start menu**
+  - Hold a plugin to move it (a d-pad, with its place number to type) or to change its icon.
+  - A sort key beside the eye: your order, A–Z, newest, most used or recently used.
+  - No ×: the start button shows the drawer open or shut.
+  - The icons have no border.
+- **Opening a book**: the title, author and one of your highlights from it while it loads, in place of "Opening file".
+- **Restarting or quitting**: as KOReader closes, a short terminal sequence says whether it's restarting, quitting or handing the drive to a computer, and stays up until what comes next draws (Settings → KOReader screens).
+- **USB drive (Kindle)**: Settings → Device → Plugged into a computer: ask, USB drive without asking, or nothing. A wall charger only charges.
+- **Smaller things**: the timing log no longer counts background work as stalls; a few unused requires pruned.
+
 ## 1.44.0
 
 - **A new look**

@@ -2,7 +2,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local ConfirmBox = require("ui/widget/confirmbox")
 local UIManager = require("ui/uimanager")
 local Trapper = require("ui/trapper")
-local _ = require("gettext+")
 local ffi = require("ffi")
 local bit = require("bit")
 

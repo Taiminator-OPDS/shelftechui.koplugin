@@ -4,7 +4,6 @@ local Device = require("device")
 local UIManager = require("ui/uimanager")
 
 local Size = require("ui/size")
-local Math = require("optmath")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 
