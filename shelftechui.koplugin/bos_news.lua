@@ -1,24 +1,19 @@
 --[[
-News: court decisions and any RSS or Atom feed, read as books. The start
+News: any RSS or Atom feed, read as books (presets: commentary on the
+Supreme Court of Canada). The start
 menu's news page shows them (lib/bookshelf_start_menu).
 
 Sources (Store "news_sources", a list): { id, name, short, kind, url, on }
-  kind "sccbrief"  the Supreme Court of Canada's Cases in Brief (scc-csc.ca):
-                   its list is the headlines (date, case, citation); a case
-                   opens as a book of its brief: the result, how the judges
-                   split, and the plain-language summary (M.briefBook). (The
-                   decisions themselves, on decisions.scc-csc.ca, turn
-                   devices away with a browser check.)
   kind "rss"       any RSS or Atom feed: an item opens as a book of its page
-                   (its <article> only, by KOReader's News downloader), else
+                   (its <article> only: M.articleOf), else
                    of the feed's own text. Presets can say more:
                    only = text a title must have; feedtext = the book from
                    the feed's full text (content:encoded), no page fetched.
   The presets (M.PRESETS) can be switched off but not removed; feeds you add
   can be removed.
 State (koreader/settings/stui_news.lua): per source its items (newest first,
-  60 at most), when it was last checked and what went wrong (a court's site
-  that asks for a browser check says so: "challenge").
+  60 at most), when it was last checked and what went wrong (a site that
+  asks for a browser check says so: "challenge").
 Books go to <home>/News/<source>/ and are opened with KOReader's reader.
 
   M.sources()             the sources, presets first
@@ -44,8 +39,6 @@ local T = require("ffi/util").template
 local M = {}
 
 M.PRESETS = {
-    { id = "scc", name = _("Supreme Court of Canada"), short = "SCC", kind = "sccbrief",
-      url = "https://www.scc-csc.ca/judgments-jugements/cb/" },
     { id = "thecourt", name = _("TheCourt.ca (Osgoode)"), short = "TheCourt", kind = "rss",
       url = "https://www.yorku.ca/osgoode/thecourt/feed/" },
     { id = "supremeadv", name = _("Supreme Advocacy (Slaw)"), short = "Slaw", kind = "rss",
@@ -152,24 +145,8 @@ function M.isoDate(s)
 end
 
 --- The items of an RSS or Atom document: { title, link, date, text }.
-function M.parse(xml, kind)
+function M.parse(xml)
     local out = {}
-    if kind == "sccbrief" then
-        -- the table's rows: date, case (its link), case number, citation
-        local host = "https://www.scc-csc.ca"
-        for row in xml:gmatch("<tr>(.-)</tr>") do
-            local href, name = row:match('<a href="(/judgments%-jugements/cb/[^"]+)">(.-)</a>')
-            if href then
-                local cells = {}
-                for c in row:gmatch("<td[^>]*>(.-)</td>") do cells[#cells + 1] = plain(c) end
-                local cite = cells[4]
-                out[#out + 1] = { title = plain(name), link = host .. href, date = M.isoDate(cells[1]),
-                    cite = cite and cite:find("%d") and cite or nil }
-                if #out >= KEEP then break end
-            end
-        end
-        return out
-    end
     local blocks = {}
     for b in xml:gmatch("<item[%s>].-</item>") do blocks[#blocks + 1] = b end
     if #blocks == 0 then for b in xml:gmatch("<entry[%s>].-</entry>") do blocks[#blocks + 1] = b end end
@@ -248,7 +225,7 @@ function M.refresh(done, force)
         return
     end
     local todo = {}
-    for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, kind = s.kind, only = s.only } end end
+    for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, only = s.only } end end
     if #todo == 0 then return end
     M._busy = true
     require("bos_store").Async.run(function()
@@ -257,7 +234,7 @@ function M.refresh(done, force)
             local body, code = M._get(s.url)
             local why = M.problem(body, code)
             local ok, items = false, nil
-            if not why then ok, items = pcall(M.parse, body, s.kind) end
+            if not why then ok, items = pcall(M.parse, body) end
             if ok and s.only then
                 local keep = {}
                 for _j, it in ipairs(items) do if it.title:find(s.only, 1, true) then keep[#keep + 1] = it end end
@@ -351,7 +328,6 @@ p.cite, p.subj { margin: 0; color: #444; }
 p.subj { font-style: italic; margin-bottom: 1em; }
 table { border-collapse: collapse; margin: .6em 0; }
 td, th { border: 1px solid #888; padding: .15em .4em; vertical-align: top; }
-ul.info { margin: .4em 0 1em; padding-left: 1.2em; font-size: .92em; }
 ]]
 
 local function xmlEsc(s) return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")) end
@@ -433,25 +409,6 @@ local function head(item)
     return h
 end
 
---- A Case in Brief page made into a book's body: the details (date,
---- citation, how the judges split, where it came from) and the summary.
-function M.briefBook(page, item)
-    local main = page:match("<main.-</main>") or page
-    -- (the details box's list, less the lines that only link elsewhere, the
-    -- lower courts' rulings, on CanLII, and what the heading says)
-    local info = main:match('<div class="float%-box%-content">%s*<ul[^>]*>(.*)</ul>%s*</div>%s*</div>') or ""
-    info = info:gsub("<li>%s*<strong>Lower court rulings</strong>.-</ul>%s*</li>", "")
-        :gsub("<li>%s*<a [^>]*>.-</a>%s*</li>", "")
-        -- (the date and citation: in the heading already)
-        :gsub("<li>%s*<strong>Date</strong>.-</li>", ""):gsub("<li>%s*<strong>Neutral citation</strong>.-</li>", "")
-    local sum = main:match('PDF Version</a>%s*</div>(.-)<div class="">')
-        or main:match('<h3[^>]*>Case summary</h3>(.-)</main>') or ""
-    local body = head(item) .. (info:find("<li>") and ('<ul class="info">' .. info .. "</ul>") or "") .. sum
-    body = body:gsub("<a [^>]*>(.-)</a>", "%1"):gsub("<img[^>]*>", ""):gsub("<div[^>]*>", ""):gsub("</div>", "")
-        :gsub('(<[uo]l) class="ps%-0"', "%1")
-    return balance(body), { { level = 1, id = "t", text = item.title or "" } }
-end
-
 --- (background only) a web page's article as plain book HTML: the
 --- <article> (else the <main>, else the body), without scripts, pictures,
 --- forms, menus or styling; nil when there's little text in it.
@@ -499,17 +456,6 @@ function M.build(item, src, dir)
     local name = item.title or "item"
     if item.cite and item.cite ~= "" then name = name .. " - " .. (item.cite:match("^[^·]+") or ""):gsub("%s+$", "") end
     local path = dir .. "/" .. safe(name):sub(1, 150) .. ".epub"
-    if src.kind == "sccbrief" then
-        local page, code = M._get(item.link)
-        local why = M.problem(page, code)
-        if why then return nil, why end
-        local body, toc = M.briefBook(page, item)
-        if not M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
-                body, toc) then
-            return nil, "epub"
-        end
-        return path
-    end
     local why
     if src.feedtext then
         -- the feed's own full text (no page fetched)
