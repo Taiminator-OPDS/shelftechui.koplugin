@@ -167,8 +167,12 @@ function M.installSleepQuote()
         Quotes.opened = (Quotes.opened or 0) + 1
         local ok, q = pcall(Quotes.ofTheDay)
         if not ok or not q or not q.text then return orig(self, ...) end
-        local alone = kind == "disable" and not self.show_message
-        if alone then self.show_message = true end -- (so there's a screen to put it on)
+        -- the quote instead of KOReader's sleep message ("Sleeping"): no
+        -- message under a cover; with nothing to show, the message's screen,
+        -- its content swapped for the quote
+        local alone = kind == "disable"
+        local had_msg = self.show_message
+        self.show_message = alone
         local ui_show = UIManager.show
         UIManager.show = function(um, w, ...)
             if w and w == self.screensaver_widget and w[1] then
@@ -192,7 +196,7 @@ function M.installSleepQuote()
         end
         local res = { pcall(orig, self, ...) }
         UIManager.show = ui_show
-        if alone then self.show_message = false end
+        self.show_message = had_msg
         if not res[1] then error(res[2]) end
         return unpack(res, 2)
     end
