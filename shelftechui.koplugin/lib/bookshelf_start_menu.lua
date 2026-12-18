@@ -12,8 +12,9 @@ page, over most of the screen, with your plugins down its left side.
   ─────────────────────────────────────────────────────────────
   (◉)        Close book                                       ⚙   ⏻
 
-Plugins: a tap opens one; a hold moves it (a d-pad round its place number:
-"startmenu_order") or changes its icon (a glyph, or a picture in
+Plugins: a tap opens one; a hold moves it (its row goes black with its place
+number, ⌃ over it and ⌄ under it; a tap on the row types a place, a tap
+anywhere else is done: "startmenu_order") or changes its icon (a glyph, or a picture in
 koreader/icons: "startmenu_icons"). 👁: every plugin, KOReader's own too;
 crossed out, only the ones you installed ("startmenu_all"). ⇅: the order:
 yours (as moved), A to Z, newest first, most opened, last opened
@@ -40,6 +41,7 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 
 local Look = require("bos_look")
+local WHITE = require("ffi/blitbuffer").COLOR_WHITE
 local Page = require("bos_page")
 local UI = require("bos_ui")
 local Screen = Device.screen
@@ -126,71 +128,6 @@ local SORTS = {
     { "used", _("Most opened") },
     { "recent", _("Last opened") },
 }
-
--- The d-pad that moves a plugin: arrows round its place number (a tap on
--- the number asks for one). move(delta) or move(nil, n); place() → n, of.
-local DPad = require("ui/widget/container/inputcontainer"):extend{ width = nil }
-function DPad:init()
-    self.k = S(60)
-    self.gap = S(10)
-    self.height = 3 * self.k + 2 * self.gap + S(56)
-    self.dimen = Geom:new{ w = self.width, h = self.height }
-    local range = function() return self.dimen end
-    self.ges_events = { TapRow = { require("ui/gesturerange"):new{ ges = "tap", range = range } } }
-end
-function DPad:getSize() return Geom:new{ w = self.width, h = self.height } end
-function DPad:paintTo(bb, x, y)
-    self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
-    bb:paintRect(x, y, self.width, self.height, Look.PAPER)
-    local n, of = self.place()
-    Look.label(bb, T(_("Move %1"), self.title), x, y, self.width, S(24), 12, { keep_case = true, bold = true })
-    Look.label(bb, T(_("place %1 of %2 · tap the number to type one"), n, of), x, y + S(24), self.width, S(20), 9,
-        { color = Look.GRAY, keep_case = true })
-    local k, g = self.k, self.gap
-    local gx = x + math.floor((self.width - 3 * k - 2 * g) / 2)
-    local gy = y + S(52)
-    self.keys = {}
-    for _i, c in ipairs({ { 1, 0, "\u{2191}", "up" }, { 0, 1, "\u{2190}", "left" }, { 1, 1, tostring(n), "number" },
-            { 2, 1, "\u{2192}", "right" }, { 1, 2, "\u{2193}", "down" } }) do
-        local r = Look.button(bb, gx + c[1] * (k + g), gy + c[2] * (k + g), k, k, c[3],
-            { size = c[4] == "number" and 16 or 18, keep_case = true, on = c[4] == "number" })
-        self.keys[#self.keys + 1] = { r = r, what = c[4] }
-    end
-end
-function DPad:onTapRow(_arg, ges)
-    local p = ges and ges.pos
-    for _i, key in ipairs(self.keys or {}) do
-        local r = key.r
-        if p and p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h then
-            if key.what == "number" then
-                local n, of = self.place()
-                local InputDialog = require("ui/widget/inputdialog")
-                local dlg
-                dlg = InputDialog:new{
-                    title = T(_("Move %1 to place (1–%2)"), self.title, of),
-                    input = tostring(n), input_type = "number",
-                    buttons = { {
-                        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
-                        { text = _("Move"), is_enter_default = true, callback = function()
-                            local v = tonumber(dlg:getInputText())
-                            UIManager:close(dlg)
-                            if v then self.move(nil, math.floor(v)) end
-                            UIManager:setDirty(self._menu, "ui")
-                        end },
-                    } },
-                }
-                UIManager:show(dlg)
-                dlg:onShowKeyboard()
-            else
-                local d = ({ left = -1, right = 1, up = -self.cols(), down = self.cols() })[key.what]
-                self.move(d)
-                UIManager:setDirty(self._menu, "ui")
-            end
-            return true
-        end
-    end
-    return true
-end
 
 local function launch(p)
     local fn = require("lib/bookshelf_plugin_scan").resolve(p.key, p.method)
@@ -315,6 +252,30 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     -- source shown, nil for all of them)
     local o = { all = Store.get("startmenu_all") ~= false, pg = 1, npg = 1, src = Store.get("news_shown") }
     if #mine == 0 then o.all = true end
+    -- moving a plugin (o.moving: its key): its place in the list shown,
+    -- and a move by delta or to place n (the order kept: those shown, then
+    -- the rest as they were)
+    local function shown() return o.all and all or mine end
+    local function place()
+        for j, q in ipairs(shown()) do if q.key == o.moving then return j, #shown() end end
+        return 1, #shown()
+    end
+    local function move(pg, delta, to)
+        local l = shown()
+        local from = place()
+        to = math.max(1, math.min(#l, to or (from + delta)))
+        if to == from then return end
+        table.insert(l, to, table.remove(l, from))
+        local keys, seen = {}, {}
+        for _j, q in ipairs(l) do keys[#keys + 1] = q.key seen[q.key] = true end
+        for _j, q in ipairs(all) do if not seen[q.key] then keys[#keys + 1] = q.key end end
+        Store.set("startmenu_order", keys)
+        Store.set("startmenu_sort", nil) -- (a move is your order)
+        all = plugins()
+        regroup()
+        o.pg = math.floor((to - 1) / (o.per or 1)) + 1
+        pg:refresh("ui")
+    end
     local W, H = Screen:getWidth(), Screen:getHeight()
     local page
     page = Page:new{
@@ -385,7 +346,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 end
                 UI.openList(items, sr)
             end)
-            Look.label(bb, _("Plugins"), x, y, lw - 2 * sk - S(6), S(34), 10, { color = Look.GRAY })
+            Look.label(bb, o.moving and _("Moving") or _("Plugins"), x, y, lw - 2 * sk - S(6), S(34), 10,
+                { color = Look.GRAY })
             local list = o.all and all or mine
             local rh, d = S(58), S(34)
             local ly = y + S(44)
@@ -396,12 +358,22 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             if #list == 0 then
                 Page.wrap(bb, _("No plugins to show."), Look.serif(14, false, true), x, ly, lw, 2, S(22), Look.GRAY)
             end
+            local mrow
             for i = (o.pg - 1) * rows + 1, math.min(#list, o.pg * rows) do
                 local ry = ly + (i - (o.pg - 1) * rows - 1) * rh
                 local p = list[i]
-                mark(bb, x, ry + math.floor((rh - d) / 2), d, p)
-                Look.label(bb, p.title, x + d + S(14), ry, lw - d - S(14), rh, 12, { keep_case = true })
                 local rect = Geom:new{ x = x, y = ry, w = lw, h = rh }
+                if p.key == o.moving then
+                    -- (the one moving: black, its place where its mark was)
+                    mrow = rect
+                    bb:paintRoundedRect(x - S(6), ry + S(4), lw + S(12), rh - S(8), Look.INK, S(8))
+                    Look.label(bb, tostring(i), x, ry, d, rh, 15, { align = "center", color = WHITE })
+                    Look.label(bb, p.title, x + d + S(14), ry, lw - d - S(14), rh, 12,
+                        { keep_case = true, color = WHITE })
+                else
+                    mark(bb, x, ry + math.floor((rh - d) / 2), d, p)
+                    Look.label(bb, p.title, x + d + S(14), ry, lw - d - S(14), rh, 12, { keep_case = true })
+                end
                 self:hit(rect, function(pg)
                     UIManager:close(pg)
                     UIManager:nextTick(function() launch(p) end)
@@ -415,34 +387,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                         pg:refresh("ui")
                     end
                     local items = { { text = _("Move…"), callback = function()
-                        local key_ = p.key
-                        local function shown() return o.all and all or mine end
-                        local function place()
-                            for j, q2 in ipairs(shown()) do if q2.key == key_ then return j, #shown() end end
-                            return 1, #shown()
-                        end
-                        local function move(delta, to)
-                            local l = shown()
-                            local from = place()
-                            to = math.max(1, math.min(#l, to or (from + delta)))
-                            if to == from then return end
-                            table.insert(l, to, table.remove(l, from))
-                            -- (the order kept: these, then the rest as they were)
-                            local keys, seen = {}, {}
-                            for _j, q2 in ipairs(l) do keys[#keys + 1] = q2.key seen[q2.key] = true end
-                            for _j, q2 in ipairs(all) do if not seen[q2.key] then keys[#keys + 1] = q2.key end end
-                            Store.set("startmenu_order", keys)
-                            Store.set("startmenu_sort", nil) -- (a move is your order)
-                            all = plugins()
-                            regroup()
-                            o.pg = math.floor((to - 1) / (o.per or 1)) + 1
-                            pg:refresh("ui")
-                        end
-                        UIManager:show(UI.ChipMenu:new{ anchor = rect, width = S(420),
-                            build = function(_m, iw)
-                                return { DPad:new{ width = iw, title = p.title, place = place, move = move,
-                                    cols = function() return 1 end } }
-                            end })
+                        o.moving = p.key
+                        pg:refresh("ui")
                     end }, { text = _("Change icon…"), callback = function()
                         require("lib/bookshelf_icons_library"):show(function(v)
                             if v and v ~= "" then set(v) end
@@ -453,6 +399,43 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 end)
             end
             pager(x, lw, bottom - S(40), o.pg, pages, function(n) o.pg = n end)
+            -- the mover: ⌃ over the row, ⌄ under it (on the rows next to it);
+            -- its hits saved for last, so they come before everything else
+            local mover = {}
+            if mrow then
+                local n, of = place()
+                local cw, ch = math.min(lw, S(96)), S(32)
+                local cx = x + math.floor((lw - cw) / 2)
+                for _i, c in ipairs({ { -1, mrow.y - ch + S(2), "\u{F077}", n > 1 },
+                        { 1, mrow.y + mrow.h - S(2), "\u{F078}", n < of } }) do
+                    local cr = Look.button(bb, cx, c[2], cw, ch, nil, { enabled = c[4],
+                        paint = function(b2, bx, by, bw2, bh, ink)
+                            glyph(b2, c[3], Geom:new{ x = bx, y = by, w = bw2, h = bh }, S(18), ink)
+                        end })
+                    if c[4] then mover[#mover + 1] = { cr, function(pg) move(pg, c[1]) end } end
+                end
+                -- (the row: type a place)
+                mover[#mover + 1] = { mrow, function(pg)
+                    local InputDialog = require("ui/widget/inputdialog")
+                    local dlg
+                    dlg = InputDialog:new{
+                        title = T(_("Move to place (1–%1)"), of), input = tostring(n), input_type = "number",
+                        buttons = { {
+                            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                            { text = _("Move"), is_enter_default = true, callback = function()
+                                local v = tonumber(dlg:getInputText())
+                                UIManager:close(dlg)
+                                if v then move(pg, nil, math.floor(v)) end
+                            end },
+                        } },
+                    }
+                    UIManager:show(dlg)
+                    dlg:onShowKeyboard()
+                end }
+            elseif o.moving and place() then
+                -- (moved off this page: the page it's on)
+                o.pg = math.floor((place() - 1) / rows) + 1
+            end
 
             -- ---------------------------------------------------- the news
             local sources = {}
@@ -595,6 +578,11 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 UIManager:close(p)
                 UIManager:nextTick(function() require("dispatcher"):execute({ bookshelfos_settings = true }) end)
             end)
+            if o.moving then
+                -- (moving: a tap anywhere else is done)
+                self:hit(self.card_rect, function(p) o.moving = nil p:refresh("ui") end)
+                for _i, m in ipairs(mover) do self:hit(m[1], m[2]) end
+            end
         end,
         on_swipe = function(self, dir)
             -- (a page of news along; down, it goes)
