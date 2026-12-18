@@ -754,6 +754,66 @@ local function installOpening()
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Restarting or quitting: a terminal, so it's plain which is happening
+-- ---------------------------------------------------------------------------
+
+-- KOReader doesn't clear the screen as it closes: what's drawn as it quits
+-- stays up through the restart (or until the Kindle's own screen comes).
+-- Drawn straight on the screen, line by line, then KOReader carries on
+-- closing.
+local EXIT = {
+    [85] = { "koreader --restart", _("restarting koreader") },
+    usb = { "usb --share /mnt/us", _("handing the drive to your computer") },
+    quit = { "koreader --quit", _("closing koreader") },
+}
+function Skin.exitScreen(code)
+    local Look = require("bos_look")
+    local TextWidget = require("ui/widget/textwidget")
+    local usb = package.loaded["bos_usbdrive"]
+    local what = (usb and usb._going) and EXIT.usb or EXIT[code] or EXIT.quit
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    local bb = Screen.bb
+    local big, small = Look.face("VT323-Regular.ttf", 26), Look.face("VT323-Regular.ttf", 20)
+    local x, y = math.floor(W * 0.08), math.floor(H * 0.14)
+    bb:paintRect(0, 0, W, H, Look.PAPER)
+    Screen:refreshFull(0, 0, W, H)
+    local function line(text, face, gap, cursor)
+        local t = TextWidget:new{ text = text, face = face, fgcolor = Look.INK }
+        local sz = t:getSize()
+        t:paintTo(bb, x, y)
+        t:free()
+        local w = sz.w
+        if cursor then
+            local cw = math.floor(sz.h * 0.45)
+            bb:paintRect(x + sz.w + math.floor(cw / 2), y + math.floor(sz.h * 0.18), cw, math.floor(sz.h * 0.66), Look.INK)
+            w = w + 2 * cw
+        end
+        Screen:refreshFast(x, y, math.min(W - x, w), sz.h)
+        y = y + sz.h + gap
+        require("ffi/util").usleep(110000)
+    end
+    line("root@kindle:~# " .. what[1], big, S(18))
+    line("[ ok ] " .. _("settings saved"), small, S(6))
+    line("[ ok ] " .. _("plugins stopped"), small, S(6))
+    line("[ ok ] " .. _("screen released"), small, S(6))
+    line("[ .. ] " .. what[2], small, 0, true)
+end
+
+local function installExit()
+    local orig = UIManager.quit
+    UIManager.quit = function(self, exit_code, implicit)
+        -- (once, for a quit someone asked for: restart 85, quit, USB drive)
+        if not implicit and not Skin._exiting and on("exit") and Screen.bb
+            and (exit_code == nil or exit_code == 0 or exit_code == 85) then
+            Skin._exiting = true
+            local ok, err = pcall(Skin.exitScreen, exit_code)
+            if not ok then require("logger").warn("ShelfTechUI: exit screen:", err) end
+        end
+        return orig(self, exit_code, implicit)
+    end
+end
+
 function Skin.install()
     if Skin.installed then return end
     Skin.installed = true
@@ -768,6 +828,7 @@ function Skin.install()
     try("retro file search", function() require("bos_retro").installSearch() end)
     try("toasts", installToasts)
     try("opening", installOpening)
+    try("exit", installExit)
 end
 
 return Skin

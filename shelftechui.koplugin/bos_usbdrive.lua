@@ -130,6 +130,7 @@ function M.go()
     end
     logger.info("ShelfTechUI: closing KOReader for USB drive mode")
     if M._test_quit then return M._test_quit() end
+    M._going = true   -- (the closing screen says where KOReader is going)
     UIManager:flushSettings()
     UIManager:broadcastEvent(require("ui/event"):new("Close"))
     UIManager:quit(0)
