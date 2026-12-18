@@ -200,11 +200,10 @@ local function launch(p)
     end
 end
 
--- A plugin's tile: its glyph (or first letter) in a box, its name under it.
+-- A plugin's tile: its glyph (or first letter), unframed, its name under it.
 local function tile(bb, x, y, w, h, p)
     local box = math.min(w - S(16), S(64))
     local bx = x + math.floor((w - box) / 2)
-    Look.box(bb, bx, y, box, box, { shadow = Look.SHADOW_SMALL })
     local TextWidget = require("ui/widget/textwidget")
     local mark = p.icon
     -- (a picture from koreader/icons, as the icon picker gives it: [icon=NAME])
@@ -213,7 +212,7 @@ local function tile(bb, x, y, w, h, p)
         local dir = require("datastorage"):getDataDir() .. "/icons/"
         local lfs = require("libs/libkoreader-lfs")
         local file = lfs.attributes(dir .. img .. ".svg", "mode") and dir .. img .. ".svg" or dir .. img .. ".png"
-        local d = math.floor(box * 0.56)
+        local d = math.floor(box * 0.72)
         local ok = pcall(function()
             local iw = require("ui/widget/imagewidget"):new{ file = file, width = d, height = d, alpha = true }
             iw:paintTo(bb, bx + math.floor((box - d) / 2), y + math.floor((box - d) / 2))
@@ -221,7 +220,7 @@ local function tile(bb, x, y, w, h, p)
         end)
         mark = not ok and (p.title:match("[%w]") or "?"):upper() or nil
     end
-    local face = (mark and not img) and UI.symbolFace(22) or Look.serif(24, true)
+    local face = (mark and not img) and UI.symbolFace(28) or Look.serif(30, true)
     if not mark and not img then mark = (p.title:match("[%w]") or "?"):upper() end
     if mark then
         local t = TextWidget:new{ text = mark, face = face, fgcolor = Look.INK }
