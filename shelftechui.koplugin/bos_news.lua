@@ -452,6 +452,37 @@ function M.briefBook(page, item)
     return balance(body), { { level = 1, id = "t", text = item.title or "" } }
 end
 
+--- (background only) a web page's article as plain book HTML: the
+--- <article> (else the <main>, else the body), without scripts, pictures,
+--- forms, menus or styling; nil when there's little text in it.
+function M.articleOf(page)
+    page = page:gsub("<script.-</script>", ""):gsub("<style.-</style>", ""):gsub("<!%-%-.-%-%->", "")
+    local a = page:find("<article[%s>]") or page:find("<main[%s>]") or page:find("<body[%s>]")
+    if not a then return nil end
+    local tagname = page:match("^<(%a+)", a)
+    -- (its own closing tag: nested ones of the same kind counted)
+    local depth, at, stop = 0, a, #page + 1
+    while true do
+        local i, j, close = page:find("<(/?)" .. tagname .. "[%s>]", at)
+        if not i then break end
+        depth = depth + (close == "/" and -1 or 1)
+        if depth == 0 then stop = i break end
+        at = j + 1
+    end
+    local s = page:sub(a, stop - 1)
+    for _i, t in ipairs({ "script", "style", "noscript", "svg", "form", "nav", "header", "footer", "aside",
+            "figure", "button", "iframe", "select" }) do
+        s = s:gsub("<" .. t .. "[%s>].-</" .. t .. ">", "")
+    end
+    s = s:gsub("<img[^>]*>", ""):gsub("<input[^>]*>", "")
+    s = s:gsub("<a [^>]*>(.-)</a>", "%1"):gsub("</?div[^>]*>", "\n"):gsub("</?span[^>]*>", "")
+        :gsub("</?section[^>]*>", "\n"):gsub("<article[^>]*>", "")
+    s = s:gsub("(<%a+%d?)%s[^>]*>", "%1>")
+    s = s:gsub("<p>%s*</p>", "")
+    if #plain(s) < 400 then return nil end
+    return s
+end
+
 local function safe(s)
     return (require("util").getSafeFilename and require("util").getSafeFilename(s)) or s:gsub('[/\\:*?"<>|]', "_")
 end
@@ -491,16 +522,14 @@ function M.build(item, src, dir)
             if ok then return path end
         end
     else
-        -- the page, its article only, as KOReader's News downloader makes it
+        -- the page: its article (or its main part), text only
         local page, code = M._get(item.link)
         why = M.problem(page, code)
-        if not why then
-            local okB, Backend = pcall(dofile, "plugins/newsdownloader.koplugin/epubdownloadbackend.lua")
-            if okB and Backend and Backend.createEpub then
-                local filter = page:find("<article") and "article" or (page:find("<main") and "main") or nil
-                local okE = pcall(Backend.createEpub, Backend, path, page, item.link, true, "", filter ~= nil, filter)
-                if okE and require("libs/libkoreader-lfs").attributes(path, "mode") == "file" then return path end
-            end
+        local art = not why and M.articleOf(page)
+        if art then
+            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
+                balance(head(item) .. art), { { level = 1, id = "t", text = item.title or "" } })
+            if ok then return path end
         end
     end
     if item.text and item.text ~= "" then
