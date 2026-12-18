@@ -25,8 +25,7 @@ Books go to <home>/News/<source>/ and are opened with KOReader's reader.
   M.unread()              how many items haven't been opened
   M.refresh(done, force)  checks the feeds in the background (not more than
                           every 30 minutes unless forced); done(changed)
-  M.open(item, done)      makes the book if need be, then opens it (a
-                          "headlines" source: M.details, a sheet)
+  M.open(item, done)      makes the book if need be, then opens it
   M.addFeed(url, name), M.remove(id), M.toggle(id)
   M.pin(item, on)         a pinned item is never deleted
   M.purge()               deletes every item but the pinned ones (and the
@@ -46,10 +45,6 @@ local M = {}
 M.PRESETS = {
     { id = "scc", name = _("Supreme Court of Canada"), short = "SCC", kind = "lexum",
       url = "https://decisions.scc-csc.ca/scc-csc/scc-csc/en/rss.do" },
-    -- (headlines: the court's decisions are behind a browser check, and its
-    -- own site asks programs not to fetch them, so a tap shows the details)
-    { id = "onca", name = _("Court of Appeal for Ontario"), short = "ONCA", kind = "lexum", headlines = true,
-      url = "https://coadecisions.ontariocourts.ca/coa/coa/en/rss.do" },
 }
 
 M.UA = "Mozilla/5.0 (Linux; Kindle) KOReader ShelfTechUI"
@@ -76,7 +71,7 @@ function M.sources()
     local off = Store().get("news_off") or {}
     local out = {}
     for _i, p in ipairs(M.PRESETS) do
-        out[#out + 1] = { id = p.id, name = p.name, short = p.short, kind = p.kind, url = p.url, headlines = p.headlines,
+        out[#out + 1] = { id = p.id, name = p.name, short = p.short, kind = p.kind, url = p.url,
             preset = true, on = not off[p.id] }
     end
     for _i, c in ipairs(custom) do
@@ -278,6 +273,10 @@ function M.refresh(done, force)
                 all[id] = keep
             end
         end
+        -- (items of a source that's gone, ONCA's for one: dropped)
+        local known = {}
+        for _i, src in ipairs(M.sources()) do known[src.id] = true end
+        for id in pairs(all) do if not known[id] then all[id] = nil end end
         put("items", all)
         put("errors", errs)
         put("checked", now)
@@ -559,26 +558,6 @@ local function show(file)
     end
 end
 
---- A headline's details (a source whose decisions can't be fetched): the
---- name, citation, date and subjects, and where to read it on a computer.
-function M.details(item, src, done)
-    item.read = true
-    M.markRead(item, true)
-    if done then done(true) end
-    local meta = {}
-    for _i, v in ipairs({ item.cite, item.date, item.subjects }) do
-        if v and v ~= "" then meta[#meta + 1] = v end
-    end
-    require("bos_daily").sheet{
-        caption = src.short or src.name, title = item.title, body = table.concat(meta, " \u{00B7} "),
-        note = _("This court doesn't let devices download its decisions. Read it on a computer: search the citation on CanLII or the court's site."),
-        buttons = { { text = item.pinned and _("Unpin") or _("Pin"), callback = function()
-            M.pin(item, not item.pinned)
-            if done then done(true) end
-        end } },
-    }
-end
-
 function M.open(item, done)
     local lfs = require("libs/libkoreader-lfs")
     if item.file and lfs.attributes(item.file, "mode") == "file" then
@@ -589,7 +568,6 @@ function M.open(item, done)
     end
     local src = byId(item.src)
     if not src then return end
-    if src.headlines then return M.details(item, src, done) end
     local UIManager = require("ui/uimanager")
     local msg = require("ui/widget/infomessage"):new{ text = T(_("Getting %1…"), item.title or "") }
     UIManager:show(msg)

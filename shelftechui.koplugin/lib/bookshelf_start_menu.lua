@@ -3,7 +3,7 @@ The start menu (the newspaper on home's bar, the reader's launcher): the news
 page, over most of the screen, with your plugins down its left side.
 
     News · Friday, December 18                              ⟳  ☰  🗑
-    PLUGINS            ⇅ 👁  │  All  SCC  ONCA  …          (the sources)
+    PLUGINS            ⇅ 👁  │  All  SCC  …                (the sources)
     [S] Storefront           │  checked 17:42
     [L] LocalSend            │  ● Quebec (Attorney General) v. Luamba
     [K] Kindle extensions    │    SCC · 2026 SCC 45 · 2026-12-18 · Constitutional law
