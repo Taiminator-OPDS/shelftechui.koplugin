@@ -464,7 +464,25 @@ function M.build(item, src, dir)
         local url = item.link:find("iframe=") and item.link or (item.link .. (item.link:find("?", 1, true) and "&" or "?") .. "iframe=true")
         local page, code = M._get(url)
         local why = M.problem(page, code)
-        if why then return nil, why end
+        local logger = require("logger")
+        if why then
+            logger.warn("ShelfTechUI news:", url, code, why, (page or ""):sub(1, 160))
+            -- (the decision's PDF, as the court publishes it, when its page
+            -- won't come)
+            local pdf_url = item.link:gsub("/item/(%d+)/index%.do.*$", "/%1/1/document.do")
+            if pdf_url == item.link then return nil, why end
+            local pdf, pcode = M._get(pdf_url)
+            if pcode == 200 and pdf and pdf:sub(1, 5) == "%PDF-" then
+                local pdf_path = path:gsub("%.epub$", ".pdf")
+                local f = io.open(pdf_path, "wb")
+                if not f then return nil, "write" end
+                f:write(pdf)
+                f:close()
+                return pdf_path
+            end
+            logger.warn("ShelfTechUI news:", pdf_url, pcode, M.problem(pdf, pcode), (pdf or ""):sub(1, 160))
+            return nil, why
+        end
         local body, toc = M.lexumBook(page, item)
         local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link,
             subject = item.subjects, lang = item.link:find("/fr/") and "fr" or "en" }, body, toc)
