@@ -1059,11 +1059,17 @@ function Page.sections(plugin)
             description = _("For a computer: KOReader closes while the computer has the Kindle (it can't stay open: it lives on the drive), and opens again by itself when you eject it, where you were. Plug in first."),
             callback = function() require("bos_usbdrive").start(true) end,
         })
+        local USB_PLUGGED = {
+            { key = true, text = _("Ask"), description = _("USB drive, or just charge.") },
+            { key = "drive", text = _("USB drive, without asking"), short = _("USB drive"),
+              description = _("Straight into USB drive mode. When it can't tell what it's plugged into, it still asks.") },
+            { key = false, text = _("Nothing"), description = _("Just charges. USB drive mode from the control or above.") },
+        }
         table.insert(device.items, {
-            text = _("Ask when plugged in"),
-            description = _("Plugging in asks: USB drive, or just charge. A Kindle can't tell a computer from a charger."),
-            checked_func = function() return Store.get("usb_ask") ~= false end,
-            callback = function() Store.set("usb_ask", Store.get("usb_ask") == false) end,
+            text = _("Plugged into a computer"),
+            description = _("What happens when the Kindle is plugged into a computer. A wall charger only charges: the Kindle tells them apart by whether the other end talks to it."),
+            mandatory_func = function() return choiceName("usb_ask", USB_PLUGGED) end,
+            sub_item_table_func = function() return radios("usb_ask", USB_PLUGGED) end,
         })
     end
 

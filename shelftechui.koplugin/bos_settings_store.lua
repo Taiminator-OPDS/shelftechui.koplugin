@@ -38,6 +38,8 @@ local DEFAULTS = {
     status_icons = true,        -- status lines: ShelfTechUI's icon row (false: Bookshelf's own)
     stats_view = "chapters",    -- the stats panel's last view
     map_grid = "g3",            -- the page map's grid: "g2" | "g3" | "g4"
+    usb_ask = true,             -- a computer plugged in (Kindle): true ask | "drive" straight
+                                -- into USB drive mode | false nothing
 }
 
 local Store = {}

@@ -9,12 +9,12 @@ Kindle's own USB drive mode takes over, and when the computer lets go
 copy in /var/tmp), back where you were.
 
   * Plugged in: asked once each time ("USB drive" / "Just charge"), only
-    when it's a computer. What it's plugged into is told by the USB port
+    when it's a computer (or straight into USB drive mode, usb_ask "drive"). What it's plugged into is told by the USB port
     (a computer talks to it: the port is "configured", at a speed; a charger
     only gives power) and by the charger's own report (SDP/CDP: a computer,
     DCP: a wall charger); when neither says, it asks as before. What was
-    seen is written to koreader/stui_usbprobe.log. Settings → Device → USB
-    drive turns the question off.
+    seen is written to koreader/stui_usbprobe.log. Settings → Device →
+    Plugged into a computer: ask, USB drive without asking, or nothing.
   * Any time: the USB drive control (Quick Settings tile, home chip), its
     row in Settings, and a gesture action.
 
@@ -239,6 +239,7 @@ function M.onPlugged()
         if kind == "computer" then
             M._asking = false
             note(T("computer (%1 s)", t), text)
+            if Store.get("usb_ask") == "drive" then return M.go() end
             return M.ask()
         end
         if n < #looks and (kind ~= "charger" or n < 3) then
@@ -264,9 +265,10 @@ function M.ask()
             buttons = {
                 { { text = _("USB drive"), callback = function() UIManager:close(dlg) M.go() end } },
                 { { text = _("Just charge"), callback = function() UIManager:close(dlg) end } },
-                { { text = _("Don't ask when plugged in"), callback = function()
+                { { text = _("Always USB drive, without asking"), callback = function()
                     UIManager:close(dlg)
-                    Store.set("usb_ask", false)
+                    Store.set("usb_ask", "drive")
+                    M.go()
                 end } },
             },
         }
