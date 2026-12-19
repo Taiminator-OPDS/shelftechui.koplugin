@@ -1176,32 +1176,6 @@ function BookshelfWidget:_rebuild()
     -- chip is disabled.
     local TabModel = require("lib/bookshelf_tab_model")
     local active_chips = {}
-    -- "Currently reading" action chip at the LEFT edge: always visible so
-    -- it serves as a stable anchor and a perma-affordance. Renders in the
-    -- selected (inverted/black-fill) state when the hero is showing the
-    -- lastfile book (no preview, OR preview matches lastfile) — its
-    -- selection state then mirrors "this is what's in your hero right
-    -- now". Tap when unselected clears the preview so the hero falls
-    -- back to the lastfile; tap when selected is a no-op. Fixed-width
-    -- via `action = true` so it doesn't shrink the navigation tabs.
-    -- Only the PATH is needed for the selected-state comparison below, so
-    -- use currentFilepath() - the full getCurrent() pays a BIM cover-blob
-    -- decode + DocSettings parse, and this runs on every chip-bar rebuild
-    -- (issue #103's side door).
-    local _lastfile_fp = Repo.currentFilepath and Repo.currentFilepath()
-    -- The "currently reading" chip's selected state means "the lastfile is
-    -- the book the hero is showing right now". In expanded mode there's no
-    -- visible hero, so the chip is always deselected — tapping it acts as
-    -- "restore hero on the lastfile" (clears _expanded AND _preview_book).
-    local current_in_hero = (not self._expanded)
-        and ((not self._preview_book)
-             or (_lastfile_fp and self._preview_book.filepath == _lastfile_fp))
-    active_chips[#active_chips + 1] = {
-        key        = "current",
-        nerd_glyph = "\xEE\x9E\xBD",  -- material design open-book (U+E7BD)
-        action     = true,
-        selected   = current_in_hero or false,
-    }
     -- Build nav chips from TabModel: enabled tabs in the user's saved order.
     -- The tab schema now stores label and icons as ONE string (label can
     -- contain inline nerd-font glyphs); the legacy tab.icon field still
@@ -1669,62 +1643,6 @@ function BookshelfWidget:_rebuild()
                     self:_opdsOpenSearchDialog(opds_tab)
                 else
                     self:_openSearchDialog()
-                end
-                return
-            end
-            -- "Currently reading" chip clears the preview so the hero
-            -- falls back to Repo.getCurrent() (= lastfile). Same effect
-            -- as the swipe-up gesture, but discoverable via the visible
-            -- icon. Doesn't change self.chip — user stays on whatever
-            -- shelf they were browsing. Full _rebuild because the action
-            -- chip itself disappears with this clear (its presence is
-            -- conditional on preview ≠ lastfile).
-            if key == "current" then
-                -- Clear preview AND collapse expanded mode so the hero
-                -- comes back showing the lastfile. In expanded mode the
-                -- chip is rendered deselected (no visible hero), so the
-                -- user expects this tap to restore the hero view.
-                -- The drill-down path is preserved: the user is asking
-                -- to pop their open book back into the hero slot, not
-                -- to leave the stack/folder they're browsing.
-                local was_expanded = self._expanded
-                -- Whatever the shelf is currently highlighting, not just the
-                -- preview: a d-pad cell or a pending expanded tap selects too
-                -- (see _selectedFilepath), and all of them are cleared below.
-                local prior_fp = self:_selectedFilepath()
-                -- Captured BEFORE the rebuild below replaces the widgets (see
-                -- _shelfSlotRect): this is the band that has to reach the
-                -- panel, and it is nowhere near the hero-and-chips band the
-                -- refresh below covers.
-                local prior_rect = self:_shelfSlotRect(prior_fp)
-                self:_clearDpadFocus()
-                self._preview_book = nil
-                self._tap_selected_fp = nil
-                self:_setExpanded(false)
-                if was_expanded then
-                    -- Leaving expanded mode shifts the shelf row count — full
-                    -- refresh.
-                    self:_rebuild()
-                    UIManager:setDirty(self, "ui")
-                else
-                    -- Only the hero + chips change; scope the refresh to that
-                    -- band rather than flashing the whole screen.
-                    self:_rebuildRefreshHeroAndChips()
-                    -- The rebuild above already dropped the highlight from
-                    -- the tree; what is left is getting that part of the
-                    -- SCREEN refreshed, since the band above covers only the
-                    -- hero and the chips.
-                    --
-                    -- Unconditional. This used to run only when the previewed
-                    -- book was not the one being read, on the reasoning that
-                    -- there would be nothing highlighted otherwise -- but the
-                    -- shelf highlights whatever is previewed, that book
-                    -- included. On a spine shelf the highlight is a LIFT, so
-                    -- the book stayed standing out of the row until something
-                    -- else refreshed it (device report: "a lifted book is not
-                    -- always dropped when the currently reading button is
-                    -- tapped").
-                    if prior_rect then self:_dirtyDroppedBook(prior_rect) end
                 end
                 return
             end
@@ -8222,42 +8140,6 @@ function BookshelfWidget:_previewBook(book, tap_t)
             self:_swapHeroInPlace()
             self:_repaintSelectionHighlight(
                 prior_preview_fp, self._preview_book.filepath)
-            local bar = self._chip_bar
-            if bar then
-                -- No chip strip mounted = nothing visible flips; skip.
-                -- Mirrors the current_in_hero predicate at bar build:
-                -- micro/expanded exited earlier, preview is set, so the
-                -- chip is selected exactly when preview == lastfile.
-                local sel = (lastfile_fp
-                             and self._preview_book.filepath == lastfile_fp)
-                            and true or false
-                local restyled = bar.setCurrentSelected
-                                 and bar:setCurrentSelected(sel)
-                if restyled then
-                    local band = self:_chipStripFlashBand()
-                    if band then
-                        UIManager:setDirty(self, function()
-                            return "ui", band, self.dithered
-                        end)
-                    else
-                        UIManager:setDirty(self, "ui")
-                    end
-                elseif restyled == nil then
-                    -- Bar shape we can't restyle in place: defer the full
-                    -- restyle so the tap itself stays fast.
-                    local expected_fp = self._preview_book.filepath
-                    UIManager:tickAfterNext(function()
-                        if BookshelfWidget.live ~= self then return end
-                        -- A later tap moved the preview on: its own boundary
-                        -- handling (or fast path) owns the strip now.
-                        if not (self._preview_book
-                                and self._preview_book.filepath == expected_fp) then
-                            return
-                        end
-                        self:_rebuildRefreshChipStrip()
-                    end)
-                end
-            end
             logger.dbg(string.format(
                 "[bookshelf perf] _previewBook: branch=swap+chipinplace tap_gap=%.0fms TOTAL=%.0fms",
                 _perf_gap_ms, (_gettime() - _perf_t0) * 1000))
@@ -9717,48 +9599,6 @@ end
 -- band from the top down to the bottom of the chip strip, so the shelves and
 -- footer don't flash. Falls back to a full refresh if the chip strip's
 -- painted geometry isn't available (e.g. chips hidden).
--- _chipStripFlashBand() — the dirty band for a currently-reading chip
--- restyle: the chip's cell (bar-relative x from _chip_dimens) extended
--- upward past the up-pointer, which paints ABOVE the strip's frame
--- (overlap_offset -pointer_h) — a band clipped to the strip left the
--- triangle unrefreshed on e-ink and it never showed (device report).
--- Falls back to the whole strip when the cell rect isn't available
--- (breadcrumb mode tracks zones, not chip dimens).
-function BookshelfWidget:_chipStripFlashBand()
-    local bar  = self._chip_bar
-    local band = bar and bar.dimen and bar.dimen:copy()
-    if not band then return nil end
-    local cell = bar._chip_dimens and bar._chip_dimens["current"]
-    if cell and cell.w then
-        band.x = band.x + cell.x
-        band.w = cell.w + Screen:scaleBySize(3)
-    end
-    local lift = math.max(Screen:scaleBySize(5),
-                          math.floor((bar.height or band.h) * 0.25))
-                 + Screen:scaleBySize(2)
-    band.y = band.y - lift
-    band.h = band.h + lift + Screen:scaleBySize(4)
-    return band
-end
-
--- _rebuildRefreshChipStrip() — rebuild the tree but flash ONLY the
--- "currently reading" chip's cell. Fallback for strip restyles where the
--- bar can't re-render in place (ChipBar:setCurrentSelected returned nil)
--- but everything else on screen is already pixel-correct.
-function BookshelfWidget:_rebuildRefreshChipStrip()
-    -- Geometry comes from the OUTGOING bar; the current chip keeps its slot
-    -- across the rebuild (leftmost, fixed width), so old cell == new cell.
-    local band = self:_chipStripFlashBand()
-    self:_rebuild()
-    if band then
-        UIManager:setDirty(self, function()
-            return "ui", band, self.dithered
-        end)
-    else
-        UIManager:setDirty(self, "ui")
-    end
-end
-
 function BookshelfWidget:_rebuildRefreshHeroAndChips()
     local chip       = self._chip_bar
     local chip_dimen = chip and chip.dimen

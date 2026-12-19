@@ -1422,39 +1422,6 @@ function ChipBar:_gotoPage(p)
     if self.on_page_change then self.on_page_change() end
 end
 
--- setCurrentSelected(sel): flip the currently-reading action chip's fill
--- in place, rebuilding just this bar's row -- the
--- same in-place pattern _gotoPage uses. Lets the host restyle the strip
--- at a preview boundary without a full shelf rebuild, in the SAME cycle
--- as the hero swap (the deferred rebuild made the chip visibly lag the
--- hero). Does NOT paint or refresh; the caller owns that.
--- Returns true when the row was re-rendered, false when the state already
--- matched (nothing to paint), nil when this bar has no such chip or was
--- never rendered in a re-enterable mode (caller should fall back to a
--- full restyle).
-function ChipBar:setCurrentSelected(sel)
-    sel = sel and true or false
-    local target
-    for _, c in ipairs(self.chips or {}) do
-        if c.action and c.key == "current" then
-            target = c
-            break
-        end
-    end
-    if not target then return nil end
-    if (target.selected and true or false) == sel then return false end
-    target.selected = sel
-    if self.breadcrumb_path and #self.breadcrumb_path > 0 then
-        self:_initBreadcrumb()
-    elseif self._flex_indices then
-        self:_buildChipRow()
-    else
-        target.selected = not sel
-        return nil
-    end
-    return true
-end
-
 -- warmKeys(): nav (flex) chip keys worth pre-warming from where we are now --
 -- the current page plus the next one (forward-swipe bias). Single-page bars
 -- return every nav chip (same set the old all-chips warm used). Action chips
@@ -1495,12 +1462,7 @@ function ChipBar:_initBreadcrumb()
     -- crumb as plain text. When parents are truncated to fit the strip
     -- width, an ELLIPSIS pill (also chained) replaces the dropped run
     -- between the chip pill and the first visible parent.
-    --
-    -- The currently-reading icon (action chip key = "current") stays
-    -- visible across both modes — in drilldown the user otherwise has
-    -- to back out to top level before they can reach it (#55). Tap
-    -- routes to on_change("current") which clears the drill path AND
-    -- resets the hero to the lastfile.
+
     local face_text, face_text_bold = BFont:getFace("infofont", _scaled(16), { bold = true })
     local n         = #self.breadcrumb_path
     -- Everything in this band is this tall, and the band has no frame of its
@@ -1512,51 +1474,6 @@ function ChipBar:_initBreadcrumb()
     -- equal to the chips band's, so the button does not move between modes.
     local band_b = Size.border.thin
     local band_h = self.height + 2 * band_b
-
-    -- Pull the currently-reading chip from the chips list. Renders as
-    -- a fixed-width icon box matching the chips-mode action width so
-    -- the affordance has the same visual weight in both modes.
-    local current_chip
-    for _i, c in ipairs(self.chips or {}) do
-        if c.action and c.key == "current" then
-            current_chip = c
-            break
-        end
-    end
-    local current_widget, current_w
-    if current_chip then
-        current_w = math.floor(self.height * 1.6)
-        local glyph_face, glyph_bold = _iconFace(_scaled(18))
-        -- Action chips (currently reading / search / micro-modules) use the same
-        -- selected language as the chips, so they honour the same colour (#294).
-        local act_fill, act_ink
-        if current_chip.selected then
-            act_fill, act_ink = _activeChipColors()
-        end
-        local act_has = (type(act_fill) ~= "nil") -- see has_custom above (ffi __eq)
-        -- The same button the strip draws, from the same builder -- the two
-        -- have to be indistinguishable, and building them separately is what
-        -- let them drift apart before. Only the ground differs: here it is
-        -- the shelf, so an unfilled button still wants an opaque cell.
-        current_widget = _actionButton{
-            content = TextWidget:new{
-                text    = current_chip.nerd_glyph or "",
-                face    = glyph_face,
-                bold    = glyph_bold,
-                fgcolor = act_ink or Blitbuffer.COLOR_BLACK,
-            },
-            w       = current_w,
-            h       = band_h,
-            fill    = act_has and act_fill or Blitbuffer.COLOR_WHITE,
-            invert  = current_chip.selected and not act_has,
-            border  = act_has and Blitbuffer.COLOR_BLACK or _stripInk(),
-        }
-        -- a rounded key of its own, a little apart from the pills (rounded
-        -- in every theme, as home's other chips)
-        local Look = require("bos_look")
-        current_widget = Look.rounded(current_widget, Size.border.thin,
-            act_has and Blitbuffer.COLOR_BLACK or _stripInk(), Look.S(Look.ROUND))
-    end
 
     -- Arrow-left prefix is reserved for the explicit Back pill in search
     -- mode — the chevron separator between chained pills already implies
@@ -1641,16 +1558,6 @@ function ChipBar:_initBreadcrumb()
         local row    = band
         local zones  = {}
         local cursor = 0
-        if current_widget then
-            row[#row + 1] = current_widget
-            -- depth = -2 is the sentinel for "currently reading" action.
-            -- The TapStrip handler dispatches it via on_change("current")
-            -- so the same code path runs in both chip-bar modes.
-            zones[#zones + 1] = { x = cursor, w = current_w, depth = -2 }
-            cursor = cursor + current_w
-            row[#row + 1] = HorizontalSpan:new{ width = Space.padding.small }
-            cursor = cursor + Space.padding.small
-        end
         if has_back then
             row[#row + 1] = back_pill
             zones[#zones + 1] = { x = cursor, w = back_pill_w, depth = -1 }
@@ -1838,16 +1745,7 @@ function ChipBar:onTapStrip(_, ges)
     if self._breadcrumb_zones then
         for _i, zone in ipairs(self._breadcrumb_zones) do
             if x >= zone.x and x < zone.x + zone.w then
-                -- depth = -2 is the currently-reading action sentinel;
-                -- route through on_change so the chip behaves the same
-                -- way it does in chips mode (clear preview, restore
-                -- hero, pop drilldown). All other depths fall through
-                -- to on_breadcrumb as before.
-                if zone.depth == -2 then
-                    if self.on_change then self.on_change("current") end
-                else
-                    if self.on_breadcrumb then self.on_breadcrumb(zone.depth) end
-                end
+                if self.on_breadcrumb then self.on_breadcrumb(zone.depth) end
                 return true
             end
         end
