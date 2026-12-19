@@ -24,7 +24,8 @@ News (bos_news): the sources as chips (All, or one), what's new first, a dot
 for what you haven't opened. A tap opens it as a book (fetched and made the
 first time; started, not finished: a black "Resume" ribbon on the right,
 sticking out past the card; finished: grey, at the bottom); a swipe left on
-one hides it (gone, with its book); a hold hides it, pins it (📌: never deleted) or marks it read or not.
+one hides it (gone, with its book); a hold pins it (a thumbtack: never
+deleted) or unpins it.
 🗑: delete all the news now (pinned items stay), and auto-delete: never, or
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
@@ -181,6 +182,26 @@ local function glyph(bb, g, r, px, color)
     local sz = t:getSize()
     t:paintTo(bb, r.x + math.floor((r.w - sz.w) / 2), r.y + math.floor((r.h - sz.h) / 2))
     t:free()
+end
+
+-- A thumbtack, comic style (a pinned item): its head, body and flange in
+-- black with a white glint, a short needle, a hard grey shadow; centred on
+-- cx, from top.
+local function tack(bb, cx, top)
+    local function shape(dx, dy, ink)
+        local function bar(w, h, y, rad)
+            local x = cx - math.floor(w / 2) + dx
+            if rad then bb:paintRoundedRect(x, top + y + dy, w, h, ink, rad)
+            else bb:paintRect(x, top + y + dy, w, h, ink) end
+        end
+        bar(S(16), S(6), 0, S(3))
+        bar(S(9), S(10), S(5))
+        bar(S(19), S(5), S(14), S(2))
+        bar(S(2), S(8), S(19))
+    end
+    shape(S(3), S(3), Look.MID or Look.GRAY)
+    shape(0, 0, Look.INK)
+    bb:paintRect(cx - S(5), top + S(2), S(3), S(2), WHITE)
 end
 
 -- Your Hardcover picture, round, d across (kept decoded while it's the same).
@@ -529,7 +550,7 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut - rib_w, 2, tl,
                     done and Look.GRAY or nil)
                 if it.pinned then
-                    glyph(bb, "\u{F08D}", Geom:new{ x = nx - S(4), y = iy, w = gut, h = tl }, S(13))
+                    tack(bb, nx + math.floor(gut / 2) - S(6), iy + S(1))
                 elseif not it.read and not done then
                     local dd = S(10)
                     bb:paintRect(nx + S(2), iy + S(8), dd, dd, Look.INK)
@@ -548,18 +569,11 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     UIManager:close(p)
                     UIManager:nextTick(function() News.open(it) end)
                 end, function(p)
-                    UI.openList({
-                        { text = _("Hide (not interested)"), callback = function() StartMenu.hideItem(p, it, o) end },
-                        { text = it.pinned and _("Unpin (deleting can take it)") or _("Pin (never deleted)"), callback = function()
-                            News.pin(it, not it.pinned)
-                            p:refresh("ui")
-                        end },
-                        { text = it.read and _("Mark as not read") or _("Mark as read"), callback = function()
-                            it.read = not it.read or nil
-                            News.markRead(it, it.read)
-                            p:refresh("ui")
-                        end },
-                    }, rect)
+                    -- (held: pinned, or not)
+                    News.pin(it, not it.pinned)
+                    p:refresh("ui")
+                    UIManager:show(require("ui/widget/notification"):new{
+                        text = it.pinned and _("Pinned: kept when news is deleted") or _("Unpinned") })
                 end)
                 iy = iy + heights[i]
             end
