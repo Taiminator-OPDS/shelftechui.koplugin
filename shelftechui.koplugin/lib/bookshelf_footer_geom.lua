@@ -3,7 +3,7 @@ Single source of truth for the footer's layout primitives and the start-menu
 (hamburger) button's on-screen position, so the home-screen footer button and
 the in-reader launcher are pixel-identical and any change here moves both.
 
-The home-screen widget's _layoutPrimitives and _buildStartMenuIcon delegate
+The home-screen widget's _layoutPrimitives and its dock's news key read
 here; the reader launcher (bookshelf_reader_buttons) reads startMenuBarsRect /
 barMetrics. Everything is a pure function of screen size + settings.
 ]]

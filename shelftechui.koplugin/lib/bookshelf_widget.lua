@@ -129,10 +129,20 @@ local HERO_COVER_MAX_FRAC = 0.58
 -- there would change every existing user's row count. List mode has a fixed row
 -- height and cannot absorb anything, so its budget uses the real number.
 --
--- (The bar is always shown: it can't be hidden.)
+-- The foot is the dock (ShelfTechUI): a line saying where you are ("Swipe for
+-- more · 1 of 3"), and under it the tabs in a floating rounded frame with a
+-- hard shadow, the news button at its end. No page buttons: a swipe turns the
+-- page.
+local DOCK_HINT_H, DOCK_GAP, DOCK_FOOT, DOCK_SEP = 22, 6, 12, 10
+-- (the tabs' cells half again as tall as the old strip's, a dock to aim at)
+local function _dockChipH()
+    return math.floor(BandMetrics.cellHeight(BandMetrics.CHIP_KEY) * 1.5)
+end
+local function _dockH()
+    return _dockChipH() + 2 * Screen:scaleBySize(2)
+end
 local function _footerReserveH()
-    return Screen:scaleBySize(32) + 2 * Screen:scaleBySize(4)
-           + Screen:scaleBySize(12)
+    return Screen:scaleBySize(DOCK_HINT_H + DOCK_GAP + DOCK_FOOT) + _dockH() + Screen:scaleBySize(4)
 end
 
 -- _asCoverGrid(fn) — run fn() with the view mode pinned to covers, then drop
@@ -1204,29 +1214,29 @@ function BookshelfWidget:_rebuild()
         end
         active_chips[#active_chips + 1] = { key = tab.id, label = display }
     end
-    -- Wrapped, at the RIGHT edge, the size of the book key: there while the
-    -- year's Wrapped is ready (from 1 December to 9 January), or last
-    -- month's Recap (the 1st to the 10th), dark until you've opened it,
-    -- light after (bos_wrapped.ready).
+    -- Wrapped: its own key at the dock's right end, behind a line, as the
+    -- news key is at its left (_buildFooterRow): there while the year's
+    -- Wrapped is ready (from 1 December to 9 January), or last month's Recap
+    -- (the 1st to the 10th), dark until you've opened it, light after
+    -- (bos_wrapped.ready).
     local okW, wrapped_year, wrapped_seen = pcall(function() return require("bos_wrapped").ready() end)
-    if okW and wrapped_year then
-        active_chips[#active_chips + 1] = {
-            key        = "wrapped",
-            -- fa-gift (U+F06B); a Recap ("2026-11"): fa-calendar (U+F073)
-            nerd_glyph = type(wrapped_year) == "string" and "\xEF\x81\xB3" or "\xEF\x81\xAB",
-            action     = true,
-            selected   = not wrapped_seen,
-            wrapped_year = wrapped_year,
-        }
-    end
+    self._dock_wrapped = (okW and wrapped_year) and {
+        year = wrapped_year, seen = wrapped_seen,
+        -- fa-gift (U+F06B); a Recap ("2026-11"): fa-calendar (U+F073)
+        glyph = type(wrapped_year) == "string" and "\xEF\x81\xB3" or "\xEF\x81\xAB",
+    } or nil
     -- Hide the strip when 0 or 1 chips are enabled (a single full-width
     -- chip is just a non-interactive label) AND no drill-down is active
     -- (the breadcrumb still needs the strip's slot for back-navigation).
     -- Inside a sub-shelf the strip is a breadcrumb back up the chain, so it
     -- stays whatever the chip count (see _shelfChain).
     local shelf_chain = self:_shelfChain()
-    local hide_chip_bar = (#active_chips <= 1) and (#self._drilldown_path == 0)
+    -- (the tabs are in the dock at the foot, ShelfTechUI: nothing of theirs
+    -- above the shelves; the dock leaves them out on the same terms the
+    -- strip once hid)
+    local dock_hidden = (#active_chips <= 1) and (#self._drilldown_path == 0)
                           and #shelf_chain == 0
+    local hide_chip_bar = true
     -- Defensive: the user can disable every tab via the editor.
     -- Fall back to all defaults so the shelves still have a data source
     -- even when the strip is hidden.
@@ -1290,6 +1300,7 @@ function BookshelfWidget:_rebuild()
         self._dpad_chip_keys[#self._dpad_chip_keys + 1] = c.key
     end
     self._chip_bar_hidden = hide_chip_bar
+    self._dock_hidden = dock_hidden
 
     -- The shelf row + chip strip + pagination footer all stay at fixed
     -- positions across the expand/collapse toggle. The HERO is the only
@@ -1619,13 +1630,14 @@ function BookshelfWidget:_rebuild()
         #active_chips, tostring(hide_chip_bar),
         tostring(breadcrumb_path and #breadcrumb_path or nil),
         #self._drilldown_path))
-    local chips = not hide_chip_bar and ChipBar:new{
+    local chips = not dock_hidden and ChipBar:new{
         chips             = active_chips,
         active            = root_chip or self.chip,
         selected_key      = root_chip or self.chip,   -- seeds the chip page (infinite-chips)
         focused_key       = self._chip_cursor_key,
-        width             = content_w,
-        height            = chip_h,
+        width             = self:_dockChipsW(content_w),
+        bare              = true,   -- (the dock's frame is its outline)
+        height            = _dockChipH(),
         breadcrumb_path   = breadcrumb_path,
         chip_pill_label   = chip_pill_label,
         chip_pill_glyph   = chip_pill_glyph,
@@ -1651,11 +1663,6 @@ function BookshelfWidget:_rebuild()
             -- search THAT. _opdsEffectiveTab is the same "is this view a
             -- feed" test every other OPDS path uses, so the two searches
             -- can never both apply. Every non-OPDS view is unchanged.
-            if key == "wrapped" then
-                local okY, year = pcall(function() return require("bos_wrapped").ready() end)
-                if okY and year then require("bos_wrapped").open(year) end
-                return
-            end
             if key == "search" then
                 local opds_tab = self:_opdsEffectiveTab()
                 if opds_tab then
@@ -1778,11 +1785,7 @@ function BookshelfWidget:_rebuild()
             -- so editing a tab always leaves you on that tab (request). The
             -- editor then opens over the now-selected shelf.
             if key ~= self.chip then self:_selectChip(key) end
-            local Editor = require("lib/bookshelf_chip_editor")
-            Editor:editTab(key, {
-                on_change = function(info) self:_afterChipEdit(info) end,
-                bw        = self,
-            })
+            self:_dockTabMenu(key)
         end,
     }
     -- Stash the strip so swipe-cycling (_setActiveChip) can ask it to
@@ -1981,7 +1984,7 @@ function BookshelfWidget:_rebuild()
                     -- "the shelf" reads as the shelf AREA, which is not
                     -- what takes the long press: the shelf's own name in the
                     -- menu above is.
-                    _("No books in %s yet \xC2\xB7 Long-press it in the shelf menu above to edit its source or filter"),
+                    _("No books in %s yet \xC2\xB7 Long-press it in the tabs below to edit its source or filter"),
                     _tab and _tab.label or self.chip)
             else
                 placeholder_text = string.format(_("No books in %s yet"), self:_chipLabel())
@@ -2000,7 +2003,7 @@ function BookshelfWidget:_rebuild()
                     label)
             else
                 placeholder_text = string.format(
-                    _("Nothing in %s yet \xC2\xB7 Long-press it in the shelf menu above to edit its filter"),
+                    _("Nothing in %s yet \xC2\xB7 Long-press it in the tabs below to edit its filter"),
                     label)
             end
         end
@@ -2259,14 +2262,28 @@ function BookshelfWidget:_rebuild()
         local s = GridMargins.split{
             pad = row_gap, top_base = top_base, n_rows = n_shelves,
             top_bleed = 0,
-            foot_offset = math.floor((label_h - Screen:scaleBySize(32)) / 2),
+            -- (the dock fills its band: no row reaches into it)
+            foot_offset = 0,
             extra = self.height - base_sum, spread = self._expanded,
             last_min = 0,
         }
         grid_top_extra, grid_between, grid_last = s.top - top_base, s.between, s.last
     end
-    inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
-        width = hero_chip_pad + (hide_chip_bar and (list_top_extra + grid_top_extra) or 0) }
+    -- (where the tabs were: a line between the top panel and the shelves,
+    -- in the middle of the gap the panel leaves, when there's a panel)
+    do
+        local gap_h = hero_chip_pad + (hide_chip_bar and (list_top_extra + grid_top_extra) or 0)
+        local Widget = require("ui/widget/widget")
+        local rule_y = math.floor(math.min(hero_chip_pad, gap_h) / 2)
+        local ink = self:_chromeInk()
+        local show_rule = hero_h > 0
+        local Rule = Widget:extend{}
+        function Rule:getSize() return Geom:new{ w = content_w, h = gap_h } end
+        function Rule:paintTo(bb, x, y)
+            if show_rule then bb:paintRect(x, y + rule_y, content_w, math.max(1, Screen:scaleBySize(1.5)), ink) end
+        end
+        inner_vgroup[#inner_vgroup + 1] = Rule:new{}
+    end
     if not hide_chip_bar then
         inner_vgroup[#inner_vgroup + 1] = chips
         inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
@@ -5690,313 +5707,6 @@ function BookshelfWidget:_pageBackPossible()
     return (self.page or 1) > 1
 end
 
--- _buildPaginationFooter — chevron nav (or series-back label when expanded).
--- Extracted so _swapShelvesInPlace can construct a fresh footer reflecting
--- the new page's button-enabled states.
--- _pageCounterText(first, last, total, open_ended, page, pages) -> the
--- footer's counter: "Page 3 of 9" ("9+" for an OPDS feed walked only so far).
--- page/pages override the live values, which is what lets the width probe
--- measure the WIDEST text the slot may ever hold rather than today's.
-function BookshelfWidget:_pageCounterText(_first, _last, _total, open_ended, page, pages)
-    page = page or self.page or 1
-    pages = pages or self:_totalPages() or 1
-    if page > pages then page = pages end
-    return open_ended and T(_("Page %1 of %2+"), page, pages)
-                      or  T(_("Page %1 of %2"), page, pages)
-end
-
-function BookshelfWidget:_buildPaginationFooter(content_w, label_h, total_pages)
-    local Button         = require("ui/widget/button")
-    local HorizontalSpan = require("ui/widget/horizontalspan")
-    local VerticalSpan   = require("ui/widget/verticalspan")
-    local bw = self
-    local focused_btn = self._footer_cursor_btn   -- "prev", "next", or nil
-    -- The footer is always pagination chevrons + page label, regardless
-    -- of drill state. Earlier the footer doubled as a "← back to chips"
-    -- label inside an expanded series, but that hijacked the only
-    -- pagination affordance — series with >8 books couldn't be paged
-    -- through. Back-out now lives in the chip strip's breadcrumb mode
-    -- (tap the chip pill / a crumb), freeing this footer for chevrons
-    -- everywhere.
-    local chev_size    = Screen:scaleBySize(32)
-    local focus_border = Screen:scaleBySize(4)
-    -- Nav strip: 75% of content_w, centred. The outer 12.5% on each
-    -- side is left clear for gestures.koplugin's bottom-corner gesture
-    -- zones (night mode, brightness, etc.).
-    --
-    -- Within the strip, the 5 buttons take UNEQUAL slot widths so the
-    -- first/last double-chevrons sit visually closer to their prev/next
-    -- neighbours (the previous even 1/5 split spaced them at the strip
-    -- edges with a noticeable gap). Splits sum to 1.00:
-    --     first 12% | prev 24% | page 28% | next 24% | last 12%
-    -- The whole strip is still tap-live -- the 12% first/last slots
-    -- are wider than the chevron icon and accept taps across the slot.
-    local nav_strip_w = math.floor(content_w * 0.75)
-    local function slot(ratio) return math.floor(nav_strip_w * ratio) end
-    local SLOT_EDGE   = 0.18  -- first / last
-    local SLOT_STEP   = 0.18  -- prev  / next
-    local SLOT_PAGE   = 0.28  -- centre "Page N of M"
-    -- Bottom hit-zone extension. Each button's frame grows by this many
-    -- pixels downward (via padding_bottom). The outer CenterContainer
-    -- grows by the same amount so its centring math leaves the icons at
-    -- the same y as before -- only the tap-receptive area extends. The
-    -- extension reaches into what was previously outer_bot_PAD slack
-    -- below the footer, taking back wasted pixels without colliding
-    -- with anything below the screen edge.
-    local hit_extension = Screen:scaleBySize(12)
-    local function go_page(p)
-        -- "Go to page N" callback used by the Page X of Y dialog. Page is
-        -- a display concept; translate to a cursor snapped to that page's
-        -- aligned start in the current view size.
-        return function()
-            bw:_markOpdsNav()
-            local from_page = bw.page
-            local view = bw:_viewSize()
-            bw._cursor = math.max(1, (p - 1) * view + 1)
-            bw:_clampCursor()
-            bw:_syncPageFromCursor()
-            bw._wipe_dir = (p >= from_page) and 1 or -1
-            bw:_swapShelvesInPlace()
-            bw:_schedulePreload((p >= from_page) and 1 or -1)
-        end
-    end
-    local function step(direction)
-        -- Chevron callback. Advance cursor by view-size in the given
-        -- direction (+1 next, -1 prev). After a misaligned-cursor swipe-up,
-        -- this still steps cleanly by the current view's full size.
-        return function()
-            bw:_footerStep(direction)
-        end
-    end
-    -- Long-press ±10: skip 10 pages instead of 1. Clamped via go_page()
-    -- so we can't land outside [1, total_pages] regardless of how many
-    -- holds the user fires. Returns nil rather than a no-op callback
-    -- when the button is disabled so Button hides the long-press
-    -- affordance too.
-    local function skip(direction)
-        local target = self.page + direction * 10
-        if target < 1            then target = 1 end
-        if target > total_pages  then target = total_pages end
-        if target == self.page then return nil end
-        local go = go_page(target)
-        -- Asked on each hold, not when the footer is built, so the switch
-        -- takes effect without a rebuild.
-        return function() if Gestures.on("skip_ten") then go() end end
-    end
-    -- margin/bordersize swap: every button allocates the same outer footprint
-    -- (margin + bordersize = focus_border) so moving focus never shifts layout.
-    -- Focused: bordersize = focus_border (visible thick ring), margin = 0.
-    -- Unfocused: bordersize = 0 (invisible), margin = focus_border (slack space).
-    -- The keys' focus is the kit's ring round the button's icon or text
-    -- (_footerFocusRing, after the buttons are built), not a border at the
-    -- slot's edge: that was a heavy box the slot's width, down to the screen
-    -- edge (maintainer). The slack stays, so nothing moves.
-    local function bm(_k) return focus_border end
-    local function bs(_k) return 0 end
-    local function br(_k) return nil end
-    -- Cursor-based enable conditions. The display page (self.page) can
-    -- show the same value for several cursor positions when the cursor
-    -- is misaligned after a swipe-up. Gating chevron-enabled on cursor
-    -- directly means books before/after the visible window are always
-    -- reachable regardless of what the page indicator shows.
-    local view_size_now    = self:_viewSize()
-    local max_cursor_now   = self:_maxCursor()
-    local can_step_back    = self._cursor > 1
-    -- Open-ended OPDS feed: total_pages counts only the cached window, so it's
-    -- a lower bound. The label gains its "+", "last" goes dark (there is no
-    -- known last page to jump to), and forward stepping stays live at the end
-    -- of the window, since that step is what fetches the next feed page.
-    local open_ended       = self._opds_open_ended == true
-    -- The "can I go forward" test must NOT reuse _maxCursor's answer here.
-    -- _maxCursor withholds the open-ended headroom unless a navigation is
-    -- already in flight (deliberately -- it is also the clamp, and a clamp
-    -- must never bless a cursor with no fetch behind it), but the footer is
-    -- rebuilt on plenty of passive paths too -- the cover-landing rebuild, the
-    -- fetch tail, the file poll, relaunch, _swapFooterInPlace from the d-pad
-    -- focus sites. On every one of those the flag is nil, so the chevron would
-    -- render dead on the last cached page and the only forward affordance for
-    -- tap and d-pad users would be gone. The tap itself is safe: step(1) arms
-    -- before _advanceCursor, so the headroom is there when it is acted on.
-    local can_step_forward = self._cursor < max_cursor_now or open_ended
-    -- Spine pages hold a variable count: forward is live exactly while the
-    -- last book shown isn't the last book there is.
-    -- Remembered so a page turn can tell whether any chevron's enabled state
-    -- flipped (first/last page reached or left): only then does the footer
-    -- need refreshing beyond the page label (see _swapShelvesInPlace).
-    self._footer_nav_state = { back = can_step_back, fwd = can_step_forward }
-    -- Size the counter's slot from the WIDEST value it could ever show on
-    -- this shelf, never the current one -- that is what keeps the chevrons
-    -- still while you page. A fixed share meant the counter's width had
-    -- nothing to do with the counter, so a long range in a wide UI font at a
-    -- high DPI wrapped onto two lines while the chevrons sat in slots several
-    -- times wider than their icons. See lib/bookshelf_footer_slots.lua.
-    local slots
-    do
-        local FooterSlots = require("lib/bookshelf_footer_slots")
-        -- Either branch of the range logic below can supply the total; the
-        -- larger is the safe bound, and the open-ended form ("of 249+") is
-        -- the wider of the two texts.
-        local counter_total = tonumber(self._total_items) or 0
-        local probe = FooterSlots.probeNumber(counter_total)
-        local page_need = slot(SLOT_PAGE)
-        pcall(function()
-            local TextWidget = require("lib/bookshelf_colour_text")
-            local probe_tw = TextWidget:new{
-                -- Through the same builder as the counter itself, or the
-                -- slot gets sized for one format and painted with the other.
-                text = self:_pageCounterText(probe, probe, probe, true, probe, probe),
-                face = BFont:getFace(BFont.getUIFontFace() or "cfont", 15),
-            }
-            -- The button's own frame either side of the text.
-            page_need = probe_tw:getSize().w
-                        + 2 * (bm("page") + bs("page") + Screen:scaleBySize(6))
-            probe_tw:free()
-        end)
-        slots = FooterSlots.widths(nav_strip_w, page_need,
-                                   chev_size + Screen:scaleBySize(12))
-    end
-    local first = self:_themeButton(Button:new{
-        icon = "chevron.first", icon_width = chev_size, icon_height = chev_size,
-        width      = slots.edge,
-        callback   = go_page(1),
-        margin     = bm("first"), bordersize = bs("first"), radius = br("first"),
-        enabled    = can_step_back, show_parent = self,
-    })
-    local prev = self:_themeButton(Button:new{
-        icon = "chevron.left",  icon_width = chev_size, icon_height = chev_size,
-        width         = slots.step,
-        callback      = step(-1),
-        hold_callback = skip(-1),
-        margin        = bm("prev"), bordersize = bs("prev"), radius = br("prev"),
-        enabled       = can_step_back, show_parent = self,
-    })
-    -- Spine mode: pages hold a variable number of books, so "Page 3 of 27"
-    -- would be a fiction. The label reads as a position instead: which books
-    -- of how many are on the shelf right now.
-    -- The label is a RANGE in every mode now -- "9-16 of 247" -- because a
-    -- range is always true while a page number lies whenever the cursor is
-    -- misaligned (the swipe-up case _syncPageFromCursor papers over), and
-    -- because spine pages made page numbers meaningless anyway (user ruling:
-    -- unify). Pages survive INTERNALLY: the jump dialog and skip-10 still
-    -- steer by them; only the display changed.
-    local range_first, range_last, range_total
-    range_first = self._cursor or 1
-    range_total = self._total_items or 0
-    range_last  = math.min(range_first + view_size_now - 1, range_total)
-    if range_last < range_first then range_last = range_first end
-    local page_text = self:_themeButton(Button:new{
-        text = self:_pageCounterText(range_first, range_last, range_total, open_ended),
-        -- Adopt the Bookshelf UI font (a FontList-resolvable face), like the
-        -- rest of the chrome; falls back to cfont in follow mode. Button
-        -- resolves text_font_face via Font:getFace, and the UI-font setting
-        -- stores a resolvable face, so the name can be passed straight in.
-        text_font_face = BFont.getUIFontFace() or "cfont",
-        text_font_size = 15,
-        width         = slots.page,
-        callback      = function()
-            if Gestures.on("page_jump") then bw:_openPageJump() end
-        end,
-        -- Long-press: flip covers <-> list. The only footer button that
-        -- reached this file without a hold -- prev/next already spend theirs
-        -- on skip-ten-pages.
-        hold_callback = function()
-            if Gestures.on("style_cycle") then bw:_flipViewMode() end
-        end,
-        margin        = bm("page"), bordersize = bs("page"), radius = br("page"),
-        show_parent = self,
-    })
-    self._page_text_button = page_text
-    local next_btn = self:_themeButton(Button:new{
-        icon = "chevron.right", icon_width = chev_size, icon_height = chev_size,
-        width         = slots.step,
-        callback      = step(1),
-        hold_callback = skip(1),
-        margin        = bm("next"), bordersize = bs("next"), radius = br("next"),
-        enabled       = can_step_forward, show_parent = self,
-    })
-    -- On an open-ended feed "last page" is a QUESTION, not a jump: we do not
-    -- know where the feed ends, and the only way to find out is to walk it.
-    -- The button used to go dark here, which is honest about the jump and
-    -- unhelpful about the question - "how big is this category?" had no answer
-    -- available anywhere in the UI. It now runs the walk, which is bounded
-    -- only by the feed itself and stoppable at any point, and lands on the
-    -- last page that has books either way.
-    local last = self:_themeButton(Button:new{
-        icon = "chevron.last", icon_width = chev_size, icon_height = chev_size,
-        width      = slots.edge,
-        callback   = open_ended and function() bw:_opdsWalkToEnd() end
-                                 or function()
-                                        -- A spine shelf's pages vary, so its last
-                                        -- page comes from the page map, built on
-                                        -- this tap: past the end clamps to the
-                                        -- last page. Asking for the count first
-                                        -- only READ the map, and before anything
-                                        -- had built it the tap jumped to the
-                                        -- estimate and stopped short (issue 463).
-                                        -- Live count at tap time: the map may
-                                        -- have arrived after this footer was built.
-                                        go_page(total_pages)()
-                                    end,
-        margin     = bm("last"), bordersize = bs("last"), radius = br("last"),
-        enabled    = can_step_forward, show_parent = self,
-    })
-    -- Extend each button's hit zone downward by hit_extension. Two
-    -- mutations are needed:
-    --
-    --   1. frame.padding_bottom: makes the rendered frame taller. The
-    --      FrameContainer re-derives its outer size from padding on
-    --      every paint, so this takes effect on first render.
-    --
-    --   2. b.dimen.h: Button captures dimen ONCE in init via
-    --      `self.dimen = self.frame:getSize()`, and the Tap/Hold/
-    --      HoldRelease GestureRanges all hold a reference to that
-    --      same Geom object. Without bumping dimen.h, the rendered
-    --      frame is taller than the gesture range -- hold gestures
-    --      in the lower extension fall through to the next listener
-    --      below us (e.g. SimpleUI's bottom-bar zone) instead of
-    --      firing hold_callback. Mutating dimen.h propagates to the
-    --      stored GestureRange.range via the shared reference.
-    for _i, b in ipairs({first, prev, page_text, next_btn, last}) do
-        if b.frame then
-            b.frame.padding_bottom = (b.frame.padding_bottom or 0) + hit_extension
-        end
-        if b.dimen then
-            b.dimen.h = b.dimen.h + hit_extension
-        end
-        -- No flash_ui tap highlight on the pagination row. KOReader
-        -- highlights an icon button by inverting whatever is behind it, and
-        -- these have no fill of their own over a wallpaper, so the flash was
-        -- a negative patch of the picture rather than the button -- and on a
-        -- Kindle its separate refresh is often cut short by the page turn
-        -- landing straight after it. The page turn is the feedback. Only the
-        -- two paint hooks go: the tap itself, the callback and KOReader's
-        -- repaint after it are untouched.
-        b._doFeedbackHighlight = function() end
-        b._undoFeedbackHighlight = function() end
-    end
-    -- The focused one's ring, round its icon or label (not the slot).
-    for key, b in pairs({ first = first, prev = prev, page = page_text, next = next_btn, last = last }) do
-        if focused_btn == key then
-            BookshelfWidget._footerFocusRing(b, function() return b.label_widget and b.label_widget:getSize() end,
-                hit_extension, self:_chromeInk())
-        end
-    end
-    -- Pad the row to its ORIGINAL top offset (default_pad) so the icons
-    -- stay at the same y they had before the hit-extension was added.
-    -- Without this, CenterContainer's ignore_if_over="height" pins the
-    -- (now-taller) row to the CC's top edge, shifting icons up by
-    -- default_pad. The VerticalSpan re-introduces that pad above the row.
-    -- Returns the chev HorizontalGroup directly. The caller
-    -- (_buildFooterRow) wraps it in a CenterContainer sized to the
-    -- full footer height for vertical centering — same way the X and
-    -- bucket icons are centered. No leading VerticalSpan or wrapping
-    -- CenterContainer here; all positioning lives in one place.
-    return HorizontalGroup:new{
-        align = "center",
-        first, prev, page_text, next_btn, last,
-    }
-end
-
 -- ─── Selection overlay ────────────────────────────────────────────────────────
 
 -- Bottom hit-zone extension baked into every footer button's frame
@@ -6004,14 +5714,6 @@ end
 -- overlay a footer button's region (e.g. the start menu's close glyph
 -- over the hamburger) can subtract the same amount.
 BookshelfWidget.FOOTER_HIT_EXTENSION = Screen:scaleBySize(12)
-
--- Stroke thickness of the custom-painted footer art (the hamburger bars,
--- and the start menu's close X painted over them). Exposed as a class
--- constant so the start menu can paint its X at EXACTLY the same weight —
--- a glyph X always read heavier than the painted bars. Formula matches
--- _buildStartMenuIcon's bar_t: art square scaled at 32, bars at ~art/14.
-BookshelfWidget.FOOTER_STROKE_W =
-    math.max(1, math.floor(Screen:scaleBySize(32) / 14))
 
 -- _wrapAsFooterButton(content_widget, frame_width, focused, on_tap)
 -- Wraps an arbitrary content widget in the same FrameContainer
@@ -6174,47 +5876,6 @@ function BookshelfWidget:_buildBucketIcon(focused, frame_width)
     end)
 end
 
--- _buildStartMenuIcon(focused, frame_width) — Footer start button (a painted
--- newspaper: the start menu is the news page); opens it. Hidden in multi-select (the close-X takes the slot).
--- Custom-painted rather than a glyph: the
--- fallback face that renders U+2630 has a font box far taller than the
--- art size (odd ascent/descent), which both inflated the button frame
--- (so it reached up under the start-menu panel) and left the bar ink
--- sitting below the chevrons' vertical midline. Painting the bars
--- directly (same precedent as _buildBucketIcon) keeps the geometry
--- deterministic: the box is exactly art_size tall, bars centered.
-function BookshelfWidget:_buildStartMenuIcon(focused, frame_width)
-    local art_size = Screen:scaleBySize(32)
-    frame_width    = frame_width or art_size
-    local bar_w    = art_size
-    -- Thin black bars: solid horizontal rects read heavier than the
-    -- chevrons' anti-aliased diagonal arms at equal pixel width, so the
-    -- bars run thinner (art_size/14 vs the arms' ~1/12) to land at the
-    -- same VISUAL stroke weight. Single source: FOOTER_STROKE_W (the
-    -- start menu's close X consumes the same constant).
-    local bar_t    = BookshelfWidget.FOOTER_STROKE_W
-    local span     = math.floor(art_size * 0.62)
-    local gap      = math.max(1, math.floor((span - 3 * bar_t) / 2))
-    span = 3 * bar_t + 2 * gap
-    local Widget = require("ui/widget/widget")
-    local BarsWidget = Widget:extend{}
-    function BarsWidget:getSize() return Geom:new{ w = bar_w, h = art_size } end
-    local bars_ink = self:_chromeInk()
-    function BarsWidget:paintTo(bb, x, y)
-        local top = y + math.floor((art_size - span) / 2)
-        -- (a newspaper: the start menu is the news page; solid while open)
-        local RB = require("lib/bookshelf_reader_buttons")
-        RB.paintBars(bb, x, top, bar_w, bar_t, gap, bars_ink, RB.drawerOpen())
-    end
-    local bw_ref = self
-    local btn = self:_wrapAsFooterButton(BarsWidget:new{}, frame_width, focused, function()
-        bw_ref:_openStartMenu()
-        return true
-    end)
-    self._burger_dimen = btn.dimen
-    return btn
-end
-
 -- _buildExitIcon(focused) — Renders the close icon as the mdi-close nerd-
 -- font glyph (U+E855) via KOReader's bundled `symbols` font face. Earlier
 -- iterations rasterised the X pixel-by-pixel because paintLine isn't in
@@ -6263,78 +5924,217 @@ function BookshelfWidget:_startMenuPosition()
     return "left"
 end
 
+-- The dock's parts: its news cell (none when the start menu is off), and
+-- what's left for the tabs.
+function BookshelfWidget:_dockNewsW()
+    if self:_startMenuPosition() == "off" then return 0 end
+    return _dockH() - Screen:scaleBySize(4)
+end
+function BookshelfWidget:_dockChipsW(content_w)
+    local news = self:_dockNewsW()
+    local cell = _dockH() - Screen:scaleBySize(4)
+    local sep = Screen:scaleBySize(DOCK_SEP)
+    return content_w - 2 * Screen:scaleBySize(2) - (news > 0 and news + sep or 0)
+        - (self._dock_wrapped and cell + sep or 0)
+end
+
+-- _dockTabMenu(key) -- a hold on a tab in the dock: add a tab after it, put
+-- the tabs in order, edit it (its name, an icon, the rest), or remove it.
+function BookshelfWidget:_dockTabMenu(key)
+    local TabModel = require("lib/bookshelf_tab_model")
+    local Editor   = require("lib/bookshelf_chip_editor")
+    local tab = TabModel.getById(key)
+    if not tab then return end
+    local name = (tab.label or ""):gsub("%[icon=[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then name = _("this tab") end
+    local edited = function(info) self:_afterChipEdit(info) end
+    local items = {
+        { text = "+  " .. _("Add a tab\u{2026}"), callback = function()
+            local tabs = TabModel.load()
+            local new_tab = TabModel.newTab(tabs, _("New shelf"))
+            TabModel.insertAfter(tabs, key, new_tab)
+            TabModel.save(tabs)
+            self:_selectChip(new_tab.id)
+            Editor:editTab(new_tab.id, { bw = self, pick_source_first = true, on_change = edited,
+                on_discard = function()
+                    if TabModel.getById(key) then self:_selectChip(key) else self:_afterChipEdit() end
+                end })
+        end },
+        { text = _("Rearrange tabs\u{2026}"), callback = function()
+            Editor:_openShelfOrder(key, function() self:_afterChipEdit({}) end)
+        end },
+        { text = T(_("Edit \u{201C}%1\u{201D}\u{2026}"), name), callback = function()
+            Editor:editTab(key, { on_change = edited, bw = self })
+        end },
+        { text = T(_("Remove \u{201C}%1\u{201D}"), name), callback = function()
+            UIManager:show(require("ui/widget/confirmbox"):new{
+                text = #TabModel.childrenOf(key) > 0
+                    and _("Remove this tab and the shelves inside it? This cannot be undone.")
+                    or _("Remove this tab? This cannot be undone."),
+                ok_text = _("Remove"),
+                ok_callback = function()
+                    local tabs = TabModel.load()
+                    TabModel.removeTree(tabs, key)
+                    TabModel.save(tabs)
+                    self:_afterChipEdit()
+                end,
+            })
+        end },
+    }
+    -- (over the tab held, in the dock)
+    local d = self._chip_bar and self._chip_bar._chip_dimens and self._chip_bar._chip_dimens[key]
+    local dock = self._dock_rect
+    local anchor = dock and Geom:new{ x = dock.x + (self._dock_chips_x0 or 0) + (d and d.x or 0), y = dock.y,
+        w = d and d.w or dock.w, h = dock.h } or nil
+    require("bos_ui").openList(items, anchor)
+end
+
 -- _buildFooterRow(content_w, total_pages, footer_h) — the screen-anchored
--- footer row. Composes the pagination chev nav (centered) with the
--- selection-mode close-X (left-aligned) and bucket (right-aligned). All
--- three live in a single OverlapGroup of `footer_h` height; the caller
--- anchors this row at the screen bottom via a BottomContainer.
---
--- The X and bucket each get a hitbox the same size as a chev button —
--- specifically the full footer height tall and the full side-strip
--- wide (the gap between the chev row and the screen edge). This makes
--- the bottom-left and bottom-right "feel" tappable everywhere.
+-- foot: "Swipe for more · 1 of 3" (a tap: go to a page), and under it the
+-- dock, the tabs (the chip strip, self._chip_bar) in a rounded frame with a
+-- hard shadow and the news button at its end (Settings: start menu left,
+-- right or off). While selecting: the close-X and the bucket in the corners
+-- instead, the line between them.
 function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     local OverlapGroup    = require("ui/widget/overlapgroup")
     local CenterContainer = require("ui/widget/container/centercontainer")
     local LeftContainer   = require("ui/widget/container/leftcontainer")
     local RightContainer  = require("ui/widget/container/rightcontainer")
-    local chev_row  = self:_buildPaginationFooter(content_w, footer_h, total_pages)
-    -- Wrap chev_row in a CenterContainer of footer_h height so the row
-    -- centers vertically — same treatment the X and bucket get below.
-    local centered_chev = CenterContainer:new{
-        dimen = Geom:new{ w = content_w, h = footer_h },
-        chev_row,
-    }
+    local FrameContainer  = require("ui/widget/container/framecontainer")
+    local VerticalSpan    = require("ui/widget/verticalspan")
+    local Widget          = require("ui/widget/widget")
+    local Look            = require("bos_look")
+    local function px(v) return Screen:scaleBySize(v) end
+    local hint_h, dock_h, sh = px(DOCK_HINT_H), _dockH(), px(4)
+    local ink, paper = self:_chromeInk(), self:_pageGroundColor()
     local row = OverlapGroup:new{
         dimen = Geom:new{ w = self.width, h = footer_h },
         allow_mirroring = false,
-        CenterContainer:new{
-            dimen = Geom:new{ w = self.width, h = footer_h },
-            centered_chev,
-        },
     }
+    -- where you are, and how to go on
+    if (total_pages or 1) > 1 then
+        local page = math.min(self.page or 1, total_pages)
+        local tw = TextWidget:new{
+            text = T(_("Swipe for more \u{00B7} %1 of %2"), page, total_pages),
+            face = Font:getFace("cfont", 12), fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+        }
+        local hit = InputContainer:new{ dimen = Geom:new{ w = tw:getSize().w + px(40), h = hint_h },
+            CenterContainer:new{ dimen = Geom:new{ w = tw:getSize().w + px(40), h = hint_h }, tw } }
+        hit.ges_events = { TapHint = { GestureRange:new{ ges = "tap", range = function() return hit.dimen end } } }
+        local bw = self
+        function hit:onTapHint() bw:_openPageJump() return true end
+        row[#row + 1] = CenterContainer:new{ dimen = Geom:new{ w = self.width, h = hint_h }, hit }
+    end
+    local dock_top = hint_h + px(DOCK_GAP)
     if self._selection:isActive() then
-        -- Side-strip width = space between the chev nav strip (75% of
-        -- content_w, centered) and the screen edge. The chev nav strip
-        -- is centered within content_w which is centered within
-        -- self.width, so this resolves to (self.width - nav_strip_w)/2.
         local nav_strip_w  = math.floor(content_w * 0.75)
         local side_strip_w = math.floor((self.width - nav_strip_w) / 2)
         local in_overlay     = (self._focus_zone == "selection_overlay")
         local focused_slot   = in_overlay and (self._sel_overlay_slot or "bucket")
-        local exit_focused   = focused_slot == "exit_x"
-        local bucket_focused = focused_slot == "bucket"
-        local exit_icon   = self:_buildExitIcon(exit_focused, side_strip_w, footer_h)
-        local bucket_icon = self:_buildBucketIcon(bucket_focused, side_strip_w, footer_h)
-        row[#row + 1] = LeftContainer:new{
-            dimen = Geom:new{ w = self.width, h = footer_h },
-            exit_icon,
-        }
-        row[#row + 1] = RightContainer:new{
-            dimen = Geom:new{ w = self.width, h = footer_h },
-            bucket_icon,
-        }
+        local exit_icon   = self:_buildExitIcon(focused_slot == "exit_x", side_strip_w, footer_h)
+        local bucket_icon = self:_buildBucketIcon(focused_slot == "bucket", side_strip_w, footer_h)
+        row[#row + 1] = LeftContainer:new{ dimen = Geom:new{ w = self.width, h = footer_h }, exit_icon }
+        row[#row + 1] = RightContainer:new{ dimen = Geom:new{ w = self.width, h = footer_h }, bucket_icon }
+        self._footer_h_last = footer_h
+        self._footer_row_widget = row
+        return row
+    end
+    -- the dock
+    local parts = HorizontalGroup:new{ align = "center" }
+    local menu_pos = self:_startMenuPosition()
+    local news
+    if menu_pos ~= "off" then
+        local nw = self:_dockNewsW()
+        local bw = self
+        -- (the newspaper sized to the dock: about two thirds of its height)
+        local FG = require("lib/bookshelf_footer_geom")
+        local m = FG.barMetrics(math.floor(100 * (dock_h - 2 * px(2)) * 0.62 / FG.barMetrics().art))
+        local News = Widget:extend{}
+        function News:getSize() return Geom:new{ w = nw, h = dock_h - 2 * px(2) } end
+        function News:paintTo(bb, x, y)
+            local RB = require("lib/bookshelf_reader_buttons")
+            local hh = dock_h - 2 * px(2)
+            RB.paintBars(bb, x + math.floor((nw - m.bar_w) / 2), y + math.floor((hh - m.span) / 2),
+                m.bar_w, m.bar_t, m.gap, ink, RB.drawerOpen())
+        end
+        news = InputContainer:new{ dimen = Geom:new{ w = nw, h = dock_h - 2 * px(2) }, News:new{} }
+        news.ges_events = { TapNews = { GestureRange:new{ ges = "tap", range = function() return news.dimen end } } }
+        function news:onTapNews() bw:_openStartMenu() return true end
+        self._burger_dimen = news.dimen
     else
-        local menu_pos = self:_startMenuPosition()
-        if menu_pos == "off" then
-            -- No hamburger this build: clear the stashed dimen so a
-            -- stale region from a previous build can't anchor the
-            -- start-menu close indicator (defensive; _openStartMenu
-            -- also no-ops when off).
-            self._burger_dimen = nil
-        else
-            local nav_strip_w  = math.floor(content_w * 0.75)
-            local side_strip_w = math.floor((self.width - nav_strip_w) / 2)
-            local burger_focused = (self._focus_zone == "footer")
-                and (self._footer_cursor_btn == "menu")
-            local burger = self:_buildStartMenuIcon(burger_focused, side_strip_w, footer_h)
-            local Container = menu_pos == "right" and RightContainer or LeftContainer
-            row[#row + 1] = Container:new{
-                dimen = Geom:new{ w = self.width, h = footer_h },
-                burger,
-            }
+        self._burger_dimen = nil
+    end
+    local Sep = Widget:extend{}
+    -- (bold, the full height: the keys at the ends aren't tabs, and the
+    -- thin lines between tabs stay theirs)
+    local sep_w = Screen:scaleBySize(DOCK_SEP)
+    function Sep:getSize() return Geom:new{ w = sep_w, h = dock_h - 2 * px(2) } end
+    -- (a black bar in a white band, so it stands out next to a black tab too)
+    function Sep:paintTo(bb, x, y)
+        local hh = dock_h - 2 * px(2)
+        bb:paintRect(x, y, sep_w, hh, paper)
+        bb:paintRect(x + px(3), y, sep_w - 2 * px(3), hh, ink)
+    end
+    -- Wrapped's key (dark until it's been opened)
+    local wrapped
+    local wr = self._dock_wrapped
+    if wr then
+        local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
+        local g = TextWidget:new{ text = wr.glyph, face = Font:getFace("symbols", 20),
+            fgcolor = wr.seen and ink or paper }
+        local Gift = Widget:extend{}
+        function Gift:getSize() return Geom:new{ w = cw, h = chh } end
+        function Gift:paintTo(bb, x, y)
+            if not wr.seen then
+                bb:paintRoundedRect(x + px(5), y + px(5), cw - 2 * px(5), chh - 2 * px(5), ink, Look.S(8))
+            end
+            local gs = g:getSize()
+            g:paintTo(bb, x + math.floor((cw - gs.w) / 2), y + math.floor((chh - gs.h) / 2))
+        end
+        wrapped = InputContainer:new{ dimen = Geom:new{ w = cw, h = chh }, Gift:new{} }
+        wrapped.ges_events = { TapGift = { GestureRange:new{ ges = "tap", range = function() return wrapped.dimen end } } }
+        function wrapped:onTapGift()
+            local okY, year = pcall(function() return require("bos_wrapped").ready() end)
+            if okY and year then require("bos_wrapped").open(year) end
+            return true
         end
     end
+    local chips = self._chip_bar
+    -- (in order, a line between each two: the news key, the tabs, Wrapped,
+    -- the news key when it's set to the right)
+    local seq = {}
+    if news and menu_pos ~= "right" then seq[#seq + 1] = news end
+    if chips then seq[#seq + 1] = chips end
+    if wrapped then seq[#seq + 1] = wrapped end
+    if news and menu_pos == "right" then seq[#seq + 1] = news end
+    for i, w in ipairs(seq) do
+        if i > 1 then parts[#parts + 1] = Sep:new{} end
+        parts[#parts + 1] = w
+    end
+    if #parts == 0 then
+        self._footer_h_last = footer_h
+        self._footer_row_widget = row
+        return row
+    end
+    local frame = Look.rounded(FrameContainer:new{
+        bordersize = px(2), color = ink, background = paper, margin = 0, padding = 0, parts,
+    }, px(2), ink, Look.S(Look.ROUND))
+    -- (a hard shadow under the frame; where it's drawn kept, for the hold
+    -- menu's place: the tabs start chips_x0 in)
+    local inner = frame.paintTo
+    local bw_ref = self
+    self._dock_chips_x0 = px(2) + ((news and menu_pos ~= "right") and (self:_dockNewsW() + px(DOCK_SEP)) or 0)
+    function frame:paintTo(bb, x, y)
+        local sz = self:getSize()
+        bw_ref._dock_rect = Geom:new{ x = x, y = y, w = sz.w, h = sz.h }
+        bb:paintRoundedRect(x + sh, y + sh, sz.w, sz.h, ink, Look.S(Look.ROUND))
+        inner(self, bb, x, y)
+    end
+    local dock = VerticalGroup:new{ align = "center",
+        VerticalSpan:new{ width = dock_top },
+        CenterContainer:new{ dimen = Geom:new{ w = self.width, h = frame:getSize().h + sh }, frame },
+    }
+    row[#row + 1] = dock
     self._footer_h_last = footer_h
     self._footer_row_widget = row
     return row

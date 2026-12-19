@@ -482,6 +482,7 @@ local ChipBar = InputContainer:extend{
     on_pill_hold      = nil,   -- function() — long-press the chip pill (breadcrumb mode)
     on_hold           = nil,   -- function(key) — chips mode long-press
     on_page_change    = nil,   -- function() — chip page changed (for pre-warm)
+    bare              = nil,   -- no outline of its own (home's dock frames it)
     show_parent       = nil,   -- window-level widget, used as setDirty target
 }
 
@@ -1345,13 +1346,16 @@ function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_
     -- (rounded in every theme, as home's other chips: the end cells fill
     -- to the edge)
     local Look = require("bos_look")
-    self[1] = Look.rounded(FrameContainer:new{
+    -- (bare, in home's dock: the dock's frame is the outline; the border's
+    -- room is kept, in the ground's colour, so every offset below holds)
+    local frame = FrameContainer:new{
         bordersize = Size.border.thin,
-        color      = _stripInk(),
+        color      = self.bare and (self.background or Blitbuffer.COLOR_WHITE) or _stripInk(),
         margin     = 0,
         padding    = 0,
         row,
-    }, Size.border.thin, _stripInk(), Look.S(Look.ROUND))
+    }
+    self[1] = self.bare and frame or Look.rounded(frame, Size.border.thin, _stripInk(), Look.S(Look.ROUND))
 end
 
 -- Navigate to a specific page. Rebuilds the chip row in place and marks
