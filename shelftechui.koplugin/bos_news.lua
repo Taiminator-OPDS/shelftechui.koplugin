@@ -17,7 +17,9 @@ State (koreader/settings/stui_news.lua): per source its items (newest first,
 Books go to <home>/News/<source>/ and are opened with KOReader's reader.
 
   M.sources()             the sources, presets first
-  M.items(id)             items of one source, or of every source on (nil)
+  M.items(id)             items of one source, or of every source on (nil);
+                          finished ones last, each with .state ("done",
+                          "reading": from its book's progress)
   M.unread()              how many items haven't been opened
   M.refresh(done, force)  checks the feeds in the background (not more than
                           every 30 minutes unless forced); done(changed)
@@ -81,15 +83,47 @@ end
 
 local function byId(id) for _i, s in ipairs(M.sources()) do if s.id == id then return s end end end
 
+-- How far an item's book has been read: "done" (marked finished, or read to
+-- the end), "reading" (opened, not finished), or nil. From the book's own
+-- settings, read again only when they've changed.
+local prog = {}
+local function progress(it)
+    if not it.file then return nil end
+    local DocSettings = require("docsettings")
+    local sidecar = DocSettings:findSidecarFile(it.file)
+    if not sidecar then return nil end
+    local t = require("libs/libkoreader-lfs").attributes(sidecar, "modification")
+    local c = prog[it.file]
+    if c and c.t == t then return c.state end
+    local ok, ds = pcall(DocSettings.open, DocSettings, it.file)
+    local state
+    if ok and ds then
+        local pf = ds:readSetting("percent_finished")
+        local st = (ds:readSetting("summary") or {}).status
+        if st == "complete" or (pf and pf >= 0.995) then state = "done"
+        elseif pf and pf > 0 then state = "reading" end
+    end
+    prog[it.file] = { t = t, state = state }
+    return state
+end
+
+--- Items, newest first; those finished at the bottom. Each has .state:
+--- "done", "reading" or nil.
 function M.items(id)
     local all = get("items") or {}
     local out = {}
     for _i, s in ipairs(M.sources()) do
         if s.on and (id == nil or id == s.id) then
-            for _j, it in ipairs(all[s.id] or {}) do it.src = s.id out[#out + 1] = it end
+            for _j, it in ipairs(all[s.id] or {}) do
+                it.src = s.id
+                it.state = progress(it)
+                out[#out + 1] = it
+            end
         end
     end
     table.sort(out, function(a, b)
+        local da, db = a.state == "done", b.state == "done"
+        if da ~= db then return db end
         if (a.date or "") ~= (b.date or "") then return (a.date or "") > (b.date or "") end
         return (a.seen or 0) > (b.seen or 0)
     end)

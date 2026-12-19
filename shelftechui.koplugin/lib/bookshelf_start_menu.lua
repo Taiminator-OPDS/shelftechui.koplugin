@@ -22,7 +22,8 @@ yours (as moved), A to Z, newest first, most opened, last opened
 (lib/bookshelf_plugin_scan).
 News (bos_news): the sources as chips (All, or one), what's new first, a dot
 for what you haven't opened. A tap opens it as a book (fetched and made the
-first time); a hold pins it (📌: never deleted) or marks it read or not.
+first time; started, not finished: a black "Resume" ribbon; finished: grey,
+at the bottom); a hold pins it (📌: never deleted) or marks it read or not.
 🗑: delete all the news now (pinned items stay), and auto-delete: never, or
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
@@ -501,10 +502,12 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             local last = (starts[o.npg + 1] or (#items + 1)) - 1
             for i = starts[o.npg] or 1, math.min(#items, last) do
                 local it = items[i]
-                local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut, 2, tl)
+                local done = it.state == "done"
+                local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut, 2, tl,
+                    done and Look.GRAY or nil)
                 if it.pinned then
                     glyph(bb, "\u{F08D}", Geom:new{ x = nx - S(4), y = iy, w = gut, h = tl }, S(13))
-                elseif not it.read then
+                elseif not it.read and not done then
                     local dd = S(10)
                     bb:paintRect(nx + S(2), iy + S(8), dd, dd, Look.INK)
                 end
@@ -513,7 +516,25 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 if it.cite and it.cite ~= "" then meta[#meta + 1] = it.cite end
                 if it.date then meta[#meta + 1] = it.date end
                 if it.subjects and it.subjects ~= "" then meta[#meta + 1] = it.subjects end
-                Look.label(bb, table.concat(meta, " \u{00B7} "), nx + gut, iy + th - S(2), nw - gut, S(24), 10,
+                -- (started, not finished: a black ribbon, "Resume", before the details)
+                local mx, my = nx + gut, iy + th - S(2)
+                if it.state == "reading" then
+                    local rt = _("Resume")
+                    local rh = S(20)
+                    local rw = Look.textWidth(rt, 8, true) + S(22)
+                    local ry = my + math.floor((S(24) - rh) / 2)
+                    bb:paintRect(mx, ry, rw, rh, Look.INK)
+                    -- (a ribbon's notched end)
+                    local nd = S(6)
+                    for yy = 0, rh - 1 do
+                        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
+                        if cut > 0 then bb:paintRect(mx + rw - cut, ry + yy, cut, 1, WHITE) end
+                    end
+                    Look.label(bb, rt, mx + S(6), ry, rw - S(6) - nd, rh, 8,
+                        { color = WHITE, keep_case = true, bold = true })
+                    mx = mx + rw + S(10)
+                end
+                Look.label(bb, table.concat(meta, " \u{00B7} "), mx, my, nw - (mx - nx), S(24), 10,
                     { color = Look.GRAY, keep_case = true, face = mface })
                 local rect = Geom:new{ x = nx, y = iy, w = nw, h = heights[i] - S(6) }
                 self:hit(rect, function(p)
