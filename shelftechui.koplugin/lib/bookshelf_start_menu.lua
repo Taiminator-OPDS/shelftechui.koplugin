@@ -22,8 +22,9 @@ yours (as moved), A to Z, newest first, most opened, last opened
 (lib/bookshelf_plugin_scan).
 News (bos_news): the sources as chips (All, or one), what's new first, a dot
 for what you haven't opened. A tap opens it as a book (fetched and made the
-first time; started, not finished: a black "Resume" ribbon; finished: grey,
-at the bottom); a hold pins it (📌: never deleted) or marks it read or not.
+first time; started, not finished: a black "Resume" ribbon on the right,
+sticking out past the card; finished: grey, at the bottom); a swipe left on
+one hides it (gone, with its book); a hold hides it, pins it (📌: never deleted) or marks it read or not.
 🗑: delete all the news now (pinned items stay), and auto-delete: never, or
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
@@ -499,11 +500,33 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     Look.serif(14, false, true), nx, iy0, nw, 3, S(22), Look.GRAY)
             end
             local iy = iy0
+            o.rows = {}
             local last = (starts[o.npg + 1] or (#items + 1)) - 1
             for i = starts[o.npg] or 1, math.min(#items, last) do
                 local it = items[i]
                 local done = it.state == "done"
-                local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut, 2, tl,
+                -- (started, not finished: a black "Resume" ribbon on the right,
+                -- sticking out past the card's edge, folded round behind it)
+                local rib_w = 0
+                if it.state == "reading" then
+                    local rt = _("Resume")
+                    local rh, nd, over = S(26), S(8), S(10)
+                    local edge = r.x + r.w
+                    rib_w = Look.textWidth(rt, 9, true) + S(30)
+                    local rx, ry = edge + over - rib_w, iy + math.floor((tl - rh) / 2)
+                    -- a hard shadow, the ribbon, its notched end, the fold
+                    bb:paintRect(rx + S(4), ry + S(4), edge - rx - S(4), rh, Look.MID or Look.GRAY)
+                    bb:paintRect(rx, ry, rib_w, rh, Look.INK)
+                    for yy = 0, rh - 1 do
+                        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
+                        if cut > 0 then bb:paintRect(rx, ry + yy, cut, 1, WHITE) end
+                    end
+                    for k = 0, over - 1 do bb:paintRect(edge, ry + rh + k, over - k, 1, Look.INK) end
+                    Look.label(bb, rt, rx + nd, ry, rib_w - nd - over, rh, 9,
+                        { color = WHITE, keep_case = true, bold = true, align = "center" })
+                    rib_w = rib_w - over - (edge - (nx + nw)) + S(10)
+                end
+                local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut - rib_w, 2, tl,
                     done and Look.GRAY or nil)
                 if it.pinned then
                     glyph(bb, "\u{F08D}", Geom:new{ x = nx - S(4), y = iy, w = gut, h = tl }, S(13))
@@ -516,32 +539,17 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 if it.cite and it.cite ~= "" then meta[#meta + 1] = it.cite end
                 if it.date then meta[#meta + 1] = it.date end
                 if it.subjects and it.subjects ~= "" then meta[#meta + 1] = it.subjects end
-                -- (started, not finished: a black ribbon, "Resume", before the details)
                 local mx, my = nx + gut, iy + th - S(2)
-                if it.state == "reading" then
-                    local rt = _("Resume")
-                    local rh = S(20)
-                    local rw = Look.textWidth(rt, 8, true) + S(22)
-                    local ry = my + math.floor((S(24) - rh) / 2)
-                    bb:paintRect(mx, ry, rw, rh, Look.INK)
-                    -- (a ribbon's notched end)
-                    local nd = S(6)
-                    for yy = 0, rh - 1 do
-                        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
-                        if cut > 0 then bb:paintRect(mx + rw - cut, ry + yy, cut, 1, WHITE) end
-                    end
-                    Look.label(bb, rt, mx + S(6), ry, rw - S(6) - nd, rh, 8,
-                        { color = WHITE, keep_case = true, bold = true })
-                    mx = mx + rw + S(10)
-                end
                 Look.label(bb, table.concat(meta, " \u{00B7} "), mx, my, nw - (mx - nx), S(24), 10,
                     { color = Look.GRAY, keep_case = true, face = mface })
                 local rect = Geom:new{ x = nx, y = iy, w = nw, h = heights[i] - S(6) }
+                o.rows[#o.rows + 1] = { rect = rect, it = it }
                 self:hit(rect, function(p)
                     UIManager:close(p)
                     UIManager:nextTick(function() News.open(it) end)
                 end, function(p)
                     UI.openList({
+                        { text = _("Hide (not interested)"), callback = function() StartMenu.hideItem(p, it, o) end },
                         { text = it.pinned and _("Unpin (deleting can take it)") or _("Pin (never deleted)"), callback = function()
                             News.pin(it, not it.pinned)
                             p:refresh("ui")
@@ -605,8 +613,17 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 for _i, m in ipairs(mover) do self:hit(m[1], m[2]) end
             end
         end,
-        on_swipe = function(self, dir)
-            -- (a page of news along; down, it goes)
+        on_swipe = function(self, dir, ges)
+            -- (left on an item: hidden; else a page of news along; down, it goes)
+            local at = ges and ges.pos
+            if dir == "west" and at then
+                for _i, row in ipairs(o.rows or {}) do
+                    local rr = row.rect
+                    if at.x >= rr.x and at.x < rr.x + rr.w and at.y >= rr.y and at.y < rr.y + rr.h then
+                        return StartMenu.hideItem(self, row.it, o)
+                    end
+                end
+            end
             if dir == "west" then o.npg = o.npg + 1 self:refresh("ui")
             elseif dir == "east" and o.npg > 1 then o.npg = o.npg - 1 self:refresh("ui")
             elseif dir == "south" then self:onClose() end
@@ -623,6 +640,14 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     if News.autoPurge() > 0 then page:refresh("ui") end
     News.refresh(function() if not page.closed then page:refresh("ui") end end)
     return page
+end
+
+--- An item hidden (swiped left, or held → Hide): gone with its book, and
+--- not brought back by its feed.
+function StartMenu.hideItem(page, it, o)
+    require("bos_news").hide(it)
+    page:refresh("ui")
+    UIManager:show(require("ui/widget/notification"):new{ text = T(_("Hidden: %1"), it.title or "") })
 end
 
 --- The trash: delete all the news now (pinned items stay), and auto-delete.

@@ -26,6 +26,7 @@ Books go to <home>/News/<source>/ and are opened with KOReader's reader.
   M.open(item, done)      makes the book if need be, then opens it
   M.addFeed(url, name), M.remove(id), M.toggle(id)
   M.pin(item, on)         a pinned item is never deleted
+  M.hide(item)            one item deleted (pinned or not), not to come back
   M.purge()               deletes every item but the pinned ones (and the
                           books made from them); a deleted item doesn't come
                           back while the feed still lists it ("gone")
@@ -566,6 +567,12 @@ local function drop(pick)
     put("items", all)
     put("gone", gone)
     return n
+end
+
+--- One item hidden for good, pinned or not: gone, with its book.
+function M.hide(item)
+    M.pin(item, false)
+    return drop(function(it) return it.link == item.link end)
 end
 
 --- Deletes every item but the pinned ones; how many went.
