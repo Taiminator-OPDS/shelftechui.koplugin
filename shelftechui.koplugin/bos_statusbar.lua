@@ -17,8 +17,12 @@ on a Kindle, in place of KOReader's own status bar (its footer):
     Author (Book)          12:53          Chapter   (author and book in turn)
     12 mins left in chapter                   43%
 
-A tap on the foot changes what its left side says (time left in the
-chapter, in the book, the page, nothing); a hold has the choices. The lines
+(A book with no chapters of its own, its contents one line or none: the
+author alone, no chapter.) The names shrink a little to fit their half of
+the line, then are cut short. A tap on the foot (its own touch zone, before
+page turns) changes what its left side says: time left in the chapter,
+pages left in it, time left in the book, pages left in it, the page,
+nothing; a hold has the choices. The lines
 sit in the page's top and bottom margins. Only in books that flow (EPUB and
 the like): a PDF or comic page is left clear. Off (Settings → Reading →
 Kindle status bars), or while the Bookends plugin is there: KOReader's own.
@@ -403,9 +407,9 @@ local Reader = {}
 Reader.__index = Reader
 StatusBar.Reader = Reader
 
-local READOUTS = { "chapter", "book", "page", "none" }
+local READOUTS = { "chapter", "chapter_pages", "book", "book_pages", "page", "none" }
 local INK = Blitbuffer.Color8(0x40)
-local function face() return Font:getFace("cfont", 13) end
+local function face(size) return Font:getFace("cfont", size or 13) end
 
 --- The height of a line's band: the text, with room above and below.
 local function band()
@@ -472,6 +476,12 @@ function Reader:readout(page, total)
     if which == "none" then return nil end
     if which == "page" then return T(_("Page %1 of %2"), page, total) end
     local doc, st = self.ui.document, self.ui.statistics
+    local function pages(n) return T(n == 1 and _("%1 page left") or _("%1 pages left"), n) end
+    if which == "book_pages" then return T(_("%1 in book"), pages(doc:getTotalPagesLeft(page))) end
+    if which == "chapter_pages" then
+        local left = self.ui.toc and self.ui.toc:getChapterPagesLeft(page, true) or doc:getTotalPagesLeft(page)
+        return T(_("%1 in chapter"), pages((left or 0) + 1))
+    end
     local avg = st and st.settings and st.settings.is_enabled and st.avg_time
     if not avg or avg ~= avg or avg <= 0 then return _("Learning reading speed") end
     if which == "book" then
@@ -487,8 +497,13 @@ function Reader:head(page)
     local title = props.display_title or props.title or ""
     local author = (props.authors or ""):gsub("\n.*", "")
     -- (the author on odd pages, the book on even ones, as a printed book does)
+    -- (no chapters of its own, its contents one line or none: the author alone)
+    local toc = self.ui.toc
+    local n = toc and toc.toc and #toc.toc or 0
+    if toc and toc.fillToc and n == 0 then pcall(toc.fillToc, toc) n = toc.toc and #toc.toc or 0 end
+    if n <= 1 then return author ~= "" and author or title, "" end
     local book = (page % 2 == 1 and author ~= "") and author or (title ~= "" and title or author)
-    return book, self.ui.toc and self.ui.toc:getTocTitleByPage(page) or ""
+    return book, toc:getTocTitleByPage(page) or ""
 end
 
 function Reader:paintTo(bb, x, y)
@@ -504,11 +519,24 @@ function Reader:paintTo(bb, x, y)
     local mr = math.max(S(16), Screen:scaleBySize(hm[2] or 15))
     local need, lh = band()
     local off = math.floor((need - lh) / 2)
-    local function put(text, side, top, maxw)
+    -- (a name too long for its room: a size or three smaller, then cut short)
+    local function put(text, side, top, maxw, fit)
         if not text or text == "" then return 0 end
-        local tw = TextWidget:new{ text = text, face = face(), fgcolor = INK, max_width = maxw, truncate_with_ellipsis = true }
+        local tw
+        for size = 13, fit and 10 or 13, -1 do
+            if tw then tw:free() end
+            tw = TextWidget:new{ text = text, face = face(size), fgcolor = INK }
+            if tw:getSize().w <= maxw then break end
+        end
+        if tw:getSize().w > maxw then
+            local size = fit and 10 or 13
+            tw:free()
+            tw = TextWidget:new{ text = text, face = face(size), fgcolor = INK, max_width = maxw, truncate_with_ellipsis = true }
+        end
         local sz = tw:getSize()
-        local ty = top and y + off or y + H - need + off
+        -- (smaller text: on the same line as the rest)
+        local yo = off + math.floor((lh - sz.h) / 2)
+        local ty = top and y + yo or y + H - need + yo
         local tx = side == "left" and x + ml or side == "right" and x + W - mr - sz.w or x + math.floor((W - sz.w) / 2)
         tw:paintTo(bb, tx, ty)
         tw:free()
@@ -522,8 +550,9 @@ function Reader:paintTo(bb, x, y)
     if Store.get("reader_status_head") ~= false then
         local book, chapter = self:head(page)
         local side = math.floor((room - cw) / 2) - S(20)
-        put(book, "left", true, side)
-        put(chapter, "right", true, side)
+        -- (no chapter, no clock: the name may have the whole line)
+        put(book, "left", true, chapter == "" and (clock and side or room) or side, true)
+        put(chapter, "right", true, side, true)
     end
     -- the foot: how far, and how much is left
     local pct = math.floor(100 * page / total)
@@ -545,7 +574,8 @@ end
 
 function Reader:menu(ges)
     local cur = Store.get("reader_status_readout") or "chapter"
-    local names = { chapter = _("Time left in chapter"), book = _("Time left in book"), page = _("Page"), none = _("Nothing") }
+    local names = { chapter = _("Time left in chapter"), chapter_pages = _("Pages left in chapter"),
+        book = _("Time left in book"), book_pages = _("Pages left in book"), page = _("Page"), none = _("Nothing") }
     local items = {}
     for _i, k in ipairs(READOUTS) do
         items[#items + 1] = { text = (k == cur and "\u{2713}  " or "     ") .. names[k], callback = function()
@@ -583,20 +613,29 @@ function Reader.install(ui)
     if not (ui and ui.document and ui.view and ui.rolling) or ui.view.view_modules.stui_status then return end
     local r = setmetatable({ ui = ui }, Reader)
     ui.view:registerViewModule("stui_status", r)
-    local footer = ui.view.footer
-    if footer and not footer._stui then
-        footer._stui = true
-        local tap, hold = footer.TapFooter, footer.onHoldFooter
-        footer.TapFooter = function(f, ges)
-            local mine = ui.view.view_modules.stui_status
-            if mine and Reader.enabled(ui) and not ui.view.flipping_visible then mine:cycle() return true end
-            return tap(f, ges)
+    -- (the foot's own touch zone, the band the line sits in: a tap there
+    -- changes what it says, before a page turn or KOReader's footer gets it)
+    if ui.registerTouchZones then
+        local function zone()
+            local h = math.max(band(), math.floor(Screen:getHeight() / 16)) / Screen:getHeight()
+            return { ratio_x = 0, ratio_y = 1 - h, ratio_w = 1, ratio_h = h }
         end
-        footer.onHoldFooter = function(f, ges)
-            local mine = ui.view.view_modules.stui_status
-            if mine and Reader.enabled(ui) then mine:menu(ges) return true end
-            return hold(f, ges)
-        end
+        ui:registerTouchZones({
+            { id = "stui_status_tap", ges = "tap", screen_zone = zone(),
+              handler = function(ges)
+                  local mine = ui.view.view_modules.stui_status
+                  if mine and Reader.enabled(ui) and not ui.view.flipping_visible then mine:cycle() return true end
+              end,
+              overrides = { "readerfooter_tap", "readerconfigmenu_ext_tap", "readerconfigmenu_tap", "tap_forward",
+                  "tap_backward", "tap_top_left_corner", "tap_top_right_corner", "tap_left_bottom_corner",
+                  "tap_right_bottom_corner" } },
+            { id = "stui_status_hold", ges = "hold", screen_zone = zone(),
+              handler = function(ges)
+                  local mine = ui.view.view_modules.stui_status
+                  if mine and Reader.enabled(ui) then mine:menu(ges) return true end
+              end,
+              overrides = { "readerfooter_hold", "readerhighlight_hold" } },
+        })
     end
     r:sync()
     r.ticking = true

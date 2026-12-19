@@ -656,12 +656,17 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     return page
 end
 
---- An item hidden (swiped left, or held → Hide): gone with its book, and
---- not brought back by its feed.
+--- An item hidden (swiped left): gone with its book, and not brought back
+--- by its feed. A pinned one stays.
 function StartMenu.hideItem(page, it, o)
+    if it.pinned then
+        UIManager:show(require("ui/widget/notification"):new{ text = _("Pinned: hold it to unpin it first") })
+        return true
+    end
     require("bos_news").hide(it)
     page:refresh("ui")
     UIManager:show(require("ui/widget/notification"):new{ text = T(_("Hidden: %1"), it.title or "") })
+    return true
 end
 
 --- The trash: delete all the news now (pinned items stay), and auto-delete.
