@@ -14,3 +14,7 @@ find dist -type d -empty -delete
 rm -f /mnt/user-data/outputs/shelftechui.zip
 (cd dist && zip -qr -9 /mnt/user-data/outputs/shelftechui.zip shelftechui.koplugin)
 ls -la /mnt/user-data/outputs/shelftechui.zip
+# the Kindle extras (beta): their own zip, beside the plugin's
+rm -f /mnt/user-data/outputs/shelftechui-kindle-extras.zip
+(cd kindle-extras && find stui_extras -name '._*' -delete && zip -qr -9 /mnt/user-data/outputs/shelftechui-kindle-extras.zip stui_extras README.md -x 'stui_extras/backup/*' 'stui_extras/screens/*' 'stui_extras/log.txt')
+ls -la /mnt/user-data/outputs/shelftechui-kindle-extras.zip

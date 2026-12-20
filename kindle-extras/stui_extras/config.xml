@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+	<information>
+		<name>ShelfTechUI extras</name>
+		<version>0.1.0-beta</version>
+		<author>ShelfTechUI</author>
+		<id>stui_extras</id>
+	</information>
+	<menus>
+		<menu type="json" dynamic="true">menu.json</menu>
+	</menus>
+</extension>

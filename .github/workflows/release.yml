@@ -38,6 +38,8 @@ jobs:
           python3 tools/build.py shelftechui.koplugin dist/shelftechui.koplugin
           find dist -type d -empty -delete
           (cd dist && zip -qr -9 ../shelftechui.koplugin.zip shelftechui.koplugin)
+          # the Kindle extras (beta), their own zip
+          (cd kindle-extras && zip -qr -9 ../shelftechui-kindle-extras.zip stui_extras README.md)
 
       - name: Release notes
         if: steps.ver.outputs.done != 'yes'
@@ -55,5 +57,5 @@ jobs:
           tag="${{ steps.ver.outputs.tag }}"
           pre=""
           case "$tag" in *-*) pre="--prerelease" ;; esac
-          gh release create "$tag" shelftechui.koplugin.zip --target "$GITHUB_SHA" \
+          gh release create "$tag" shelftechui.koplugin.zip shelftechui-kindle-extras.zip --target "$GITHUB_SHA" \
             --title "ShelfTechUI ${tag#v}" --notes-file notes.md $pre

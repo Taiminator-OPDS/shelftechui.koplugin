@@ -1,0 +1,183 @@
+{
+	"items": [
+		{
+			"name": "ShelfTechUI extras (beta)",
+			"priority": 0,
+			"items": [
+				{
+					"name": "Start KOReader at boot: On",
+					"priority": 1,
+					"action": "./bin/extras.sh",
+					"params": "boot_on",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Start KOReader at boot: Off",
+					"priority": 2,
+					"action": "./bin/extras.sh",
+					"params": "boot_off",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Boot screen: terminal",
+					"priority": 3,
+					"action": "./bin/extras.sh",
+					"params": "screen_free",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Boot screen: Amazon's",
+					"priority": 4,
+					"action": "./bin/extras.sh",
+					"params": "screen_amazon",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "USB screen: terminal",
+					"priority": 5,
+					"action": "./bin/extras.sh",
+					"params": "usb_free",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "USB screen: Amazon's",
+					"priority": 6,
+					"action": "./bin/extras.sh",
+					"params": "usb_amazon",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Power-off screen: graffiti",
+					"priority": 7,
+					"action": "./bin/extras.sh",
+					"params": "off_graffiti",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Power-off screen: Amazon's",
+					"priority": 8,
+					"action": "./bin/extras.sh",
+					"params": "off_amazon",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Block Amazon updates (no new firmware or fixes until you allow them)",
+					"priority": 9,
+					"action": "./bin/extras.sh",
+					"params": "ota_block",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				},
+				{
+					"name": "Allow Amazon updates",
+					"priority": 10,
+					"action": "./bin/extras.sh",
+					"params": "ota_allow",
+					"exitmenu": false,
+					"refresh": false,
+					"status": false
+				}
+			]
+		}
+	],
+	"settings": [
+		{
+			"name": "Start KOReader at boot",
+			"key": "boot",
+			"options": [
+				[
+					"on",
+					"On",
+					"boot_on"
+				],
+				[
+					"off",
+					"Off",
+					"boot_off"
+				]
+			]
+		},
+		{
+			"name": "Boot screen",
+			"key": "screen",
+			"options": [
+				[
+					"free",
+					"Terminal",
+					"screen_free"
+				],
+				[
+					"amazon",
+					"Amazon",
+					"screen_amazon"
+				]
+			]
+		},
+		{
+			"name": "USB screen",
+			"key": "usb",
+			"options": [
+				[
+					"free",
+					"Terminal",
+					"usb_free"
+				],
+				[
+					"amazon",
+					"Amazon",
+					"usb_amazon"
+				]
+			]
+		},
+		{
+			"name": "Power-off screen",
+			"key": "off",
+			"options": [
+				[
+					"graffiti",
+					"Graffiti",
+					"off_graffiti"
+				],
+				[
+					"amazon",
+					"Amazon",
+					"off_amazon"
+				]
+			]
+		},
+		{
+			"name": "Amazon updates",
+			"key": "ota",
+			"options": [
+				[
+					"allowed",
+					"Allowed",
+					"ota_allow"
+				],
+				[
+					"blocked",
+					"Blocked",
+					"ota_block"
+				]
+			]
+		}
+	],
+	"settings_action": "./bin/extras.sh"
+}
