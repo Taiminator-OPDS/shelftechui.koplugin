@@ -1067,12 +1067,6 @@ function Page.sections(plugin)
 
     local device = { id = "stui_device", name = _("Device"), icon = "appbar.settings", items = {} }
     fold(device, "setting", _("This device"))
-    table.insert(device.items, {
-        text = _("Quick keyboard"),
-        description = _("A key types at once, as a Kindle's own keyboard does: no waiting for the screen to show the key pressed and released, and the text you type drawn in the screen's fast mode (tidied up when you pause). KOReader's \"Flash keyboard\" still decides whether keys show being pressed."),
-        checked_func = function() return Store.get("quick_keyboard") ~= false end,
-        callback = function() Store.set("quick_keyboard", Store.get("quick_keyboard") == false) end,
-    })
     if require("bos_usbdrive").available() then
         table.insert(device.items, { heading = _("USB drive") })
         table.insert(device.items, {
@@ -1183,8 +1177,8 @@ function Page.sections(plugin)
     table.insert(dev.items, toggle("insights_look", _("Insights for reading progress"),
         _("KOReader's Reading progress (Reading statistics, and its gesture) opens Insights. Off: KOReader's own page.")))
     table.insert(dev.items, {
-        text = _("Kindle-style keyboard"),
-        description = _("White rounded keys for letters and numbers, grey ones for shift, backspace and return, on a light grey panel, as a Kindle's own keyboard. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
+        text = _("ShelfTechUI keyboard"),
+        description = _("A keyboard made for e-ink: a key shows pressed the moment your finger lands and types at once; white rounded keys for letters and numbers, grey ones for shift, backspace and return, as a Kindle's own. Every language and its accents (hold a key) as KOReader has them. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
         checked_func = function() return Store.get("keyboard_look") ~= "koreader" end,
         callback = function() Store.set("keyboard_look", Store.get("keyboard_look") ~= "koreader" and "koreader" or nil) end,
     })
