@@ -559,7 +559,65 @@ function M.writeEpub(path, meta, body, toc)
 <body>%s</body></html>]], title, body)
     epub:addFileFromMemory("OEBPS/text.html", html, now)
     epub:close()
-    return os.rename(tmp, path) and true or false
+    if not os.rename(tmp, path) then return false end
+    if meta.masthead then M.collect({ [path] = true }) end
+    return true
+end
+
+-- ------------------------------------------------------------------ collection
+
+-- Every news book is in the News collection; the News shelf shows it and the
+-- other shelves leave it out (M.seed).
+M.COLL = _("News")
+
+--- files ({ [path] = true }) put in the News collection (made if need be).
+function M.collect(files)
+    pcall(function()
+        local RC = require("readcollection")
+        if not RC.coll[M.COLL] then RC:addCollection(M.COLL) end
+        RC:addItemsMultiple(files, { [M.COLL] = true })
+        RC:write({ [M.COLL] = true })
+        -- (the shelves see it now, not after a library refresh)
+        local Repo = package.loaded["lib/bookshelf_book_repository"]
+        if type(Repo) == "table" then Repo.invalidateBookCache("news") end
+    end)
+end
+
+--- Once: the News collection (with the news books already here), a NEWS
+--- shelf after For you, and the other shelves leaving news out.
+function M.seed()
+    if Store().get("news_shelf_seeded") then return end
+    local files = {}
+    for _id, list in pairs(get("items") or {}) do
+        for _i, it in ipairs(list) do
+            if it.file and lfs.attributes(it.file, "mode") == "file" then files[it.file] = true end
+        end
+    end
+    M.collect(files)
+    local ok, err = pcall(function()
+        local TabModel = require("lib/bookshelf_tab_model")
+        local tabs, have = TabModel.load(), false
+        for _i, t in ipairs(tabs) do
+            if t.id == "stui_news" then have = true
+            else
+                t.filter = t.filter or {}
+                t.filter.collections_not = t.filter.collections_not or {}
+                t.filter.collections_not[M.COLL] = true
+            end
+        end
+        if not have then
+            local shelf = { id = "stui_news", label = _("News"), icon = "\u{EA94}",
+                source = { kind = "collection", id = M.COLL }, filter = {},
+                sort_priority = { { key = "date_added", reverse = true } }, view_mode = "covers", enabled = true }
+            local after
+            for _i, t in ipairs(tabs) do if t.id == "stui_foryou" then after = t.id end end
+            after = after or (tabs[#tabs] and tabs[#tabs].id)
+            if after then TabModel.insertAfter(tabs, after, shelf) else tabs[#tabs + 1] = shelf end
+        end
+        TabModel.save(tabs)
+    end)
+    if not ok then require("logger").warn("ShelfTechUI: News shelf not added:", err) end
+    Store().set("news_shelf_seeded", true)
 end
 
 -- HTML balanced for a book's XHTML (unclosed tags closed), else as it was.
@@ -684,8 +742,6 @@ function M.pin(item, on)
     put("items", all)
 end
 
--- deletes the items `drop(it)` picks, with their books; remembers them as
--- gone (60 days, so a feed still listing them doesn't bring them back)
 -- Items dropped (not pinned ones), with their books. remember: they're
 -- not brought back by their feed (hidden, or deleted for their age); Delete
 -- all leaves them free to come back while the feed still lists them.
@@ -700,6 +756,7 @@ local function drop(pick, remember)
                 if remember then gone[it.link] = now end
                 if it.file then
                     pcall(function() require("docsettings"):open(it.file):purge() end)
+                    pcall(function() require("readcollection"):removeItem(it.file) end)
                     os.remove(it.file)
                 end
             else
