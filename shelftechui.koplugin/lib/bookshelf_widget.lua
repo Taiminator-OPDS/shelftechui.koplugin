@@ -6076,8 +6076,15 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
         local focused_slot   = in_overlay and (self._sel_overlay_slot or "bucket")
         local exit_icon   = self:_buildExitIcon(focused_slot == "exit_x", side_strip_w, footer_h)
         local bucket_icon = self:_buildBucketIcon(focused_slot == "bucket", side_strip_w, footer_h)
-        row[#row + 1] = LeftContainer:new{ dimen = Geom:new{ w = self.width, h = footer_h }, exit_icon }
-        row[#row + 1] = RightContainer:new{ dimen = Geom:new{ w = self.width, h = footer_h }, bucket_icon }
+        -- (in the dock's band, under the trail or page line: in a folder the
+        -- close-X sat on the trail)
+        local VerticalGroup = require("ui/widget/verticalgroup")
+        local top = dock_top + px(6)
+        local band = Geom:new{ w = self.width, h = math.max(1, footer_h - top) }
+        row[#row + 1] = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = top },
+            LeftContainer:new{ dimen = band, exit_icon } }
+        row[#row + 1] = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = top },
+            RightContainer:new{ dimen = band:copy(), bucket_icon } }
         self._footer_h_last = footer_h
         self._footer_row_widget = row
         return row

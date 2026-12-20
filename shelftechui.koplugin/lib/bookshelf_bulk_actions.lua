@@ -574,6 +574,9 @@ function BulkActions.show(opts)
                 { type = "chips", items = {
                     { text = select_all_button.text, icon = "\xEE\xA0\xB8", -- checkbox-multiple-marked-outline
                       callback = select_all_button.callback },
+                    -- (on the first page: the one most often wanted)
+                    { text = _("Delete\xE2\x80\xA6"), icon = "\xEE\xA2\xBF", -- delete
+                      callback = delete_button.callback },
                 } },
             },
             blocks = {
@@ -607,7 +610,6 @@ function BulkActions.show(opts)
                 { type = "chips", items = {
                     { text = move_button.text, callback = move_button.callback },
                     { text = reset_button.text, callback = reset_button.callback },
-                    { text = _("Delete\xE2\x80\xA6"), callback = delete_button.callback },
                 } },
             },
         }

@@ -682,6 +682,20 @@ function M.homeCard(bw, book)
                 UIManager:nextTick(function() pcall(function() require("bos_hardcover_meta").run(fp) end) end)
             end }
         end
+        -- Delete, last: the book window's own (it asks first, and takes the
+        -- book's notes and history with it)
+        local del
+        pcall(function()
+            for _i, a in ipairs(bw:_buildBookEditTab(book, nil, 0, 0, "specs") or {}) do
+                if a.id == "delete" then del = a end
+            end
+        end)
+        if del then
+            list[#list + 1] = { text = _("Delete\u{2026}"), separator_before = true, callback = function()
+                if h then h:close() end
+                UIManager:nextTick(del.callback)
+            end }
+        end
         return list
     end
     local author = book.author or book.authors
