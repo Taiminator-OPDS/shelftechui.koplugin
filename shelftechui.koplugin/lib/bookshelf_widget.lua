@@ -141,6 +141,12 @@ end
 local function _dockH()
     return _dockChipH() + 2 * Screen:scaleBySize(2)
 end
+-- The divider band (ShelfTechUI): the slot the tab strip had above the
+-- shelves, now a line with pills on it (_buildDividerBand); every layout sum
+-- that counted the strip counts it.
+local function _dividerBandH()
+    return Screen:scaleBySize(20)
+end
 local function _footerReserveH()
     return Screen:scaleBySize(DOCK_HINT_H + DOCK_GAP + DOCK_FOOT) + _dockH() + Screen:scaleBySize(4)
 end
@@ -598,6 +604,21 @@ function BookshelfWidget:handleEvent(event)
                 if Park.isParked() then host = require("apps/reader/readerui").instance end
             end
             if host and GestureZones.tryUserFirst(event.args[1], host) then return true end
+        end
+
+        -- The divider's pills first: they reach past their band, over the
+        -- panel's gap and the covers' tops (_buildDividerBand).
+        do
+            local ev = event.args[1]
+            if ev and ev.pos and (ev.ges == "tap" or ev.ges == "hold") and self._divider_pills then
+                for _i, pill in ipairs(self._divider_pills) do
+                    local r = pill.rect
+                    if r and ev.pos.x >= r.x and ev.pos.x < r.x + r.w and ev.pos.y >= r.y and ev.pos.y < r.y + r.h then
+                        local fn = ev.ges == "tap" and pill.tap or pill.hold
+                        if fn then fn() return true end
+                    end
+                end
+            end
         end
 
         -- Children first: let our own widget tree (chevron buttons, chip
@@ -1149,7 +1170,7 @@ function BookshelfWidget:_rebuild()
     -- whoever touched it to keep the copy in sync with the chip strip's own.
     -- There are now two scale keys and three sites; a sync note would not have
     -- survived that.
-    local chip_h = BandMetrics.cellHeight(BandMetrics.CHIP_KEY)
+    local chip_h = _dividerBandH()   -- (the strip's slot: the divider band)
     -- Footer reservation. The footer row (chev nav, plus selection
     -- bucket+✕ when in select mode) is anchored to the SCREEN BOTTOM
     -- via a BottomContainer in the outer OverlapGroup — it is NOT
@@ -1208,9 +1229,9 @@ function BookshelfWidget:_rebuild()
     -- (the tabs are in the dock at the foot, ShelfTechUI: nothing of theirs
     -- above the shelves; the dock leaves them out on the same terms the
     -- strip once hid)
-    local dock_hidden = (#active_chips <= 1) and (#self._drilldown_path == 0)
-                          and #shelf_chain == 0
-    local hide_chip_bar = true
+    -- (a folder, a sub-shelf or a search: the divider's pill, not the dock)
+    local dock_hidden = (#active_chips <= 1)
+    local hide_chip_bar = false   -- (its slot holds the divider band)
     -- Defensive: the user can disable every tab via the editor.
     -- Fall back to all defaults so the shelves still have a data source
     -- even when the strip is hidden.
@@ -1604,6 +1625,25 @@ function BookshelfWidget:_rebuild()
         #active_chips, tostring(hide_chip_bar),
         tostring(breadcrumb_path and #breadcrumb_path or nil),
         #self._drilldown_path))
+    -- Going back up (a folder, a sub-shelf, a search): the divider's pill.
+    -- depth -1: out of the search; 0: the top of the tab; N: that level.
+    local function crumb_to(depth)
+        if depth == -1 then
+            self:_drillBackTo(0)
+            return
+        end
+        if in_search_mode then
+            local search_entry = self._drilldown_path[#self._drilldown_path]
+            local query = search_entry and search_entry.payload
+                          and search_entry.payload.query
+            self:_openSearchDialog(query)
+            return
+        end
+        self:_navBackTo(depth)
+    end
+    self._divider_nav = breadcrumb_path and {
+        crumbs = breadcrumb_path, root = chip_pill_label, go = crumb_to, search = in_search_mode,
+    } or nil
     local chips = not dock_hidden and ChipBar:new{
         chips             = active_chips,
         active            = root_chip or self.chip,
@@ -1612,13 +1652,7 @@ function BookshelfWidget:_rebuild()
         width             = self:_dockChipsW(content_w),
         bare              = true,   -- (the dock's frame is its outline)
         height            = _dockChipH(),
-        breadcrumb_path   = breadcrumb_path,
-        chip_pill_label   = chip_pill_label,
-        chip_pill_glyph   = chip_pill_glyph,
-        on_pill_hold      = in_search_mode and function()
-            self:_showSearchViewModePicker()
-        end or nil,
-        back_label        = back_label,
+        -- (no breadcrumbs: the tabs stay; going back is the divider's)
         -- show_parent points the strip at the window-level widget so
         -- its tap-feedback can flag a repaint. UIManager:setDirty only
         -- accepts widgets registered with UIManager:show.
@@ -1667,29 +1701,6 @@ function BookshelfWidget:_rebuild()
             -- to every chip tap.
             BookshelfSettings.saveDeferred("active_chip", key)
             self:_rebuildRefreshBelowHero()
-        end,
-        on_breadcrumb = function(depth)
-            -- depth -1 = back pill (search mode only): exit search
-            --            entirely, restoring the prior drilldown path.
-            -- depth  0 = chip pill: in search mode, re-open the search
-            --            dialog with the current query prefilled (so the
-            --            user can fix typos without retyping); in other
-            --            drilldowns, pop to top of current chip.
-            -- depth  N = crumb at index N: in search mode for the deepest
-            --            crumb (= query), same edit-search behaviour as
-            --            the chip pill; otherwise pop to that level.
-            if depth == -1 then
-                self:_drillBackTo(0)
-                return
-            end
-            if in_search_mode then
-                local search_entry = self._drilldown_path[#self._drilldown_path]
-                local query = search_entry and search_entry.payload
-                              and search_entry.payload.query
-                self:_openSearchDialog(query)
-                return
-            end
-            self:_navBackTo(depth)
         end,
         -- from_tap: the current shelf's button tapped (its own switch,
         -- edit_shelf_tap, already said yes); else a long-press.
@@ -2187,23 +2198,10 @@ function BookshelfWidget:_rebuild()
         }
         grid_top_extra, grid_between, grid_last = s.top - top_base, s.between, s.last
     end
-    -- (where the tabs were: a line between the top panel and the shelves,
-    -- in the middle of the gap the panel leaves, when there's a panel)
-    do
-        local gap_h = hero_chip_pad + (hide_chip_bar and (list_top_extra + grid_top_extra) or 0)
-        local Widget = require("ui/widget/widget")
-        local rule_y = math.floor(math.min(hero_chip_pad, gap_h) / 2)
-        local ink = self:_chromeInk()
-        local show_rule = hero_h > 0
-        local Rule = Widget:extend{}
-        function Rule:getSize() return Geom:new{ w = content_w, h = gap_h } end
-        function Rule:paintTo(bb, x, y)
-            if show_rule then bb:paintRect(x, y + rule_y, content_w, math.max(1, Screen:scaleBySize(1.5)), ink) end
-        end
-        inner_vgroup[#inner_vgroup + 1] = Rule:new{}
-    end
+    inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
+        width = hero_chip_pad + (hide_chip_bar and (list_top_extra + grid_top_extra) or 0) }
     if not hide_chip_bar then
-        inner_vgroup[#inner_vgroup + 1] = chips
+        inner_vgroup[#inner_vgroup + 1] = self:_buildDividerBand(content_w, chip_h)
         inner_vgroup[#inner_vgroup + 1] = VerticalSpan:new{
             width = PAD + list_top_extra + grid_top_extra }
     end
@@ -5840,6 +5838,86 @@ function BookshelfWidget:_startMenuPosition()
     local v = BookshelfSettings.read("start_menu_position", "left")
     if v == "right" or v == "off" then return v end
     return "left"
+end
+
+-- _buildDividerBand(content_w, band_h) -- the line between the top panel and
+-- the shelves, with its pills (comic-style: bold, a hard shadow, reaching a
+-- little past the band): going back up out of a folder, sub-shelf or search
+-- ("‹ Discworld"; held: every level), and the panel: "▴ Full shelves" while
+-- it shows, "▾ Your book" while it's hidden.
+function BookshelfWidget:_buildDividerBand(content_w, band_h)
+    local Widget = require("ui/widget/widget")
+    local function px(v) return Screen:scaleBySize(v) end
+    local ink, paper = self:_chromeInk(), self:_pageGroundColor()
+    local bw = self
+    local pills = {}
+    local function clean(t) return ((t or ""):gsub("%[icon=[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+    local nav = self._divider_nav
+    if nav then
+        local crumbs, n = nav.crumbs, #nav.crumbs
+        local here = clean(crumbs[n] and crumbs[n].label)
+        pills[#pills + 1] = {
+            text = "\u{2039}  " .. (nav.search and _("Back") or (here ~= "" and here or _("Back"))),
+            tap = function() if nav.search then nav.go(-1) else nav.go(n - 1) end end,
+            hold = function()
+                local items = { { text = clean(nav.root), callback = function() nav.go(0) end } }
+                for i = 1, n - 1 do
+                    items[#items + 1] = { text = string.rep("  ", i) .. clean(crumbs[i].label),
+                        callback = function() nav.go(i) end }
+                end
+                if nav.search then items = { { text = _("Leave the search"), callback = function() nav.go(-1) end } } end
+                local r = bw._divider_pills and bw._divider_pills[1] and bw._divider_pills[1].rect
+                require("bos_ui").openList(items, r)
+            end,
+        }
+    end
+    if self._expanded then
+        pills[#pills + 1] = { text = "\u{25BE}  " .. _("Your book"), tap = function()
+            bw:_clearDpadFocus()
+            bw._preview_book, bw._tap_selected_fp = nil, nil
+            bw:_setExpanded(false)
+            bw:_rebuild()
+            UIManager:setDirty(bw, "ui")
+        end }
+    else
+        pills[#pills + 1] = { text = "\u{25B4}  " .. _("Full shelves"), tap = function()
+            bw:_clearDpadFocus()
+            bw:_setExpanded(true)
+            bw:_rebuild()
+            UIManager:setDirty(bw, "ui")
+        end }
+    end
+    local face = Font:getFace("cfont", 13)
+    local ph, gap, sh = px(34), px(16), px(3)
+    for _i, pill in ipairs(pills) do
+        pill.tw = TextWidget:new{ text = pill.text, face = face, bold = true, fgcolor = ink }
+        pill.w = pill.tw:getSize().w + px(32)
+    end
+    local Band = Widget:extend{}
+    function Band:getSize() return Geom:new{ w = content_w, h = band_h } end
+    function Band:paintTo(bb, x, y)
+        local mid = y + math.floor(band_h / 2)
+        bb:paintRect(x, mid - math.floor(px(2) / 2), content_w, px(2), ink)
+        local total = -gap
+        for _i, pill in ipairs(pills) do total = total + pill.w + gap end
+        local px0 = x + math.floor((content_w - total) / 2)
+        local rects = {}
+        for _i, pill in ipairs(pills) do
+            local top = mid - math.floor(ph / 2)
+            bb:paintRoundedRect(px0 + sh, top + sh, pill.w, ph, ink, math.floor(ph / 2))
+            bb:paintRoundedRect(px0, top, pill.w, ph, ink, math.floor(ph / 2))
+            bb:paintRoundedRect(px0 + px(2), top + px(2), pill.w - 2 * px(2), ph - 2 * px(2), paper,
+                math.floor(ph / 2) - px(2))
+            local ts = pill.tw:getSize()
+            pill.tw:paintTo(bb, px0 + math.floor((pill.w - ts.w) / 2), top + math.floor((ph - ts.h) / 2))
+            rects[#rects + 1] = { rect = Geom:new{ x = px0 - px(6), y = top - px(6), w = pill.w + px(12), h = ph + px(12) },
+                tap = pill.tap, hold = pill.hold }
+            px0 = px0 + pill.w + gap
+        end
+        bw._divider_pills = rects
+    end
+    self._divider_pills = nil
+    return Band:new{}
 end
 
 -- The dock's parts: its news cell (none when the start menu is off), and
@@ -9922,7 +10000,7 @@ function BookshelfWidget:_layoutPrimitives()
     local pad_capped  = math.floor(self.width * 0.03)
     local PAD         = math.min(pad_natural, pad_capped)
     local content_w   = self.width - PAD * 2
-    local chip_h      = BandMetrics.cellHeight(BandMetrics.CHIP_KEY)
+    local chip_h      = _dividerBandH()   -- (the strip's slot: the divider band)
     local footer_h = Screen:scaleBySize(32) + Size.padding.default * 2
     return PAD, content_w, chip_h, footer_h
 end
