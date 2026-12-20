@@ -913,6 +913,7 @@ end
 -- itself changes -- the selected highlight moves, and a freshly-added chip
 -- needs to appear.
 function BookshelfWidget:_selectChip(key)
+    if not self._fwd_keep then self._fwd_trail = nil end
     -- User picked this chip: arm the OPDS fetch gate (see _markOpdsNav).
     self:_markOpdsNav()
     -- A recorded fetch failure belongs to the feed it happened on, and the
@@ -1229,8 +1230,10 @@ function BookshelfWidget:_rebuild()
     -- (the tabs are in the dock at the foot, ShelfTechUI: nothing of theirs
     -- above the shelves; the dock leaves them out on the same terms the
     -- strip once hid)
-    -- (a folder, a sub-shelf or a search: the divider's pill, not the dock)
-    local dock_hidden = (#active_chips <= 1)
+    -- (in a folder, a sub-shelf or a search the dock shows the trail, with
+    -- back and forward at its ends)
+    local dock_hidden = (#active_chips <= 1) and (#self._drilldown_path == 0)
+                          and #shelf_chain == 0
     local hide_chip_bar = false   -- (its slot holds the divider band)
     -- Defensive: the user can disable every tab via the editor.
     -- Fall back to all defaults so the shelves still have a data source
@@ -1617,16 +1620,14 @@ function BookshelfWidget:_rebuild()
             end
         end
     end
-    -- ChipBar prefixes a chevron-left glyph automatically; we just
-    -- supply the bare label.
-    local back_label = in_search_mode and _("Back") or nil
     logger.dbg(string.format(
         "[bookshelf] chipbar: active=%d hide=%s crumbs=%s drill=%d",
         #active_chips, tostring(hide_chip_bar),
         tostring(breadcrumb_path and #breadcrumb_path or nil),
         #self._drilldown_path))
-    -- Going back up (a folder, a sub-shelf, a search): the divider's pill.
-    -- depth -1: out of the search; 0: the top of the tab; N: that level.
+    -- Going back up (a folder, a sub-shelf, a search): a crumb in the dock's
+    -- trail, or its back key. depth -1: out of the search; 0: the top of
+    -- the tab; N: that level.
     local function crumb_to(depth)
         if depth == -1 then
             self:_drillBackTo(0)
@@ -1652,7 +1653,14 @@ function BookshelfWidget:_rebuild()
         width             = self:_dockChipsW(content_w),
         bare              = true,   -- (the dock's frame is its outline)
         height            = _dockChipH(),
-        -- (no breadcrumbs: the tabs stay; going back is the divider's)
+        -- (in a folder: the trail; the dock's ends are back and forward)
+        breadcrumb_path   = breadcrumb_path,
+        chip_pill_label   = chip_pill_label,
+        chip_pill_glyph   = chip_pill_glyph,
+        on_pill_hold      = in_search_mode and function()
+            self:_showSearchViewModePicker()
+        end or nil,
+        on_breadcrumb     = crumb_to,
         -- show_parent points the strip at the window-level widget so
         -- its tap-feedback can flag a repaint. UIManager:setDirty only
         -- accepts widgets registered with UIManager:show.
@@ -5841,36 +5849,15 @@ function BookshelfWidget:_startMenuPosition()
 end
 
 -- _buildDividerBand(content_w, band_h) -- the line between the top panel and
--- the shelves, with its pills (comic-style: bold, a hard shadow, reaching a
--- little past the band): going back up out of a folder, sub-shelf or search
--- ("‹ Discworld"; held: every level), and the panel: "▴ Full shelves" while
--- it shows, "▾ Your book" while it's hidden.
+-- the shelves, with its pill (comic-style: bold, a hard shadow, reaching a
+-- little past the band): "▴ Full shelves" while the panel shows, "▾ Your
+-- book" while it's hidden.
 function BookshelfWidget:_buildDividerBand(content_w, band_h)
     local Widget = require("ui/widget/widget")
     local function px(v) return Screen:scaleBySize(v) end
     local ink, paper = self:_chromeInk(), self:_pageGroundColor()
     local bw = self
     local pills = {}
-    local function clean(t) return ((t or ""):gsub("%[icon=[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-    local nav = self._divider_nav
-    if nav then
-        local crumbs, n = nav.crumbs, #nav.crumbs
-        local here = clean(crumbs[n] and crumbs[n].label)
-        pills[#pills + 1] = {
-            text = "\u{2039}  " .. (nav.search and _("Back") or (here ~= "" and here or _("Back"))),
-            tap = function() if nav.search then nav.go(-1) else nav.go(n - 1) end end,
-            hold = function()
-                local items = { { text = clean(nav.root), callback = function() nav.go(0) end } }
-                for i = 1, n - 1 do
-                    items[#items + 1] = { text = string.rep("  ", i) .. clean(crumbs[i].label),
-                        callback = function() nav.go(i) end }
-                end
-                if nav.search then items = { { text = _("Leave the search"), callback = function() nav.go(-1) end } } end
-                local r = bw._divider_pills and bw._divider_pills[1] and bw._divider_pills[1].rect
-                require("bos_ui").openList(items, r)
-            end,
-        }
-    end
     if self._expanded then
         pills[#pills + 1] = { text = "\u{25BE}  " .. _("Your book"), tap = function()
             bw:_clearDpadFocus()
@@ -5920,6 +5907,32 @@ function BookshelfWidget:_buildDividerBand(content_w, band_h)
     return Band:new{}
 end
 
+-- Back and forward in a folder (the dock's ends while there's a trail).
+-- Going back remembers where you were, for forward; going somewhere new
+-- (another folder, another tab) forgets it.
+function BookshelfWidget:_navBack()
+    local nav = self._divider_nav
+    if not nav then return end
+    self._fwd_trail = self._fwd_trail or {}
+    local tip = self._drilldown_path[#self._drilldown_path]
+    if tip then
+        self._fwd_trail[#self._fwd_trail + 1] = tip
+    elseif (self._shelf_crumbs or 0) > 0 then
+        self._fwd_trail[#self._fwd_trail + 1] = { shelf = self.chip }
+    end
+    self._fwd_keep = true
+    if nav.search then nav.go(-1) else nav.go(#nav.crumbs - 1) end
+    self._fwd_keep = nil
+end
+function BookshelfWidget:_navForward()
+    local trail = self._fwd_trail
+    local item = trail and table.remove(trail)
+    if not item then return end
+    self._fwd_keep = true
+    if item.shelf then self:_openShelf(item.shelf, true) else self:_drillInto(item) end
+    self._fwd_keep = nil
+end
+
 -- The dock's parts: its news cell (none when the start menu is off), and
 -- what's left for the tabs.
 function BookshelfWidget:_dockNewsW()
@@ -5927,9 +5940,12 @@ function BookshelfWidget:_dockNewsW()
     return _dockH() - Screen:scaleBySize(4)
 end
 function BookshelfWidget:_dockChipsW(content_w)
-    local news = self:_dockNewsW()
     local cell = _dockH() - Screen:scaleBySize(4)
     local sep = Screen:scaleBySize(DOCK_SEP)
+    if self._divider_nav then   -- (in a folder: back and forward)
+        return content_w - 2 * Screen:scaleBySize(2) - 2 * (cell + sep)
+    end
+    local news = self:_dockNewsW()
     return content_w - 2 * Screen:scaleBySize(2) - (news > 0 and news + sep or 0)
         - (self._dock_wrapped and cell + sep or 0)
 end
@@ -6038,8 +6054,36 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     -- the dock
     local parts = HorizontalGroup:new{ align = "center" }
     local menu_pos = self:_startMenuPosition()
+    local in_folder = self._divider_nav ~= nil
     local news
-    if menu_pos ~= "off" then
+    -- (in a folder: back and forward keys at the ends, in news's and
+    -- Wrapped's places; forward greyed with nothing to go forward to)
+    local function key(dir, enabled, fn)
+        local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
+        local colour = enabled and ink or Blitbuffer.COLOR_GRAY_9
+        local K = Widget:extend{}
+        function K:getSize() return Geom:new{ w = cw, h = chh } end
+        -- (a bold chevron, drawn: dir -1 points left, 1 right)
+        function K:paintTo(bb, x, y)
+            local a, t = math.floor(chh * 0.2), math.max(3, px(3))
+            local cx, cy = x + math.floor(cw / 2) - dir * math.floor(a / 2), y + math.floor(chh / 2)
+            for i = 0, a do
+                bb:paintRect(cx + dir * i - math.floor(t / 2), cy - a + i - math.floor(t / 2), t, t, colour)
+                bb:paintRect(cx + dir * i - math.floor(t / 2), cy + a - i - math.floor(t / 2), t, t, colour)
+            end
+        end
+        local box = InputContainer:new{ dimen = Geom:new{ w = cw, h = chh }, K:new{} }
+        box.ges_events = { TapKey = { GestureRange:new{ ges = "tap", range = function() return box.dimen end } } }
+        function box:onTapKey() if enabled then fn() end return true end
+        return box
+    end
+    local back_key, fwd_key
+    if in_folder then
+        back_key = key(-1, true, function() self:_navBack() end)
+        fwd_key = key(1, self._fwd_trail and #self._fwd_trail > 0, function() self:_navForward() end)
+        self._burger_dimen = nil
+    end
+    if menu_pos ~= "off" and not in_folder then
         local nw = self:_dockNewsW()
         local bw = self
         -- (the newspaper sized to the dock: about two thirds of its height)
@@ -6073,7 +6117,7 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     end
     -- Wrapped's key (dark until it's been opened)
     local wrapped
-    local wr = self._dock_wrapped
+    local wr = not in_folder and self._dock_wrapped
     if wr then
         local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
         local g = TextWidget:new{ text = wr.glyph, face = Font:getFace("symbols", 20),
@@ -6099,9 +6143,11 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     -- (in order, a line between each two: the news key, the tabs, Wrapped,
     -- the news key when it's set to the right)
     local seq = {}
+    if back_key then seq[#seq + 1] = back_key end
     if news and menu_pos ~= "right" then seq[#seq + 1] = news end
     if chips then seq[#seq + 1] = chips end
     if wrapped then seq[#seq + 1] = wrapped end
+    if fwd_key then seq[#seq + 1] = fwd_key end
     if news and menu_pos == "right" then seq[#seq + 1] = news end
     for i, w in ipairs(seq) do
         if i > 1 then parts[#parts + 1] = Sep:new{} end
@@ -6119,7 +6165,8 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     -- menu's place: the tabs start chips_x0 in)
     local inner = frame.paintTo
     local bw_ref = self
-    self._dock_chips_x0 = px(2) + ((news and menu_pos ~= "right") and (self:_dockNewsW() + px(DOCK_SEP)) or 0)
+    self._dock_chips_x0 = px(2) + (back_key and (_dockH() - px(4) + px(DOCK_SEP))
+        or ((news and menu_pos ~= "right") and (self:_dockNewsW() + px(DOCK_SEP)) or 0))
     function frame:paintTo(bb, x, y)
         local sz = self:getSize()
         bw_ref._dock_rect = Geom:new{ x = x, y = y, w = sz.w, h = sz.h }
@@ -20998,6 +21045,7 @@ end
 -- explicit cover tap (_previewBook) updates self._preview_book.
 function BookshelfWidget:_drillInto(entry)
     if not entry or not entry.kind then return end
+    if not self._fwd_keep then self._fwd_trail = nil end
     self:_clearDpadFocus()
     -- The tile that was tapped belongs to the view being left (see
     -- _markTapped); carrying its filepath into the new one would leave
@@ -21125,6 +21173,7 @@ end
 -- the sub-shelf at its first page and remembers where its parent was;
 -- coming back up returns the parent to that page.
 function BookshelfWidget:_openShelf(id, going_in)
+    if going_in and not self._fwd_keep then self._fwd_trail = nil end
     self._shelf_cursors = self._shelf_cursors or {}
     local cursor = 1
     if going_in then
