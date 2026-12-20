@@ -1260,8 +1260,8 @@ function HeroCard:_buildRightColumn(book, regions, state, dimen)
     return column
 end
 
--- ShelfTechUI: the cover's progress (see _renderFull). What's left to read
--- is lightened. paintCircle: a circle in the middle, its area going with
+-- ShelfTechUI: the cover's progress (see _renderFull). paintCircle: what's
+-- left to read is lightened, a circle in the middle, its area going with
 -- what's left, so it closes in on the centre (reaching the corners at 0 %).
 function HeroCard.paintCircle(bb, x, y, w, h, pct)
     local mx, my = w / 2, h / 2
@@ -1279,9 +1279,10 @@ function HeroCard.paintCircle(bb, x, y, w, h, pct)
     end
 end
 
--- paintJigsaw: the cover as a jigsaw, its pieces put in (in an order of the
--- book's own: seed) as you read; the pieces still missing are pale, with
--- their outlines, tabs and blanks, drawn in.
+-- paintJigsaw: the cover as a jigsaw filling an empty frame: its pieces go in
+-- (in an order of the book's own: seed) as you read. Where a piece is still
+-- missing there's only paper, and the pieces in place show their tabs and
+-- blanks along the gap.
 function HeroCard.paintJigsaw(bb, x, y, w, h, pct, seed)
     local cols = 4
     local rows = math.max(2, math.floor(cols * h / w + 0.5))
@@ -1292,59 +1293,98 @@ function HeroCard.paintJigsaw(bb, x, y, w, h, pct, seed)
     for i = n, 2, -1 do local j = rnd() % i + 1; order[i], order[j] = order[j], order[i] end
     local missing = {}
     for k = math.floor(pct * n + 0.5) + 1, n do missing[order[k]] = true end
-    local function cell(c, r) return r * cols + c + 1 end
+    local function gone(c, r) return missing[r * cols + c + 1] end
     local function cx(c) return x + math.floor(c * w / cols) end
     local function cy(r) return y + math.floor(r * h / rows) end
+    local tab = math.floor(math.min(w / cols, h / rows) * 0.18)
+    -- each inside edge's tab: which way it bulges (+1 right/down, -1 left/up)
+    local vside, hside = {}, {}
     for r = 0, rows - 1 do
         for c = 0, cols - 1 do
-            if missing[cell(c, r)] then bb:lightenRect(cx(c), cy(r), cx(c + 1) - cx(c), cy(r + 1) - cy(r), 0.6) end
+            vside[r * cols + c] = (rnd() % 2 == 0) and 1 or -1
+            hside[r * cols + c] = (rnd() % 2 == 0) and 1 or -1
         end
     end
-    -- the outlines: every edge of a missing piece; inside edges get a tab
-    -- (a half circle, to one side or the other)
-    local th = math.max(1, Space.px(1))
-    local col = Blitbuffer.COLOR_GRAY
-    local tab = math.floor(math.min(w / cols, h / rows) * 0.18)
-    -- (kept inside the cover)
-    local function dot(px, py)
-        px = math.max(x, math.min(x + w - th, math.floor(px)))
-        py = math.max(y, math.min(y + h - th, math.floor(py)))
-        bb:paintRect(px, py, th, th, col)
-    end
-    local function edge(x1, y1, x2, y2, side)
-        local len = math.max(math.abs(x2 - x1), math.abs(y2 - y1))
-        local ux, uy = (x2 - x1) / len, (y2 - y1) / len
-        local mid = len / 2
-        for t = 0, len do
-            if not side or math.abs(t - mid) >= tab then dot(x1 + ux * t, y1 + uy * t) end
+    local PAPER = Blitbuffer.COLOR_WHITE
+    -- (the cover as drawn, to give tabs back to the pieces in place: read
+    -- from the real buffer when a clipped repaint hands a stand-in)
+    local src = require("lib/bookshelf_clip_bb").real(bb)
+    local orig = Blitbuffer.new(w, h, src:getType())
+    orig:blitFrom(src, 0, 0, x, y, w, h)
+    -- the missing pieces' squares, then each tab given to the piece it's on
+    for r = 0, rows - 1 do
+        for c = 0, cols - 1 do
+            if gone(c, r) then bb:paintRect(cx(c), cy(r), cx(c + 1) - cx(c), cy(r + 1) - cy(r), PAPER) end
         end
-        if side then
-            local steps = math.max(12, tab * 3)
-            for k = 0, steps do
-                local a = math.pi * k / steps
-                local along, out = mid - tab * math.cos(a), tab * math.sin(a) * side
-                dot(x1 + ux * along - uy * out, y1 + uy * along + ux * out)
+    end
+    local function disc(ox, oy, vertical, dir, owner_gone)
+        for d = -tab, tab do
+            local half = math.floor(math.sqrt(math.max(0, tab * tab - d * d)) + 0.5)
+            if half > 0 then
+                local px, py, pw, ph
+                if vertical then
+                    px, py, pw, ph = (dir > 0) and ox or ox - half, oy + d, half, 1
+                else
+                    px, py, pw, ph = ox + d, (dir > 0) and oy or oy - half, 1, half
+                end
+                if owner_gone then bb:paintRect(px, py, pw, ph, PAPER)
+                else bb:blitFrom(orig, px, py, px - x, py - y, pw, ph) end
             end
         end
     end
-    local function side() return (rnd() % 2 == 0) and 1 or -1 end
     for r = 0, rows - 1 do
         for c = 0, cols - 1 do
-            local here = missing[cell(c, r)]
-            -- (right edge, then bottom: the tab's side drawn for each, so
-            -- the sequence stays the same whatever's missing)
-            if c < cols - 1 then
-                local s = side()
-                if here or missing[cell(c + 1, r)] then edge(cx(c + 1), cy(r), cx(c + 1), cy(r + 1), s) end
-            elseif here then edge(cx(cols) - th, cy(r), cx(cols) - th, cy(r + 1)) end
-            if r < rows - 1 then
-                local s = side()
-                if here or missing[cell(c, r + 1)] then edge(cx(c), cy(r + 1), cx(c + 1), cy(r + 1), s) end
-            elseif here then edge(cx(c), cy(rows) - th, cx(c + 1), cy(rows) - th) end
-            if here and c == 0 then edge(cx(0), cy(r), cx(0), cy(r + 1)) end
-            if here and r == 0 then edge(cx(c), cy(0), cx(c + 1), cy(0)) end
+            if c < cols - 1 and gone(c, r) ~= gone(c + 1, r) then
+                local dir = vside[r * cols + c]
+                local owner_gone
+                if dir > 0 then owner_gone = gone(c, r) else owner_gone = gone(c + 1, r) end
+                disc(cx(c + 1), math.floor((cy(r) + cy(r + 1)) / 2), true, dir, owner_gone)
+            end
+            if r < rows - 1 and gone(c, r) ~= gone(c, r + 1) then
+                local dir = hside[r * cols + c]
+                local owner_gone
+                if dir > 0 then owner_gone = gone(c, r) else owner_gone = gone(c, r + 1) end
+                disc(math.floor((cx(c) + cx(c + 1)) / 2), cy(r + 1), false, dir, owner_gone)
+            end
         end
     end
+    orig:free()
+    -- the lines: the frame, and the edge between pieces in place and the gap
+    local th = math.max(1, Space.px(1))
+    local ink = Blitbuffer.COLOR_DARK_GRAY
+    local function dot(px, py)
+        px = math.max(x, math.min(x + w - th, math.floor(px)))
+        py = math.max(y, math.min(y + h - th, math.floor(py)))
+        bb:paintRect(px, py, th, th, ink)
+    end
+    local function edge(x1, y1, x2, y2, dir, vertical)
+        local len = math.max(math.abs(x2 - x1), math.abs(y2 - y1))
+        local mid = len / 2
+        for t = 0, len do
+            if not dir or math.abs(t - mid) >= tab then
+                if vertical then dot(x1, y1 + t) else dot(x1 + t, y1) end
+            end
+        end
+        if dir then
+            local steps = math.max(12, tab * 3)
+            for k = 0, steps do
+                local a = math.pi * k / steps
+                local along, out = mid - tab * math.cos(a), tab * math.sin(a) * dir
+                if vertical then dot(x1 + out, y1 + along) else dot(x1 + along, y1 + out) end
+            end
+        end
+    end
+    for r = 0, rows - 1 do
+        for c = 0, cols - 1 do
+            if c < cols - 1 and gone(c, r) ~= gone(c + 1, r) then
+                edge(cx(c + 1), cy(r), cx(c + 1), cy(r + 1), vside[r * cols + c], true)
+            end
+            if r < rows - 1 and gone(c, r) ~= gone(c, r + 1) then
+                edge(cx(c), cy(r + 1), cx(c + 1), cy(r + 1), hside[r * cols + c], false)
+            end
+        end
+    end
+    for t = 0, th - 1 do bb:paintBorder(x + t, y + t, w - 2 * t, h - 2 * t, 1, ink) end
 end
 
 function HeroCard:_renderFull()
