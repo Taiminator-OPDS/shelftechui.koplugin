@@ -1415,9 +1415,9 @@ function Page.tidy(S)
     i = findRow(reading.items, { _("Wrapped") })
     if i then
         local w = takeRows(reading.items, { _("Wrapped: this year"), _("Wrapped: last year"), _("Tell me in December"),
-            _("Wrapped on the ribbon"), _("Recap"), _("Books read as more than one copy") })
+            _("Wrapped in the start menu"), _("Recap"), _("Books read as more than one copy") })
         table.insert(reading.items, i, submenu(_("Wrapped and Recap"),
-            _("Your year in books, and each month's: open them, and how long Wrapped stays on the start menu's ribbon."), w))
+            _("Your year in books, and each month's: open them, and how long Wrapped stays in the start menu."), w))
     end
     -- looking words up: Tools' settings, here
     local lookup = takeRows(tools.items, { _("Look-up settings") })[1]

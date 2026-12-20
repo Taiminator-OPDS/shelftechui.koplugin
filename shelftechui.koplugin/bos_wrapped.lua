@@ -925,13 +925,13 @@ local function readerOpen()
     return R and R.instance ~= nil
 end
 
---- The last day of January the ribbon shows Wrapped (0: it goes with the
---- old year; Settings → Reading → Wrapped on the ribbon until).
+--- The last day of January the start menu shows Wrapped (0: it goes with the
+--- old year; Settings → Reading → Wrapped in the start menu until).
 function M.lastDay()
     return tonumber(Store.get("wrapped_until")) or 1
 end
 
---- What the start menu's ribbon opens, always: the year's Wrapped in its
+--- What the start menu's Wrapped button opens, always: the year's Wrapped in its
 --- season, else last month's Recap; and whether it's been opened.
 function M.current(now)
     local d = os.date("*t", now or os.time())
@@ -1131,9 +1131,9 @@ function M.settingsItems()
         {
             text_func = function()
                 local u = M.lastDay()
-                return T(_("Wrapped on the ribbon until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
+                return T(_("Wrapped in the start menu until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
             end,
-            description = _("The start menu's ribbon shows Wrapped from 1 December, and last month's Recap the rest of the year. Pick the last day Wrapped stays."),
+            description = _("The start menu's Wrapped button shows Wrapped from 1 December, and last month's Recap the rest of the year. Pick the last day Wrapped stays."),
             keep_menu_open = true,
             callback = function(touchmenu)
                 local function show(v) return v == 0 and _("31 December") or T(_("%1 January"), v) end
@@ -1145,7 +1145,7 @@ function M.settingsItems()
                     if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
                 end
                 dialog = require("lib/bookshelf_page_dialog").show{
-                    title = function() return _("Wrapped on the ribbon until") .. ": " .. show(M.lastDay()) end,
+                    title = function() return _("Wrapped in the start menu until") .. ": " .. show(M.lastDay()) end,
                     page = function() return { blocks = {
                         { type = "slider", value = M.lastDay(), min = 0, max = 10, step = 1, default = 1,
                           format = show, on_change = set, no_value = true },

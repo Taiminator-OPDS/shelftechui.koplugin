@@ -2,7 +2,6 @@
 The start menu (the newspaper on home's bar, the reader's launcher): the news
 page, over most of the screen, with your plugins down its left side.
 
-  ▶██ YOUR 2026 WRAPPED ›  NEW ████████████████████████████████████████◀ (on the edge)
     News · Friday, December 18                              ⟳  ☰  🗑
     PLUGINS            ⇅ 👁  │  All  TheCourt  Slaw        (the sources)
     [S] Storefront           │  checked 17:42
@@ -11,7 +10,7 @@ page, over most of the screen, with your plugins down its left side.
     …                        │  ● R. v. Anderson
     ‹ 1/2 ›                  │    …                               ‹ 1/3 ›
   ─────────────────────────────────────────────────────────────
-  (◉)        Close book                                       ⚙   ⏻
+  (◉)        Close book                        [• 2026 Wrapped]   ⏻
 
 Plugins: a tap opens one; a hold moves it (its row goes black with its place
 number, ⌃ over it and ⌄ under it; a tap on the row types a place, a tap
@@ -31,9 +30,9 @@ deleted) or unpins it.
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
 off, adds an RSS or Atom feed, removes one you added.
-Wrapped: a black ribbon on the top edge, past it at both ends: the year's
-Wrapped from 1 December (to the last day set), else last month's Recap
-(bos_wrapped.current); a tap opens it.
+Wrapped: a button in the foot, before ⏻: the year's Wrapped from 1 December
+(to the last day set), else last month's Recap (bos_wrapped.current); black
+with a dot until opened; a tap opens it.
 (◉): your Hardcover picture, which opens Hardcover's settings. (The quote of
 the day is on the sleep screen now: bos_daily.installSleepQuote.)
 
@@ -264,49 +263,29 @@ end
 
 -- ------------------------------------------------------------------ Wrapped
 
---- Wrapped's ribbon: black, on the start menu's top edge, past it at both
---- ends and folded back behind it. The year's Wrapped from 1 December, else
---- last month's Recap (bos_wrapped.current); a tap opens it.
-function StartMenu.wrappedRibbon(page, bb, r)
+--- Wrapped's button, at the right of the foot before ⏻ (its right edge at
+--- right): the year's Wrapped from 1 December, else last month's Recap
+--- (bos_wrapped.current); black with a dot until it's opened. A tap opens it.
+function StartMenu.wrappedButton(page, bb, right, y, h)
     local okW, period, seen = pcall(function() return require("bos_wrapped").current() end)
     if not (okW and period) then return end
     local text
     if type(period) == "string" then
         local m = os.date("%B", os.time{ year = tonumber(period:sub(1, 4)), month = tonumber(period:sub(6, 7)), day = 1 })
-        text = T(_("Your %1 recap"), m)
+        text = T(_("%1 recap"), m)
     else
-        text = T(_("Your %1 Wrapped"), period)
+        text = T(_("%1 Wrapped"), period)
     end
-    local h, over, fold, nd = S(28), S(12), S(8), S(8)
-    local x0, x1 = r.x - over, r.x + r.w + over
-    local y = r.y - math.floor(h * 0.45)
-    -- the folds (going back behind the card under each end), the ribbon,
-    -- its notched ends
-    for k = 0, fold - 1 do
-        bb:paintRect(r.x - k - 1, y + h + k, k + 1, 1, Look.INK)
-        bb:paintRect(r.x + r.w, y + h + k, k + 1, 1, Look.INK)
-    end
-    bb:paintRect(x0, y, x1 - x0, h, Look.INK)
-    for yy = 0, h - 1 do
-        local cut = nd - math.floor(math.abs(yy - (h - 1) / 2) * 2 * nd / h)
-        if cut > 0 then
-            bb:paintRect(x0, y + yy, cut, 1, WHITE)
-            bb:paintRect(x1 - cut, y + yy, cut, 1, WHITE)
-        end
-    end
-    local face = Look.face("RobotoCondensed-BoldItalic.ttf", 10)
-    local tx = r.x + S(22)
-    local tw = Look.label(bb, text:upper() .. "  \u{203A}", tx, y, r.w - S(120), h, 10,
-        { face = face, color = WHITE, keep_case = true }) or 0
-    -- not opened yet: NEW, on a white tag after it
+    local bh = S(40)
+    local bw = Look.textWidth(text, 11, true) + S(36) + (seen and 0 or S(16))
+    local bx, by = right - bw, y + math.floor((h - bh) / 2)
+    local rect = Look.button(bb, bx, by, bw, bh, text, { size = 11, keep_case = true, on = not seen })
+    -- (not opened yet: a white dot before its name)
     if not seen then
-        local nf = Look.face("RobotoCondensed-Bold.ttf", 8)
-        local nw = Look.textWidth(_("NEW"), 8, true, nf) + S(12)
-        local nx, ny, nh = tx + tw + S(12), y + S(6), h - S(12)
-        bb:paintRect(nx, ny, nw, nh, WHITE)
-        Look.label(bb, _("NEW"), nx, ny, nw, nh, 8, { face = nf, keep_case = true, align = "center" })
+        local d = S(8)
+        bb:paintRect(bx + S(14), by + math.floor((bh - d) / 2), d, d, WHITE)
     end
-    page:hit(Geom:new{ x = x0, y = y, w = x1 - x0, h = h }, function(p)
+    page:hit(rect or Geom:new{ x = bx, y = by, w = bw, h = bh }, function(p)
         UIManager:close(p)
         UIManager:nextTick(function() require("bos_wrapped").open(period) end)
     end)
@@ -377,8 +356,6 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 News.refresh(function() if not p.closed then p:refresh("ui") end end, true)
                 p:refresh("ui")
             end)
-            -- Wrapped (or last month's Recap): a ribbon on the top edge
-            StartMenu.wrappedRibbon(self, bb, r)
             local foot_h = S(52)
             local foot = r.y + r.h - S(12) - foot_h
             local bottom = foot - S(16)
@@ -663,6 +640,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     end)
                 end)
             end
+            -- Wrapped (or last month's Recap), before ⏻
+            StartMenu.wrappedButton(self, bb, x + w - key - S(16), foot, foot_h)
             local rpw = Geom:new{ x = x + w - key, y = foot, w = key, h = foot_h }
             glyph(bb, UI.GLYPH.power, rpw, S(22))
             self:hit(rpw, function(p)
