@@ -83,7 +83,7 @@ Regions.DEFAULTS = {
         -- no `uppercase` — would be hostile on a long blurb
     },
     progress = {
-        template   = "%book_pct  %bar  [if:book_time_left]%book_time_left[/if]",
+        template   = "[if:book_time_left]%book_time_left[/if]",
         font_face  = nil,
         font_size  = 14,
         bold       = true,
@@ -158,6 +158,11 @@ local function resolveOne(key, raw)
         end
         -- Reject malformed template (must be a string).
         if type(raw.template) ~= "string" then
+            out.template = default.template
+        end
+        -- (ShelfTechUI: the old default progress line, percentage and bar,
+        -- now on the cover: the new default instead)
+        if key == "progress" and raw.template == "%book_pct  %bar  [if:book_time_left]%book_time_left[/if]" then
             out.template = default.template
         end
     end
@@ -266,7 +271,7 @@ Regions.FRESH_INSTALL = {
         max_rows         = 1,
     },
     progress = {
-        template   = "%book_pct  %bar  [if:book_time_left]%book_time_left[/if]",
+        template   = "[if:book_time_left]%book_time_left[/if]",
         font_size  = 14, bold = true, uppercase = false, alignment = "left",
         bar_style  = "rounded",
     },

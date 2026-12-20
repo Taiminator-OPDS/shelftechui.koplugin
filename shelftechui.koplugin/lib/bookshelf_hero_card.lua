@@ -1055,38 +1055,18 @@ function HeroCard:_buildRightColumn(book, regions, state, dimen)
         end
     end
 
-    -- Progress (bottom-anchored). If the book has never been opened
-    -- (book.book_pct nil — note that 0 is *truthy* in Lua so a
-    -- briefly-opened-but-unread book at 0% still keeps its %bar) the
-    -- bar would render at 0% fill, which reads as broken rather than
-    -- meaningful. Strip both elastic tokens (%bar AND %spacer) from the
-    -- expanded text in that case so the region either collapses
-    -- entirely (default template, leaves only whitespace) or reduces to
-    -- whatever surrounding text the user typed. Without the %spacer
-    -- strip, a template like "Reading%spacer%book_pct" on a never-
-    -- opened book renders as a floating "Reading" word with dead space
-    -- to its right instead of collapsing.
+    -- Progress (bottom-anchored). ShelfTechUI: the progress is drawn on the
+    -- cover (_renderFull), so a %bar in the template comes off, its
+    -- modifier with it (braces first: one combined pattern leaves the token
+    -- behind on a bare %bar). A never-opened book loses %spacer too, so a
+    -- template like "Reading%spacer%book_pct" collapses rather than leaving a
+    -- floating word.
     if not regions.progress.disabled then
         local progress_text = Tokens.expand(regions.progress.template, book, state)
         progress_text = stripStyleTags(progress_text)
-        if not (book and book.book_pct) then
-            -- THE MODIFIER COMES OFF WITH THE TOKEN. This stripped a bare
-            -- "%bar" and left "{rel}" standing as literal text in the hero --
-            -- reported against an OPDS preview, which is the reliable way to
-            -- reach it: a remote book has no reading position, so book_pct is
-            -- nil and this branch runs on a template the reader wrote for
-            -- local books.
-            --
-            -- Two gsubs and the braces first, the same order and the same
-            -- pattern buildText uses when it consumes the modifier properly
-            -- (see bar_rel above). One combined pattern cannot do it: the
-            -- braces are optional, and `{[%w_,]*}` matched against a bare
-            -- %bar leaves the token behind.
-            progress_text = progress_text
-                :gsub(BAR_TOKEN_PATTERN .. "{[%w_,]*}", "")
-                :gsub(BAR_TOKEN_PATTERN, "")
-                :gsub("%%spacer", "")
-        end
+            :gsub(BAR_TOKEN_PATTERN .. "{[%w_,]*}", "")
+            :gsub(BAR_TOKEN_PATTERN, "")
+        if not (book and book.book_pct) then progress_text = progress_text:gsub("%%spacer", "") end
         if not Tokens.isEmpty(progress_text) then
             right_bottom[#right_bottom + 1] = buildLine(progress_text, regions.progress, right_w, book)
         end
@@ -1395,6 +1375,51 @@ function HeroCard:_renderFull()
         padding_left = SHADOW_OFFSET,
         cover,
     }
+    -- ShelfTechUI: the progress on the cover itself (in place of the
+    -- progress line's bar). What's left to read is a pale circle in the
+    -- middle, closing in as you read -- what's read is at full strength --
+    -- and a badge at the centre gives the percentage.
+    local pct = self.book and tonumber(self.book.book_pct)
+    if pct and not cover._unframed_placeholder then
+        pct = math.max(0, math.min(1, pct))
+        function cover_widget:paintTo(bb, x, y)
+            FrameContainer.paintTo(self, bb, x, y)
+            -- (the card, without its drop shadow)
+            local cw, ch = cover:_cardDimensions()
+            local cx0, cy0 = x + SHADOW_OFFSET, y + SHADOW_OFFSET
+            local mx, my = cw / 2, ch / 2
+            -- (the circle reaches the corners at 0 %; its area, not its
+            -- radius, goes with what's left)
+            local r = math.sqrt(mx * mx + my * my) * math.sqrt(1 - pct)
+            if r >= 1 then
+                for yy = math.max(0, math.floor(my - r)), math.min(ch - 1, math.ceil(my + r)) do
+                    local dy = yy + 0.5 - my
+                    local half = r * r - dy * dy
+                    if half > 0 then
+                        half = math.sqrt(half)
+                        local xa = math.max(0, math.floor(mx - half + 0.5))
+                        local xb = math.min(cw, math.floor(mx + half + 0.5))
+                        if xb > xa then bb:lightenRect(cx0 + xa, cy0 + yy, xb - xa, 1, 0.6) end
+                    end
+                end
+            end
+            -- the badge
+            local t = TextWidget:new{ text = math.floor(pct * 100 + 0.5) .. "%",
+                face = Font:getFace("cfont", 15), bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+            local ts = t:getSize()
+            local bh = ts.h + Space.px(8)
+            local bw = math.max(bh, ts.w + Space.px(20))
+            local bx = cx0 + math.floor((cw - bw) / 2)
+            local by = cy0 + math.floor((ch - bh) / 2)
+            local rad = math.floor(bh / 2)
+            bb:paintRoundedRect(bx + Space.px(3), by + Space.px(3), bw, bh, Blitbuffer.COLOR_BLACK, rad)
+            bb:paintRoundedRect(bx, by, bw, bh, Blitbuffer.COLOR_BLACK, rad)
+            local bd = Space.px(2)
+            bb:paintRoundedRect(bx + bd, by + bd, bw - 2 * bd, bh - 2 * bd, Blitbuffer.COLOR_WHITE, rad - bd)
+            t:paintTo(bb, bx + math.floor((bw - ts.w) / 2), by + math.floor((bh - ts.h) / 2))
+            t:free()
+        end
+    end
     local _perf_cover_ms = (_gettime() - _perf_cover_t0) * 1000
 
     local text_padding = self.pad or Space.padding.fullscreen
