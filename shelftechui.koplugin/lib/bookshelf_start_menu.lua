@@ -651,6 +651,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     StartMenu.launcherDirty(bw, _burger)
     -- (old news deleted as set; news checked on its own: every half hour at most, on Wi-Fi)
     if News.autoPurge() > 0 then page:refresh("ui") end
+    -- (news books from before they had covers: theirs, a few at a time)
+    UIManager:scheduleIn(1, function() pcall(News.coverOld, 4) end)
     News.refresh(function() if not page.closed then page:refresh("ui") end end)
     return page
 end

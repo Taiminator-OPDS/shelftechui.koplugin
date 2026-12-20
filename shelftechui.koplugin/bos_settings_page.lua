@@ -1207,6 +1207,8 @@ function Page.sections(plugin)
         placed[_("KOReader screens")] = true
     end
 
+    Page.tidy{ home = home, reading = reading, look = look, discover = connect, device = device,
+        tools = tools, system = system, dev = dev }
     local sections = {}
     for _i, sec in ipairs{ home, reading, look, connect, device, tools, system, dev } do
         local rows = 0
@@ -1220,6 +1222,342 @@ function Page.sections(plugin)
         end
     end
     return sections
+end
+
+-- ---------------------------------------------------------------- tidying
+
+-- A row's name as shown (its text, or what its text_func says).
+local function rowName(it)
+    if type(it) ~= "table" or it.heading then return nil end
+    if it.text then return it.text end
+    if it.text_func then
+        local ok, t = pcall(it.text_func)
+        if ok then return t end
+    end
+end
+
+-- The index of the first row whose name starts with one of `names`.
+local function findRow(items, names)
+    for i, it in ipairs(items) do
+        local n = rowName(it)
+        if n then
+            for _j, want in ipairs(names) do
+                if n:sub(1, #want) == want then return i end
+            end
+        end
+    end
+end
+
+-- Rows taken out by name (in the order asked), each once.
+local function takeRows(items, names)
+    local out = {}
+    for _i, n in ipairs(names) do
+        local i = findRow(items, { n })
+        if i then out[#out + 1] = table.remove(items, i) end
+    end
+    return out
+end
+
+local function findHeading(items, h)
+    for i, it in ipairs(items) do if it.heading == h then return i end end
+end
+
+-- A heading with no rows under it (before the next heading or the end) goes.
+local function dropEmptyHeadings(items)
+    for i = #items, 1, -1 do
+        if items[i].heading and (i == #items or items[i + 1].heading) then table.remove(items, i) end
+    end
+end
+
+-- A KOReader row's children (its sub_item_table, built if it's a function).
+local function children(it)
+    if not it then return {} end
+    if it.sub_item_table then return it.sub_item_table end
+    if it.sub_item_table_func then
+        local ok, t = pcall(it.sub_item_table_func)
+        if ok and type(t) == "table" then return t end
+    end
+    return {}
+end
+
+local function submenu(text, description, rows, extra)
+    local r = { text = text, description = description, sub_item_table = rows }
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+end
+
+--- The News page's own settings (also on the page: its trash can and ⚙).
+local function newsItems()
+    local News = require("bos_news")
+    local rows = { { heading = _("Sources") } }
+    for _i, src in ipairs(News.sources()) do
+        rows[#rows + 1] = { text = src.name,
+            checked_func = function()
+                for _j, s2 in ipairs(News.sources()) do if s2.id == src.id then return s2.on end end
+            end,
+            callback = function() News.toggle(src.id) end }
+    end
+    -- how often it looks
+    local function everyName(m)
+        if m == 0 then return _("Each time the page opens")
+        elseif m < 0 then return _("Only when I tap \u{27F3}")
+        elseif m < 60 then return T(_("Every %1 minutes"), m)
+        elseif m == 60 then return _("Every hour")
+        elseif m < 1440 then return T(_("Every %1 hours"), math.floor(m / 60))
+        else return _("Once a day") end
+    end
+    local every = {}
+    for _i, m in ipairs(News.EVERY) do
+        every[#every + 1] = { text = everyName(m), radio = true,
+            checked_func = function() return News.every() == m end,
+            callback = function() Store.set("news_every", m) end }
+    end
+    rows[#rows + 1] = { heading = _("Checking") }
+    rows[#rows + 1] = { text = _("Check for new items"),
+        description = _("How often the News page looks for new items when you open it (on Wi-Fi). \u{27F3} on the page always looks at once."),
+        mandatory_func = function() return everyName(News.every()) end,
+        sub_item_table = every }
+    rows[#rows + 1] = { heading = _("Deleting") }
+    local KEEP = { { key = nil, text = _("Never") }, { key = 1, text = _("After a day") } }
+    for _i, d in ipairs({ 3, 7, 14, 30 }) do KEEP[#KEEP + 1] = { key = d, text = T(_("After %1 days"), d) } end
+    local subs = {}
+    for _i, k in ipairs(KEEP) do
+        subs[#subs + 1] = { text = k.text, radio = true,
+            checked_func = function() return Store.get("news_keep_days") == k.key end,
+            callback = function() Store.set("news_keep_days", k.key) end }
+    end
+    rows[#rows + 1] = { text = _("Delete news by itself"),
+        description = _("News items older than this go, with the books made from them. Pinned items stay."),
+        mandatory_func = function()
+            for _i, k in ipairs(KEEP) do if Store.get("news_keep_days") == k.key then return k.text end end
+        end,
+        sub_item_table = subs }
+    rows[#rows + 1] = { text = _("Delete all news now"),
+        description = _("Every news item, and the books made from them. Pinned items stay. Items the feeds still list come back on the next check, without their books."),
+        keep_menu_open = true,
+        callback = function()
+            local UIm = require("ui/uimanager")
+            UIm:show(require("ui/widget/confirmbox"):new{
+                text = _("Delete all news items, and the books made from them? Pinned items stay."),
+                ok_text = _("Delete"),
+                ok_callback = function() News.purge() end,
+            })
+        end }
+    return rows
+end
+
+--- Settings rearranged for finding things: misplaced rows moved, actions
+--- and repeats left out (they're on home and in the menus), long lists into
+--- one row each. Works on the built sections, by row name.
+function Page.tidy(S)
+    local home, reading, look, discover = S.home, S.reading, S.look, S.discover
+    local device, tools, system, dev = S.device, S.tools, S.system, S.dev
+
+    -- Home -----------------------------------------------------------
+    -- the quote is the sleep screen's (Device)
+    local quote = takeRows(home.items, { _("Quote on the sleep screen") })[1]
+    -- the start menu is the News page: where it sits, and its news
+    local h = findHeading(home.items, _("Start menu"))
+    if h then
+        home.items[h] = { heading = _("News page") }
+        table.insert(home.items, h + 1, submenu(_("News"),
+            _("Which sources the News page gets, and when its items are deleted."), nil,
+            { sub_item_table_func = newsItems }))
+    end
+    -- status line: one row
+    local i = findRow(home.items, { _("Status line with icons") })
+    if i then
+        local lines = takeRows(home.items, { _("Status line with icons"), _("Status line") })
+        table.insert(home.items, i, submenu(_("Status line"),
+            _("The line of figures in the top panel: ShelfTechUI's icons, or Home's own line of words."), lines))
+    end
+    -- gestures on home: one row
+    i = findRow(home.items, { _("Swipe down on home") })
+    if i then
+        local g = takeRows(home.items, { _("Swipe down on home"), _("Edge swipes on home"), _("More options") })
+        -- (More options holds "Swipe down from any screen": its rows in here)
+        local rows = {}
+        for _j, it in ipairs(g) do
+            if rowName(it) == _("More options") then
+                for _k, c in ipairs(children(it)) do rows[#rows + 1] = c end
+            else rows[#rows + 1] = it end
+        end
+        table.insert(home.items, i, submenu(_("Gestures on home"),
+            _("Swiping down on home, from the edges, and from any screen."), rows))
+    end
+    -- the library: one row, under Shelves (its page, then its settings)
+    h = findHeading(home.items, _("Library"))
+    if h then
+        local lib = takeRows(home.items, { _("Library & search"), _("Library"), _("For you") })
+        table.remove(home.items, h)
+        local rows = {}
+        for _j, it in ipairs(lib) do
+            local n = rowName(it)
+            if n == _("Library") then
+                local c = {}
+                for k, v in pairs(it) do c[k] = v end
+                c.text = _("Open the library")
+                table.insert(rows, 1, c)
+            elseif n == _("Library & search") then
+                for _k, ch in ipairs(children(it)) do rows[#rows + 1] = ch end
+            else
+                rows[#rows + 1] = it
+            end
+        end
+        local at = findHeading(home.items, _("Top panel")) or (#home.items + 1)
+        if #rows > 0 then
+            table.insert(home.items, at, submenu(_("Library"),
+                _("Every book on one page; scanning books for their details, page counts, collections, how authors' names are written; and putting For you back."), rows))
+        end
+    end
+
+    -- Reading --------------------------------------------------------
+    i = findRow(reading.items, { _("Wrapped") })
+    if i then
+        local w = takeRows(reading.items, { _("Wrapped: this year"), _("Wrapped: last year"), _("Tell me in December"),
+            _("Wrapped key on home"), _("Recap"), _("Monthly recap"), _("Books read as more than one copy") })
+        table.insert(reading.items, i, submenu(_("Wrapped and Recap"),
+            _("Your year in books, and each month's: open them, and when they're offered on home."), w))
+    end
+    -- looking words up: Tools' settings, here
+    local lookup = takeRows(tools.items, { _("Look-up settings") })[1]
+    if lookup then
+        table.insert(reading.items, { heading = _("Looking up words") })
+        table.insert(reading.items, lookup)
+    end
+
+    -- Look -----------------------------------------------------------
+    i = findRow(look.items, { _("Text size") })
+    if i then
+        local sz = takeRows(look.items, { _("Interface size"), _("Text size") })
+        table.insert(look.items, i, submenu(_("Sizes"),
+            _("How big everything is (interface size), and each kind of text on home on its own."), sz))
+    end
+
+    -- Discover -------------------------------------------------------
+    i = findRow(discover.items, { _("Libraries") })
+    if i then
+        local st = takeRows(discover.items, { _("Libraries"), _("Your libraries"), _("Library priority"), _("Formats"),
+            _("Language of the books"), _("Order of results"), _("Z-Library"), _("Reset the store's choices"),
+            _("Clear the store's covers") })
+        table.insert(discover.items, i, submenu(_("Store settings"),
+            _("Which libraries the store asks and in what order, your own libraries, formats, language and the order of results."), st))
+    end
+
+    -- Device ---------------------------------------------------------
+    local misc = takeRows(device.items, { _("Keyboard, time and more") })[1]
+    if misc then
+        local kids = children(misc)
+        local function kid(name)
+            for _j, c in ipairs(kids) do
+                local n = rowName(c)
+                if n and n:sub(1, #name) == name then return c end
+            end
+        end
+        local at = findHeading(device.items, _("Wi-Fi and Transfer")) or (#device.items + 1)
+        local keyboard = kid(_("Keyboard"))
+        local stui_kb = takeRows(dev.items, { _("ShelfTechUI keyboard") })[1]
+        local add = {}
+        if keyboard or stui_kb then
+            add[#add + 1] = submenu(_("Keyboard"), _("ShelfTechUI's keyboard or KOReader's, its look, layouts and languages."), nil,
+                { sub_item_table_func = function()
+                    local t = {}
+                    if stui_kb then t[#t + 1] = stui_kb end
+                    for _j, c in ipairs(children(keyboard)) do t[#t + 1] = c end
+                    return t
+                end })
+            -- (still among Developer settings' switches too)
+            if stui_kb then
+                local d = findRow(dev.items, { _("Insights for reading progress") })
+                table.insert(dev.items, (d or #dev.items) + 1, stui_kb)
+            end
+        end
+        local time = kid(_("Time and date"))
+        if time then add[#add + 1] = time end
+        local sleep = {}
+        if quote then sleep[#sleep + 1] = quote end
+        for _j, n in ipairs({ _("Autosuspend timeout"), _("Autoshutdown timeout"), _("Device status alerts") }) do
+            local c = kid(n)
+            if c then sleep[#sleep + 1] = c end
+        end
+        if #sleep > 0 then
+            add[#add + 1] = submenu(_("Battery and sleep"),
+                _("The quote on the sleep screen, when it sleeps and turns off by itself, and its battery and charging alerts."), sleep)
+        end
+        local rest = {}
+        local taken = {}
+        for _j, r in ipairs(add) do taken[r] = true end
+        for _j, c in ipairs(kids) do
+            local n = rowName(c) or ""
+            local skip = c == keyboard or c == time
+            for _k, sl in ipairs(sleep) do if c == sl then skip = true end end
+            if not skip and n ~= "" and n ~= "KOMenu:separator" then rest[#rest + 1] = c end
+        end
+        if #rest > 0 then add[#add + 1] = submenu(_("More options"), _("Settings most people never need to change."), rest) end
+        for k, r in ipairs(add) do table.insert(device.items, at + k - 1, r) end
+    elseif quote then
+        table.insert(device.items, quote)
+    end
+
+    -- Tools ----------------------------------------------------------
+    -- (look-ups and searches are things to do, in the menus and on home;
+    -- the vocabulary builder is Reading's My words)
+    takeRows(tools.items, { _("Dictionary lookup history"), _("Dictionary lookup"), _("Vocabulary builder"),
+        _("Wikipedia lookup"), _("Wikipedia history"), _("Last file search results"), _("File search") })
+    dropEmptyHeadings(tools.items)
+
+    -- System ---------------------------------------------------------
+    -- (places to go, on home and in the start menu)
+    h = findHeading(system.items, _("Shortcuts"))
+    if h then
+        while system.items[h + 1] and not system.items[h + 1].heading do table.remove(system.items, h + 1) end
+        table.remove(system.items, h)
+    end
+    h = findHeading(system.items, _("Updates"))
+    if h then
+        local rows = {}
+        while system.items[h + 1] and not system.items[h + 1].heading do rows[#rows + 1] = table.remove(system.items, h + 1) end
+        system.items[h] = submenu(_("Updates"),
+            _("ShelfTechUI's updates: check now or by itself, betas, going back a version; and KOReader's."), rows,
+            { mandatory_func = function()
+                local U = require("bos_update")
+                local rel = U.available()
+                return rel and T(_("%1 available"), rel.version) or U.installed()
+            end })
+        table.insert(system.items, h, { heading = _("ShelfTechUI") })
+        -- (About and Reset under the same heading, after it)
+        local s2 = findHeading(system.items, _("ShelfTechUI"))
+        local s3
+        for j = #system.items, 1, -1 do if system.items[j].heading == _("ShelfTechUI") and j ~= s2 then s3 = j end end
+        if s3 then table.remove(system.items, s3)
+            local moved = {}
+            while system.items[s3] and not system.items[s3].heading do moved[#moved + 1] = table.remove(system.items, s3) end
+            for k, r in ipairs(moved) do table.insert(system.items, s2 + 1 + k, r) end
+        end
+    end
+
+    -- Developer settings -----------------------------------------------
+    local function fold(heading, text, description)
+        local at = findHeading(dev.items, heading)
+        if not at then return end
+        local rows = {}
+        while dev.items[at + 1] and not dev.items[at + 1].heading do rows[#rows + 1] = table.remove(dev.items, at + 1) end
+        dev.items[at] = submenu(text, description, rows)
+    end
+    local fbh = findHeading(dev.items, _("KOReader's file browser"))
+    if fbh then table.insert(dev.items, fbh, { heading = _("KOReader's own") }) end
+    fold(_("KOReader's file browser"), _("KOReader's file browser"),
+        _("Its display mode, sorting and settings, behind home."))
+    fold(_("KOReader's screens in your theme"), _("KOReader's screens in your theme"),
+        _("Which of KOReader's own screens take your theme."))
+    -- (their note goes inside the screens' list)
+    local n = findHeading(dev.items, _("Note"))
+    if n then
+        local note = dev.items[n + 1]
+        table.remove(dev.items, n) if note and not note.heading then table.remove(dev.items, n) end
+        local screens = dev.items[findRow(dev.items, { _("KOReader's screens in your theme") }) or 0]
+        if screens and note then table.insert(screens.sub_item_table, note) end
+    end
 end
 
 function Page.items()

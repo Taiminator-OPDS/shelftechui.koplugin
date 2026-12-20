@@ -50,10 +50,18 @@ M.PRESETS = {
 }
 
 M.UA = "Mozilla/5.0 (Linux; Kindle) KOReader ShelfTechUI"
-local KEEP, EVERY = 60, 30 * 60
+local KEEP = 60
+-- How often the feeds are looked at when the News page opens (Store
+-- "news_every", minutes; 0: every time it opens; -1: only with ⟳).
+M.EVERY = { 0, 30, 60, 180, 360, 1440, -1 }
 M.KEEP_DAYS = { 1, 3, 7, 14, 30 }
 
 local function Store() return require("bos_settings_store") end
+function M.every()
+    local m = Store().get("news_every")
+    if m == nil then m = 30 end
+    return m
+end
 
 -- ------------------------------------------------------------------ state
 
@@ -221,7 +229,9 @@ function M._get(url)
         local sink = {}
         socketutil:set_timeout(10, 45)
         local _r, code, headers = http.request{ url = url, method = "GET", sink = socketutil.table_sink(sink),
-            headers = { ["User-Agent"] = M.UA, ["Accept"] = "*/*" } }
+            -- (the feed as it is now, not a copy kept along the way)
+            headers = { ["User-Agent"] = M.UA, ["Accept"] = "*/*",
+                ["Cache-Control"] = "no-cache", ["Pragma"] = "no-cache" } }
         socketutil:reset_timeout()
         if (code == 301 or code == 302 or code == 303 or code == 307 or code == 308) and headers and headers.location then
             local loc = headers.location
@@ -249,7 +259,10 @@ end
 
 function M.refresh(done, force)
     if M._busy then return end
-    if not force and (get("checked") or 0) > os.time() - EVERY then return end
+    if not force then
+        local m = M.every()
+        if m < 0 or (get("checked") or 0) > os.time() - m * 60 then return end
+    end
     local NetworkMgr = require("ui/network/manager")
     if not NetworkMgr:isOnline() then
         if force then
@@ -260,6 +273,8 @@ function M.refresh(done, force)
         end
         return
     end
+    -- (Delete all used to keep what it deleted from coming back: let it)
+    if not get("gone2") then put("gone", nil) put("gone2", true) end
     local todo = {}
     for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, only = s.only } end end
     if #todo == 0 then return end
@@ -368,7 +383,117 @@ td, th { border: 1px solid #888; padding: .15em .4em; vertical-align: top; }
 
 local function xmlEsc(s) return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")) end
 
---- (background only) writes an EPUB: meta { title, author, date, lang },
+-- ------------------------------------------------------------------ covers
+
+-- A news book's cover: a newspaper's front page, its masthead the source,
+-- its headline the title, then a picture and columns of print. 600 x 900.
+local CW, CH = 600, 900
+
+function M.cover(title, masthead, date, path)
+    local Blitbuffer = require("ffi/blitbuffer")
+    local Font = require("ui/font")
+    local Screen = require("device").screen
+    local TextBoxWidget = require("ui/widget/textboxwidget")
+    local Look = require("bos_look")
+    local INK, GREY, PAPER = Blitbuffer.COLOR_BLACK, Blitbuffer.Color8(0x99), Blitbuffer.Color8(0xF4)
+    -- (faces are asked in points and scaled to the screen: these are pixels)
+    local unit = Screen:scaleBySize(1000) / 1000
+    local function face(file, px) return Look.face(file, math.max(6, math.floor(px / unit + 0.5))) end
+    local bb = Blitbuffer.new(CW, CH, Blitbuffer.TYPE_BB8)
+    bb:fill(PAPER)
+    local M0 = 30
+    local W = CW - 2 * M0
+    local function box(text, f, y, h, align)
+        local tb = TextBoxWidget:new{ text = text, face = f, width = W, alignment = align or "center",
+            fgcolor = INK, bgcolor = PAPER, height = h, height_overflow_show_ellipsis = true, line_height = 0.1 }
+        local sz = tb:getSize()
+        tb:paintTo(bb, M0, y)
+        tb:free()
+        return sz.h
+    end
+    -- the masthead, as big as fits on one line
+    local mast = masthead and masthead ~= "" and masthead or "The News"
+    local y = M0
+    local px = 84
+    local mf
+    local TextWidget = require("ui/widget/textwidget")
+    repeat
+        mf = face("PirataOne-Regular.ttf", px)
+        local tw = TextWidget:new{ text = mast, face = mf }
+        local w1 = tw:getWidth()
+        tw:free()
+        if w1 <= W then break end
+        px = px - 4
+    until px < 30
+    y = y + box(mast, mf, y, nil) + 6
+    -- the rules and the date line
+    bb:paintRect(M0, y, W, 4, INK)
+    y = y + 9
+    local dline = (date and date ~= "" and date or os.date("%A, %B %d, %Y")) .. "  \u{00B7}  " .. _("Late edition")
+    y = y + box(dline, face("stui-LibreCaslonText-Italic.ttf", 19), y, nil)
+    y = y + 4
+    bb:paintRect(M0, y, W, 1, INK)
+    y = y + 22
+    -- the headline: the title, as big as fits in five lines
+    local zone = 330
+    local hpx = 88
+    local hf, hh
+    repeat
+        hf = face("stui-LibreCaslonText-Bold.ttf", hpx)
+        local tb = TextBoxWidget:new{ text = title or "", face = hf, width = W, alignment = "center", line_height = 0.1 }
+        hh = tb:getSize().h
+        tb:free()
+        if hh <= zone then break end
+        hpx = hpx - 3
+    until hpx < 26
+    -- (a short one sits in the middle of its room)
+    local off = math.max(0, math.floor((zone - math.min(hh, zone)) / 2))
+    bb:paintRect(M0, y, W, zone, PAPER)
+    box(title or "", hf, y + off, zone - off, "center")
+    y = y + zone + 22
+    bb:paintRect(M0, y, W, 2, INK)
+    y = y + 18
+    -- a picture (hatched) on the left, columns of print beside and below
+    local bottom = CH - M0
+    local pw = math.floor(W * 0.46)
+    local ph = math.min(230, bottom - y - 40)
+    if ph > 60 then
+        bb:paintRect(M0, y, pw, ph, Blitbuffer.Color8(0xC8))
+        for k = -ph, pw, 10 do
+            for t = 0, ph - 1, 2 do
+                local x = M0 + k + t
+                if x >= M0 and x < M0 + pw then bb:paintRect(x, y + t, 2, 2, Blitbuffer.Color8(0x8C)) end
+            end
+        end
+        bb:paintBorder(M0, y, pw, ph, 1, INK)
+    end
+    local function column(x, y0, w, y1)
+        local yy = y0
+        while yy + 6 < y1 do
+            local len = w
+            -- (paragraphs end short now and then)
+            if math.floor(yy / 9) % 7 == 6 then len = math.floor(w * 0.55) end
+            bb:paintRect(x, yy, len, 4, GREY)
+            yy = yy + 11
+        end
+    end
+    local cx = M0 + pw + 18
+    local cw = math.floor((M0 + W - cx - 18) / 2)
+    column(cx, y, cw, bottom)
+    column(cx + cw + 18, y, cw, bottom)
+    bb:paintRect(cx + cw + 8, y, 1, bottom - y, GREY)
+    if ph > 60 then
+        local w3 = math.floor((pw - 18) / 2)
+        column(M0, y + ph + 16, w3, bottom)
+        column(M0 + w3 + 18, y + ph + 16, w3, bottom)
+    end
+    bb:writePNG(path)
+    bb:free()
+    return true
+end
+
+--- (background only) writes an EPUB: meta { title, author, date, lang,
+--- masthead (a newspaper cover with that name, the title its headline) },
 --- the body's HTML, and its contents { { level, id, text } }.
 function M.writeEpub(path, meta, body, toc)
     local Archiver = require("ffi/archiver")
@@ -377,6 +502,16 @@ function M.writeEpub(path, meta, body, toc)
     if not epub:open(tmp, "epub") then return false end
     local now = os.time()
     local title = xmlEsc(meta.title or "")
+    -- the cover (a newspaper's front page), when there's a masthead for it
+    local cover
+    if meta.masthead then
+        local cp = path .. ".cover.png"
+        if pcall(M.cover, meta.title, meta.masthead, meta.date, cp) then
+            local f = io.open(cp, "rb")
+            if f then cover = f:read("*a") f:close() end
+        end
+        os.remove(cp)
+    end
     epub:setZipCompression("store")
     epub:addFileFromMemory("mimetype", "application/epub+zip", now)
     epub:setZipCompression("deflate")
@@ -388,16 +523,18 @@ function M.writeEpub(path, meta, body, toc)
 <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="id" version="2.0">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:title>%s</dc:title><dc:creator>%s</dc:creator><dc:date>%s</dc:date><dc:language>%s</dc:language>
-<dc:identifier id="id">%s</dc:identifier><dc:subject>%s</dc:subject>
+<dc:identifier id="id">%s</dc:identifier><dc:subject>%s</dc:subject>%s
 </metadata>
 <manifest>
 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
 <item id="css" href="style.css" media-type="text/css"/>
-<item id="text" href="text.html" media-type="application/xhtml+xml"/>
+<item id="text" href="text.html" media-type="application/xhtml+xml"/>%s
 </manifest>
 <spine toc="ncx"><itemref idref="text"/></spine>
 </package>]], title, xmlEsc(meta.author or ""), meta.date or "", meta.lang or "en", xmlEsc(meta.id or path),
-        xmlEsc(meta.subject or "")), now)
+        xmlEsc(meta.subject or ""), cover and '\n<meta name="cover" content="cover"/>' or "",
+        cover and '\n<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>' or ""), now)
+    if cover then epub:addFileFromMemory("OEBPS/cover.png", cover, now) end
     local nav, depth = {}, 1
     for i, t in ipairs(toc) do
         depth = math.max(depth, t.level)
@@ -499,7 +636,7 @@ function M.build(item, src, dir)
         why = M.problem(feed, code)
         local html = not why and M.feedText(feed, item.link)
         if html then
-            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
+            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name },
                 balance(head(item) .. html), { { level = 1, id = "t", text = item.title or "" } })
             if ok then return path end
         end
@@ -509,14 +646,14 @@ function M.build(item, src, dir)
         why = M.problem(page, code)
         local art = not why and M.articleOf(page)
         if art then
-            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link },
+            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name },
                 balance(head(item) .. art), { { level = 1, id = "t", text = item.title or "" } })
             if ok then return path end
         end
     end
     if item.text and item.text ~= "" then
         local body = head(item) .. "<p>" .. xmlEsc(item.text):gsub("\n", "</p><p>") .. "</p>"
-        local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link }, body,
+        local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name }, body,
             { { level = 1, id = "t", text = item.title or "" } })
         if ok then return path end
     end
@@ -528,7 +665,11 @@ function M.markRead(item, read)
     if read == nil then read = true end
     local all = get("items") or {}
     for _i, it in ipairs(all[item.src] or {}) do
-        if it.link == item.link then it.read = read or nil it.file = item.file or it.file end
+        if it.link == item.link then
+            it.read = read or nil
+            it.file = item.file or it.file
+            it.covered = item.covered or it.covered
+        end
     end
     put("items", all)
 end
@@ -545,7 +686,10 @@ end
 
 -- deletes the items `drop(it)` picks, with their books; remembers them as
 -- gone (60 days, so a feed still listing them doesn't bring them back)
-local function drop(pick)
+-- Items dropped (not pinned ones), with their books. remember: they're
+-- not brought back by their feed (hidden, or deleted for their age); Delete
+-- all leaves them free to come back while the feed still lists them.
+local function drop(pick, remember)
     local all, gone = get("items") or {}, get("gone") or {}
     local now, n = os.time(), 0
     for id, list in pairs(all) do
@@ -553,7 +697,7 @@ local function drop(pick)
         for _i, it in ipairs(list) do
             if not it.pinned and pick(it) then
                 n = n + 1
-                gone[it.link] = now
+                if remember then gone[it.link] = now end
                 if it.file then
                     pcall(function() require("docsettings"):open(it.file):purge() end)
                     os.remove(it.file)
@@ -573,18 +717,22 @@ end
 --- One item hidden for good: gone, with its book (not a pinned one: 0).
 function M.hide(item)
     if item.pinned then return 0 end
-    return drop(function(it) return it.link == item.link end)
+    return drop(function(it) return it.link == item.link end, true)
 end
 
 --- Deletes every item but the pinned ones; how many went.
-function M.purge() return drop(function() return true end) end
+function M.purge()
+    local n = drop(function() return true end)
+    put("checked", nil)
+    return n
+end
 
 --- Deletes what's older than the auto-delete setting (pinned ones kept).
 function M.autoPurge()
     local days = Store().get("news_keep_days")
     if not days then return 0 end
     local cut = os.time() - days * 86400
-    return drop(function(it) return (it.seen or 0) < cut end)
+    return drop(function(it) return (it.seen or 0) < cut end, true)
 end
 
 local function show(file)
@@ -595,6 +743,37 @@ local function show(file)
     else
         ReaderUI:showReader(file)
     end
+end
+
+--- News books made before they had covers: each given the newspaper cover
+--- as its cover (KOReader's custom cover), a few at a time; true when any
+--- changed.
+function M.coverOld(max)
+    local lfs = require("libs/libkoreader-lfs")
+    local DocSettings = require("docsettings")
+    local all = get("items") or {}
+    local dir = require("datastorage"):getDataDir() .. "/cache/stui_news_covers"
+    local n, changed = 0, false
+    for id, list in pairs(all) do
+        local src = byId(id)
+        for _i, it in ipairs(list) do
+            if n >= (max or 4) then break end
+            if it.file and not it.covered and lfs.attributes(it.file, "mode") == "file" then
+                n = n + 1
+                lfs.mkdir(dir)
+                local png = dir .. "/" .. (it.file:gsub("[^%w]", "_"):sub(-120)) .. ".png"
+                local ok = pcall(M.cover, it.title, src and (src.short or src.name) or nil, it.date, png)
+                if ok and pcall(DocSettings.flushCustomCover, DocSettings, it.file, png) then
+                    it.covered, changed = true, true
+                    -- (home shows the new cover)
+                    pcall(function() require("lib/bookshelf_book_repository").forgetBook(it.file) end)
+                end
+                os.remove(png)
+            end
+        end
+    end
+    if changed then put("items", all) end
+    return changed
 end
 
 function M.open(item, done)
@@ -621,7 +800,7 @@ function M.open(item, done)
             if done then done(false) end
             return
         end
-        item.file, item.read = path, true
+        item.file, item.read, item.covered = path, true, true
         M.markRead(item)
         if done then done(true) end
         show(path)
