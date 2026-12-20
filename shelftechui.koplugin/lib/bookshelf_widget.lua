@@ -1210,17 +1210,6 @@ function BookshelfWidget:_rebuild()
         end
         active_chips[#active_chips + 1] = { key = tab.id, label = display }
     end
-    -- Wrapped: its own key at the dock's right end, behind a line, as the
-    -- news key is at its left (_buildFooterRow): there while the year's
-    -- Wrapped is ready (from 1 December to 9 January), or last month's Recap
-    -- (the 1st to the 10th), dark until you've opened it, light after
-    -- (bos_wrapped.ready).
-    local okW, wrapped_year, wrapped_seen = pcall(function() return require("bos_wrapped").ready() end)
-    self._dock_wrapped = (okW and wrapped_year) and {
-        year = wrapped_year, seen = wrapped_seen,
-        -- fa-gift (U+F06B); a Recap ("2026-11"): fa-calendar (U+F073)
-        glyph = type(wrapped_year) == "string" and "\xEF\x81\xB3" or "\xEF\x81\xAB",
-    } or nil
     -- Hide the strip when 0 or 1 chips are enabled (a single full-width
     -- chip is just a non-interactive label) AND no drill-down is active
     -- (the breadcrumb still needs the strip's slot for back-navigation).
@@ -5944,7 +5933,6 @@ function BookshelfWidget:_dockChipsW(content_w)
     end
     local news = self:_dockNewsW()
     return content_w - 2 * Screen:scaleBySize(2) - (news > 0 and news + sep or 0)
-        - (self._dock_wrapped and cell + sep or 0)
 end
 
 -- _dockTabMenu(key) -- a hold on a tab in the dock: add a tab after it, put
@@ -6094,8 +6082,8 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     local menu_pos = self:_startMenuPosition()
     local in_folder = self._divider_nav ~= nil
     local news
-    -- (in a folder: back and forward keys at the ends, in news's and
-    -- Wrapped's places; forward greyed with nothing to go forward to)
+    -- (in a folder: back and forward keys at the ends, back in news's
+    -- place; forward greyed with nothing to go forward to)
     local function key(dir, enabled, fn)
         local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
         local colour = enabled and ink or Blitbuffer.COLOR_GRAY_9
@@ -6153,38 +6141,13 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
         bb:paintRect(x, y, sep_w, hh, paper)
         bb:paintRect(x + px(3), y, sep_w - 2 * px(3), hh, ink)
     end
-    -- Wrapped's key (dark until it's been opened)
-    local wrapped
-    local wr = not in_folder and self._dock_wrapped
-    if wr then
-        local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
-        local g = TextWidget:new{ text = wr.glyph, face = Font:getFace("symbols", 20),
-            fgcolor = wr.seen and ink or paper }
-        local Gift = Widget:extend{}
-        function Gift:getSize() return Geom:new{ w = cw, h = chh } end
-        function Gift:paintTo(bb, x, y)
-            if not wr.seen then
-                bb:paintRoundedRect(x + px(5), y + px(5), cw - 2 * px(5), chh - 2 * px(5), ink, Look.S(8))
-            end
-            local gs = g:getSize()
-            g:paintTo(bb, x + math.floor((cw - gs.w) / 2), y + math.floor((chh - gs.h) / 2))
-        end
-        wrapped = InputContainer:new{ dimen = Geom:new{ w = cw, h = chh }, Gift:new{} }
-        wrapped.ges_events = { TapGift = { GestureRange:new{ ges = "tap", range = function() return wrapped.dimen end } } }
-        function wrapped:onTapGift()
-            local okY, year = pcall(function() return require("bos_wrapped").ready() end)
-            if okY and year then require("bos_wrapped").open(year) end
-            return true
-        end
-    end
     local chips = self._chip_bar
-    -- (in order, a line between each two: the news key, the tabs, Wrapped,
-    -- the news key when it's set to the right)
+    -- (in order, a line between each two: the news key, the tabs, the news
+    -- key when it's set to the right)
     local seq = {}
     if back_key then seq[#seq + 1] = back_key end
     if news and menu_pos ~= "right" then seq[#seq + 1] = news end
     if chips then seq[#seq + 1] = chips end
-    if wrapped then seq[#seq + 1] = wrapped end
     if fwd_key then seq[#seq + 1] = fwd_key end
     if news and menu_pos == "right" then seq[#seq + 1] = news end
     for i, w in ipairs(seq) do

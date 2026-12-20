@@ -1151,7 +1151,7 @@ function M.settingsItems()
                 local u = M.lastDay()
                 return T(_("Wrapped key on home until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
             end,
-            description = _("The gift key at the end of home's shelf tabs comes on 1 December. Pick the last day it stays."),
+            description = _("Wrapped's banner at the top of the start menu comes on 1 December. Pick the last day it stays."),
             keep_menu_open = true,
             callback = function(touchmenu)
                 local function show(v) return v == 0 and _("31 December") or T(_("%1 January"), v) end
