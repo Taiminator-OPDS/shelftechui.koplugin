@@ -1230,8 +1230,8 @@ function BookshelfWidget:_rebuild()
     -- (the tabs are in the dock at the foot, ShelfTechUI: nothing of theirs
     -- above the shelves; the dock leaves them out on the same terms the
     -- strip once hid)
-    -- (in a folder, a sub-shelf or a search the dock shows the trail, with
-    -- back and forward at its ends)
+    -- (in a folder, a sub-shelf or a search the dock has back and forward at
+    -- its ends, the trail written above it)
     local dock_hidden = (#active_chips <= 1) and (#self._drilldown_path == 0)
                           and #shelf_chain == 0
     local hide_chip_bar = false   -- (its slot holds the divider band)
@@ -1567,7 +1567,6 @@ function BookshelfWidget:_rebuild()
     -- explicit exit from search mode; tapping the chip pill or the query
     -- crumb re-opens the search dialog with the current query prefilled
     -- (lets the user fix typos without starting over).
-    local chip_pill_glyph = in_search_mode and "\xEF\x80\x82" or nil
     local chip_pill_label
     if in_search_mode then
         chip_pill_label = _("Search results")
@@ -1625,9 +1624,9 @@ function BookshelfWidget:_rebuild()
         #active_chips, tostring(hide_chip_bar),
         tostring(breadcrumb_path and #breadcrumb_path or nil),
         #self._drilldown_path))
-    -- Going back up (a folder, a sub-shelf, a search): a crumb in the dock's
-    -- trail, or its back key. depth -1: out of the search; 0: the top of
-    -- the tab; N: that level.
+    -- Going back up (a folder, a sub-shelf, a search): the dock's back key,
+    -- or a level picked from the trail above it. depth -1: out of the
+    -- search; 0: the top of the tab; N: that level.
     local function crumb_to(depth)
         if depth == -1 then
             self:_drillBackTo(0)
@@ -1653,14 +1652,12 @@ function BookshelfWidget:_rebuild()
         width             = self:_dockChipsW(content_w),
         bare              = true,   -- (the dock's frame is its outline)
         height            = _dockChipH(),
-        -- (in a folder: the trail; the dock's ends are back and forward)
-        breadcrumb_path   = breadcrumb_path,
-        chip_pill_label   = chip_pill_label,
-        chip_pill_glyph   = chip_pill_glyph,
-        on_pill_hold      = in_search_mode and function()
-            self:_showSearchViewModePicker()
+        -- (in a folder the tabs stay: back and forward are the dock's ends,
+        -- the trail a line of text above it)
+        on_active_tap     = self._divider_nav and function()
+            -- (the tab you're on, tapped in a folder: its top)
+            if in_search_mode then crumb_to(-1) else crumb_to(0) end
         end or nil,
-        on_breadcrumb     = crumb_to,
         -- show_parent points the strip at the window-level widget so
         -- its tap-feedback can flag a repaint. UIManager:setDirty only
         -- accepts widgets registered with UIManager:show.
@@ -6023,19 +6020,53 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
         dimen = Geom:new{ w = self.width, h = footer_h },
         allow_mirroring = false,
     }
-    -- where you are, and how to go on
-    if (total_pages or 1) > 1 then
-        local page = math.min(self.page or 1, total_pages)
-        local tw = TextWidget:new{
-            text = T(_("Swipe for more \u{00B7} %1 of %2"), page, total_pages),
-            face = Font:getFace("cfont", 12), fgcolor = Blitbuffer.COLOR_DARK_GRAY,
-        }
-        local hit = InputContainer:new{ dimen = Geom:new{ w = tw:getSize().w + px(40), h = hint_h },
-            CenterContainer:new{ dimen = Geom:new{ w = tw:getSize().w + px(40), h = hint_h }, tw } }
-        hit.ges_events = { TapHint = { GestureRange:new{ ges = "tap", range = function() return hit.dimen end } } }
-        local bw = self
-        function hit:onTapHint() bw:_openPageJump() return true end
-        row[#row + 1] = CenterContainer:new{ dimen = Geom:new{ w = self.width, h = hint_h }, hit }
+    -- where you are, and how to go on: in a folder its trail on the left
+    -- ("Reading › Discworld › Rincewind"; a tap: pick a level), and "Swipe
+    -- for more · 1 of 3" (a tap: go to a page), centred at the top level
+    local bw = self
+    local HorizontalSpan = require("ui/widget/horizontalspan")
+    local function line(text, w, on_tap)
+        local tw = TextWidget:new{ text = text, face = Font:getFace("cfont", 12),
+            fgcolor = Blitbuffer.COLOR_DARK_GRAY, max_width = w, truncate_with_ellipsis = true }
+        local tsz = tw:getSize()
+        local hit = InputContainer:new{ dimen = Geom:new{ w = tsz.w + px(24), h = hint_h },
+            CenterContainer:new{ dimen = Geom:new{ w = tsz.w + px(24), h = hint_h }, tw } }
+        hit.ges_events = { TapLine = { GestureRange:new{ ges = "tap", range = function() return hit.dimen end } } }
+        function hit:onTapLine() on_tap(hit.dimen) return true end
+        return hit
+    end
+    local nav = self._divider_nav
+    local pages_line = (total_pages or 1) > 1 and T(_("Swipe for more \u{00B7} %1 of %2"),
+        math.min(self.page or 1, total_pages), total_pages) or nil
+    local margin = math.floor((self.width - content_w) / 2)
+    if nav then
+        local function clean(t) return ((t or ""):gsub("%[icon=[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+        local parts_t = { clean(nav.root) }
+        for _i, c in ipairs(nav.crumbs) do parts_t[#parts_t + 1] = clean(c.label) end
+        local trail = table.concat(parts_t, " \u{203A} ")
+        local pages_w = pages_line and TextWidget:new{ text = pages_line, face = Font:getFace("cfont", 12) }:getSize().w + px(24) or 0
+        row[#row + 1] = LeftContainer:new{ dimen = Geom:new{ w = self.width, h = hint_h },
+            HorizontalGroup:new{ HorizontalSpan:new{ width = margin },
+                line(trail, content_w - pages_w - px(16), function(r)
+                    local items = {}
+                    if not nav.search then
+                        items[1] = { text = parts_t[1], callback = function() nav.go(0) end }
+                        for i = 1, #nav.crumbs - 1 do
+                            items[#items + 1] = { text = string.rep("  ", i) .. parts_t[i + 1], callback = function() nav.go(i) end }
+                        end
+                    else
+                        items[1] = { text = _("Leave the search"), callback = function() nav.go(-1) end }
+                    end
+                    if #items > 0 then require("bos_ui").openList(items, r) end
+                end) } }
+        if pages_line then
+            row[#row + 1] = RightContainer:new{ dimen = Geom:new{ w = self.width, h = hint_h },
+                HorizontalGroup:new{ line(pages_line, content_w, function() bw:_openPageJump() end),
+                    HorizontalSpan:new{ width = margin } } }
+        end
+    elseif pages_line then
+        row[#row + 1] = CenterContainer:new{ dimen = Geom:new{ w = self.width, h = hint_h },
+            line(pages_line, content_w, function() bw:_openPageJump() end) }
     end
     local dock_top = hint_h + px(DOCK_GAP)
     if self._selection:isActive() then

@@ -1,26 +1,8 @@
 -- bookshelf_chip_bar.lua
--- Two render modes:
---
---   1. Default (chips list): segmented control of N chips (Recent / Latest /
---      Series / ★ etc). Active chip inverts (black fill, paper text); tap
---      dispatches on_change(key).
---
---   2. Breadcrumb (drill-down): when `breadcrumb_path` is a non-empty array
---      of { label } records, the strip renders as a chip-shaped "pill" for
---      the current chip type followed by ">"-separated crumbs:
---
---         [Series] > Foundation > Asimov, Isaac
---
---      Tap dispatch:
---         * the chip pill         → on_breadcrumb(0)  (pop to top level)
---         * a crumb at index i    → on_breadcrumb(i)  (pop to that depth)
---
---      Truncation: when the assembled width would exceed self.width, older
---      crumbs are replaced from the left with a single "…" entry until it
---      fits, keeping the chip pill + (optionally) ellipsis + the deepest
---      crumb visible. Tapping the ellipsis is a no-op (resolves to the
---      first non-truncated crumb's depth in practice — but the deepest
---      crumb stays a clear target).
+-- The tabs: a segmented control of N chips (Recent / Latest / Series / ★
+-- etc). The active chip inverts (black fill, paper text); a tap dispatches
+-- on_change(key). (In a folder, home's dock has back and forward keys and
+-- writes the trail above it.)
 --
 -- Border-butting approach (chips mode): chips are joined by giving each
 -- chip (after the first) a padding_left = -Size.border.thin. If KOReader's
@@ -470,19 +452,13 @@ local ChipBar = InputContainer:extend{
     active            = nil,   -- key of the currently-selected chip
     selected_key      = nil,   -- the active chip key for pagination; defaults to self.active
     focused_key       = nil,   -- D-pad cursor: chip with focus ring in chips mode (nil = none)
-    focused_depth     = nil,   -- D-pad cursor: zone depth with focus ring in breadcrumb mode (nil = none)
-    breadcrumb_path   = nil,   -- list of { label } — when non-empty, breadcrumb mode
-    chip_pill_label   = nil,   -- label for the chip pill in breadcrumb mode (e.g. "Series")
-    chip_pill_glyph   = nil,   -- nerd-font glyph for the chip pill (overrides label)
-    back_label        = nil,   -- when set, prepend a Back pill (depth -1) before the chip pill
     width             = nil,
     height            = nil,
     on_change         = nil,   -- function(key) — chips mode tap
-    on_breadcrumb     = nil,   -- function(depth) — breadcrumb mode tap
-    on_pill_hold      = nil,   -- function() — long-press the chip pill (breadcrumb mode)
     on_hold           = nil,   -- function(key) — chips mode long-press
     on_page_change    = nil,   -- function() — chip page changed (for pre-warm)
     bare              = nil,   -- no outline of its own (home's dock frames it)
+    on_active_tap     = nil,   -- function(key) -- a tap on the active tab (else its editor)
     show_parent       = nil,   -- window-level widget, used as setDirty target
 }
 
@@ -582,136 +558,6 @@ local function _actionButton(o)
     return group
 end
 
--- A breadcrumb pill: a rounded, outlined pill with white inside. A chained
--- pill (one after another) starts with a chevron, in the room where the old
--- arrow-tag tips used to overlap; text labels get that tip_w of extra left
--- padding so they sit inside the pill.
---
--- Returns (widget, placement_w, tip_w): placement_w is what the
--- HorizontalGroup lays out; tip_w the chevron's room.
--- A ">" drawn centred in a w by h box (between two crumbs).
-local function _chevron(bb, x, y, w, h, color)
-    local t = math.max(2, Size.border.thin + 1)
-    local a = math.floor(h * 0.16)
-    local cx, cy = x + math.floor(w / 2) + math.floor(a / 2), y + math.floor(h / 2)
-    for i = 0, a do
-        bb:paintRect(cx - a + i, cy - a + i, t, t, color)
-        bb:paintRect(cx - a + i, cy + a - i, t, t, color)
-    end
-end
-
-local function arrowPillFrame(label, h, chained, glyph)
-    -- glyph (optional): a UTF-8 string (typically a nerd-font icon) shown
-    -- in the pill. Three render modes depending on which of label/glyph
-    -- are supplied:
-    --   * label only        — uppercase text (the standard breadcrumb crumb)
-    --   * glyph only        — single icon, point-size 18 to match chip-row
-    --   * glyph + label     — icon + text, side-by-side ("[icon] LABEL")
-    -- The combined mode is used for the search-mode chip pill so the user
-    -- sees "[search] SEARCH RESULTS" instead of just the bare icon.
-    local content_widget, content_w, content_h
-    if glyph and label and label ~= "" then
-        local icon_face, icon_bold = _iconFace(_scaled(18))
-        local icon_tw = TextWidget:new{
-            text    = glyph,
-            face    = icon_face,
-            bold    = icon_bold,
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        }
-        local lbl_face, lbl_bold = BFont:getFace("infofont", _scaled(16), { bold = true })
-        local text_tw = CapCentre.centre(TextWidget:new{
-            text    = _chipCase(label),
-            face    = lbl_face,
-            bold    = lbl_bold,
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        })
-        local gap = Space.padding.default
-        content_widget = HorizontalGroup:new{
-            align = "center",
-            icon_tw,
-            HorizontalSpan:new{ width = gap },
-            text_tw,
-        }
-        content_w = icon_tw:getSize().w + gap + text_tw:getSize().w
-        content_h = math.max(icon_tw:getSize().h, text_tw:getSize().h)
-    else
-        local label_text, face, bold
-        if glyph then
-            label_text = glyph
-            face, bold = _iconFace(_scaled(18))
-        else
-            label_text = _chipCase(label)
-            face, bold = BFont:getFace("infofont", _scaled(16), { bold = true })
-        end
-        if not glyph and label_text:find("[icon=", 1, true) then
-            -- A shelf label with an SVG/PNG icon in it (issue 469).
-            content_widget = _buildLabelContent(label, _scaled(16), nil, Blitbuffer.COLOR_BLACK)
-        else
-        content_widget = TextWidget:new{
-            text    = label_text,
-            face    = face,
-            bold    = bold,
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        }
-        if not glyph then CapCentre.centre(content_widget) end
-        end
-        content_w = content_widget:getSize().w
-        content_h = content_widget:getSize().h
-    end
-    local text_w = content_w  -- keep historical names so the layout maths below stay readable
-    local text_h = content_h
-    local h_pad  = Space.padding.large
-    local tip_w  = math.floor(h * 0.4)
-    -- For chained pills the body has a TRIANGULAR NOTCH carved into
-    -- its LEFT side (matching the previous pill's tip shape) AND extra
-    -- tip_w of left padding inside so text doesn't sit on the apex.
-    -- The body's footprint is the same width regardless of where the
-    -- text falls — the notch is just a paint-time exclusion.
-    local left_text_pad = h_pad + (chained and tip_w or 0)
-    local body_w        = text_w + left_text_pad + h_pad
-    -- HorizontalGroup placement width = body_w only. The right tip
-    -- overhangs into the NEXT pill's notch footprint, so successive
-    -- pills overlap by tip_w in absolute coords.
-    local placement_w = body_w
-    local b = Size.border.thin
-
-    -- A rounded pill (the theme's corners, at most a stadium). A chained
-    -- pill keeps its old footprint: the tip_w at its left, where the
-    -- previous pill's arrow tip used to overlap, now holds a chevron
-    -- between the two.
-    local Look = require("bos_look")
-    local ArrowBg = Widget:extend{}
-    function ArrowBg:init()
-        self.dimen = Geom:new{ w = placement_w, h = h }
-    end
-    function ArrowBg:paintTo(bb, x, y)
-        local BLACK = Blitbuffer.COLOR_BLACK
-        local x0 = chained and tip_w or 0
-        local w = placement_w - x0
-        local r = math.min(Look.RADIUS > 0 and Look.RADIUS or math.floor(h / 2), math.floor(h / 2))
-        bb:paintRoundedRect(x + x0, y, w, h, Blitbuffer.COLOR_WHITE, r)
-        bb:paintBorder(x + x0, y, w, h, b, BLACK, r)
-        if chained then _chevron(bb, x, y, tip_w, h, BLACK) end
-    end
-
-    -- Text positioning: x_local = left_text_pad (no notch_w offset
-    -- because the body's local origin is at x_local=0 now).
-    local text_positioned = FrameContainer:new{
-        bordersize   = 0,
-        padding      = 0,
-        padding_left = left_text_pad,
-        padding_top  = math.floor((h - text_h) / 2),
-        content_widget,
-    }
-
-    local pill = OverlapGroup:new{
-        dimen = Geom:new{ w = placement_w, h = h },
-        ArrowBg:new{},
-        text_positioned,
-    }
-    return pill, placement_w, tip_w
-end
-
 -- The shelf menu's ground, and it is SOLID where the top panel around it is a
 -- tint.
 --
@@ -755,20 +601,15 @@ function ChipBar:paintTo(bb, x, y)
     -- wallpaper between an unfilled chip and the strip's bottom edge,
     -- spotted on a PW5.
     local painted = self[1] and self[1].getSize and self[1]:getSize() or nil
-    -- _band_w, when the breadcrumb layout set one, stops the ground at the
-    -- end of the pill trail: the deepest crumb is the name of where you are,
-    -- and it sits on the shelf rather than on a slab of its own.
     self:_paintGround(bb, x, y,
-        self._band_w or math.max(self.width or 0, painted and painted.w or 0),
+        math.max(self.width or 0, painted and painted.w or 0),
         math.max(self.height or 0, painted and painted.h or 0))
     InputContainer.paintTo(self, bb, x, y)
 end
 
 function ChipBar:init()
     self.dimen = Geom:new{ w = self.width, h = self.height }
-    if self.breadcrumb_path and #self.breadcrumb_path > 0 then
-        self:_initBreadcrumb()
-    elseif self.chips and #self.chips > 0 then
+    if self.chips and #self.chips > 0 then
         self:_initChips()
     else
         self[1] = require("ui/widget/widget"):new{ dimen = self.dimen }
@@ -875,7 +716,6 @@ end
 -- Build (or rebuild) the chip row for the current self._page.
 -- Called by _initChips on first build and by _gotoPage on page change.
 function ChipBar:_buildChipRow(flex_indices, flex_naturals, action_w, separator_w, paper, LineWidget)
-    self._band_w = nil   -- chips fill the strip; only breadcrumb mode narrows it
     -- Allow callers to pass nil when re-entering from _gotoPage, which
     -- stores the computed values on self for reuse.
     if flex_indices == nil then
@@ -1447,220 +1287,6 @@ function ChipBar:warmKeys()
     return out
 end
 
--- ─── Breadcrumb mode ────────────────────────────────────────────────────────
---
--- Layout: [chip_pill] > crumb1 > crumb2 > … > crumbN
---
--- Pill has the same metrics as a normal chip cell (single-chip width).
--- Crumbs render with a chevron separator. We track each tappable region's
--- x-range in self._breadcrumb_zones (which the unified TapStrip handler
--- resolves) so the existing tap pipeline keeps working in both modes.
-
-function ChipBar:_initBreadcrumb()
-    -- Layout: [optional currently-reading icon] + chip pill + (parents
-    -- as CHAINED, OVERLAPPING arrow pills) + small gap + the deepest
-    -- crumb as plain text. When parents are truncated to fit the strip
-    -- width, an ELLIPSIS pill (also chained) replaces the dropped run
-    -- between the chip pill and the first visible parent.
-
-    local face_text, face_text_bold = BFont:getFace("infofont", _scaled(16), { bold = true })
-    local n         = #self.breadcrumb_path
-    -- Everything in this band is this tall, and the band has no frame of its
-    -- own. The chips band's frame is what gives its rows an edge, because a
-    -- chip only draws one when it is filled; here the button and every pill
-    -- carry their own. A frame around them put its line immediately outside
-    -- theirs and the border came out 2px, against 1px everywhere else
-    -- (maintainer, on a PW5). The +2*border keeps the band's painted height
-    -- equal to the chips band's, so the button does not move between modes.
-    local band_b = Size.border.thin
-    local band_h = self.height + 2 * band_b
-
-    -- Arrow-left prefix is reserved for the explicit Back pill in search
-    -- mode — the chevron separator between chained pills already implies
-    -- hierarchy, so prefixing every crumb with another arrow read as
-    -- visual noise without adding meaning. Nerdfont fa-arrow-left
-    -- (U+F060), threaded through the same xtext font-fallback path that
-    -- renders the search glyph.
-    local ARROW_LEFT = "\xEF\x81\xA0"
-
-    -- Optional Back pill before the chip pill — fires on_breadcrumb(-1)
-    -- so the parent widget can interpret "user wants out of this drill"
-    -- as something different from "user wants to tap the chip pill"
-    -- (which in search mode now means "edit the query"). Used only by
-    -- search mode today; non-search drilldowns leave back_label nil and
-    -- the strip starts straight with the chip pill as before.
-    local back_pill, back_pill_w
-    local has_back = type(self.back_label) == "string" and self.back_label ~= ""
-    if has_back then
-        local back_text = ARROW_LEFT .. " " .. self.back_label
-        back_pill, back_pill_w = arrowPillFrame(back_text, band_h, false)
-    end
-
-    -- Chip pill at depth 0 (e.g. "HOME"). chained=true when there's a
-    -- Back pill before it so the two visually butt together; otherwise
-    -- the chip pill is chained=false (full border) as the strip's leftmost
-    -- element. chip_pill_glyph wins over chip_pill_label when set: search
-    -- mode replaces the chip name with the search icon so the user sees
-    -- they're in a separate "search" context, not nested under their
-    -- previously-active chip.
-    local pill, pill_w, pill_tip_w = arrowPillFrame(
-        self.chip_pill_label or "", band_h, has_back, self.chip_pill_glyph)
-
-    -- Chained pills for parent entries (1..n-1).
-    local crumb_pills = {}
-    for i = 1, n - 1 do
-        local label = (self.breadcrumb_path[i].label or ""):gsub("/$", "")
-        local cp_widget, cp_w, cp_tip_w = arrowPillFrame(label, band_h, true)
-        crumb_pills[#crumb_pills + 1] = {
-            widget = cp_widget,
-            width  = cp_w,
-            tip_w  = cp_tip_w,
-            depth  = i,
-        }
-    end
-
-    -- Plain-text widget for the deepest crumb (the current folder).
-    local deepest_widget, deepest_w
-    if n >= 1 then
-        local deepest_label = (self.breadcrumb_path[n].label or ""):gsub("/$", "")
-        deepest_widget = TextWidget:new{
-            text    = deepest_label,
-            face    = face_text,
-            bold    = face_text_bold,
-            -- Themed, now this sits on the panel rather than on a white bar:
-            -- hard black would vanish on a dark shelf. The panel's ink first
-            -- (Panel text, or what a panel colour brings), as the footer's:
-            -- the page's was black on a dark panel (PW5, Sewing Room).
-            fgcolor = (function()
-                local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-                if ok and CP and CP.ink then
-                    local c = (CP.panelInk and CP.panelInk()) or CP.ink()
-                    if c then return c end
-                end
-                return Blitbuffer.COLOR_BLACK
-            end)(),
-        }
-        deepest_w = deepest_widget:getSize().w
-    end
-
-    -- Layout helper: the pills side by side, each chained one opening
-    -- with its chevron.
-    local function build(visible_pills)
-        -- The BAND: the currently-reading button and the pill trail, inside
-        -- the same framed, grounded strip the chips row gets. The deepest
-        -- crumb is NOT in it -- it is the name of where you are, not another
-        -- control, and the maintainer asked for it to sit on the shelf the
-        -- way the status line does rather than on a slab of its own.
-        -- Not mirrored in a right-to-left UI, as the chips row (issue 559):
-        -- the zones are left-to-right offsets, and each pill's tip overhangs
-        -- the pill to its right.
-        local band   = HorizontalGroup:new{ allow_mirroring = false }
-        local row    = band
-        local zones  = {}
-        local cursor = 0
-        if has_back then
-            row[#row + 1] = back_pill
-            zones[#zones + 1] = { x = cursor, w = back_pill_w, depth = -1 }
-            cursor = cursor + back_pill_w
-        end
-        row[#row + 1] = pill
-        zones[#zones + 1] = { x = cursor, w = pill_w, depth = 0 }
-        cursor = cursor + pill_w
-        for _i, cp in ipairs(visible_pills) do
-            row[#row + 1] = cp.widget
-            zones[#zones + 1] = { x = cursor, w = cp.width, depth = cp.depth }
-            cursor = cursor + cp.width
-        end
-        local band_w = cursor             -- where the trail ends
-        local outer = HorizontalGroup:new{ allow_mirroring = false, band }
-        if deepest_widget then
-            -- Plain text for the active folder. Gap = tip_w + large
-            -- inset so the text sits well clear of the last pill's
-            -- tip apex, mirroring the breathing room a chained pill
-            -- gives its own text via the extra-tip_w left padding.
-            local gap_w = pill_tip_w + Space.padding.large
-            local ink = deepest_widget.fgcolor
-            local gap = Widget:new{ dimen = Geom:new{ w = gap_w, h = band_h } }
-            function gap:paintTo(bb, x, y) _chevron(bb, x, y, pill_tip_w, band_h, ink) end
-            outer[#outer + 1] = gap
-            cursor = cursor + gap_w
-            outer[#outer + 1] = deepest_widget
-            -- Register a tap zone for the deepest crumb. The previous
-            -- behaviour left it inert (depth = #path was a no-op for
-            -- _drillBackTo), but search mode now uses this as a second
-            -- "edit query" affordance alongside the chip pill.
-            -- plain: text with no pill of its own (the ring goes round it).
-            zones[#zones + 1] = { x = cursor, w = deepest_w, depth = n, plain = true }
-            cursor = cursor + deepest_w
-        end
-        -- the band's width, so paintTo can keep its ground off the crumb
-        return outer, zones, cursor, band_w
-    end
-
-    -- Try to fit all parents. If the chain overflows, drop the
-    -- earliest parent and replace the dropped run with a SINGLE
-    -- ellipsis pill (chained, label "…"). Repeat until the chain
-    -- fits the strip. The ellipsis pill, when present, taps to the
-    -- depth of the FIRST hidden parent so the user can pop back into
-    -- the truncated middle.
-    local first_visible = 1
-    local row, zones, total_w, band_w
-    while true do
-        local visible = {}
-        if first_visible > 1 then
-            local ep, ew, etw = arrowPillFrame("…", band_h, true)
-            visible[1] = {
-                widget = ep,
-                width  = ew,
-                tip_w  = etw,
-                depth  = first_visible - 1,
-            }
-        end
-        for i = first_visible, #crumb_pills do
-            visible[#visible + 1] = crumb_pills[i]
-        end
-        row, zones, total_w, band_w = build(visible)
-        if total_w <= self.width then break end
-        if first_visible > #crumb_pills then break end
-        first_visible = first_visible + 1
-    end
-
-    -- D-pad focus ring over the focused zone, placed via overlap_offset so
-    -- it doesn't alter layout dimensions.
-    if self.focused_depth ~= nil then
-        for _i, z in ipairs(zones) do
-            if z.depth == self.focused_depth then
-                -- As the chips' (STYLE.md): a rounded ring set in from the
-                -- crumb, not a thick square box (black on a dark strip too).
-                -- It inverts what is under it: the crumbs are black or pale.
-                local Kit = require("lib/bookshelf_popup_kit")
-                local inset = Size.border.thin + Space.px(3)
-                -- A pill: inside its edges. Plain text (the deepest crumb,
-                -- a search's words): round it, room either side; set in, a
-                -- short word left no room and the ring covered it (rig).
-                local dx = z.plain and -Space.px(8) or inset
-                local zw = z.w - 2 * dx
-                local ring = Widget:new{ dimen = Geom:new{ w = zw, h = band_h } }
-                function ring:paintTo(bb, x, y)
-                    Kit.invertRing(bb, x, y + inset, zw, band_h - 2 * inset,
-                        Kit.focusWidth(), Space.px(4))
-                end
-                ring.overlap_offset = { z.x + dx, 0 }
-                row = OverlapGroup:new{
-                    dimen = Geom:new{ w = self.width, h = band_h },
-                    row, ring,
-                }
-                break
-            end
-        end
-    end
-    self._breadcrumb_zones = zones
-    -- How far the ground reaches. Chips mode fills the strip; here it stops
-    -- at the end of the trail so the deepest crumb keeps the shelf behind it.
-    self._band_w = band_w
-    self[1] = row
-end
-
 -- ─── Pre-paint feedback ─────────────────────────────────────────────────────
 -- flashPending(key): paint a black border around the named chip RIGHT
 -- NOW, before the caller's heavy work runs. Use this when a tap or swipe
@@ -1723,35 +1349,11 @@ function ChipBar:focusCursor(key)
     UIManager:setDirty(self.show_parent, "ui")
 end
 
-function ChipBar:focusCrumb(depth)
-    if not self._breadcrumb_zones then return end
-    local prev_depth = self.focused_depth
-    self.focused_depth = depth
-    self:_initBreadcrumb()
-    if not self.show_parent or not self.dimen then return end
-    -- As focusCursor (issue #124): unchanged focus, no refresh. Every page
-    -- turn clears the d-pad focus (_clearDpadFocus), so on a breadcrumb strip
-    -- (a shelf inside a Shelf of shelves) this sent a full-screen refresh
-    -- right behind the page wipe, every turn; on the PW5 the shelf and the
-    -- footer showed white before they painted in (maintainer, By author).
-    if prev_depth == depth then return end
-    UIManager:setDirty(self.show_parent, "ui")
-end
-
 -- ─── Unified tap dispatch ───────────────────────────────────────────────────
 
 function ChipBar:onTapStrip(_, ges)
     local x = ges.pos.x - self.dimen.x
-    if self._breadcrumb_zones then
-        for _i, zone in ipairs(self._breadcrumb_zones) do
-            if x >= zone.x and x < zone.x + zone.w then
-                if self.on_breadcrumb then self.on_breadcrumb(zone.depth) end
-                return true
-            end
-        end
-        return false
-    end
-    -- Chips mode: check page-chevron hits first.
+    -- Page-chevron hits first.
     if self._chip_dimens then
         local prev_d = self._chip_dimens["__chip_prevpage"]
         if prev_d and x >= prev_d.x and x < prev_d.x + prev_d.w then
@@ -1781,8 +1383,12 @@ function ChipBar:onTapStrip(_, ges)
                     -- switch shelves that landed here opened it by accident
                     -- (issue 224), so it has a switch of its own (Bookshelf
                     -- gestures); off, the tap is consumed and does nothing.
+                    -- (on_active_tap, when the host gives one -- home, in a
+                    -- folder: back to the tab's top -- comes first)
                     local Gestures = require("lib/bookshelf_gestures")
-                    if Gestures.on("edit_shelf_tap") and self.on_hold then
+                    if self.on_active_tap then
+                        self.on_active_tap(chip.key)
+                    elseif Gestures.on("edit_shelf_tap") and self.on_hold then
                         self.on_hold(chip.key, true)   -- from a tap: its own switch said yes
                     end
                 else
@@ -1816,22 +1422,6 @@ end
 
 function ChipBar:onHoldStrip(_, ges)
     local x = ges.pos.x - self.dimen.x
-    -- Breadcrumb mode: the chip pill (depth 0) is the one holdable element --
-    -- in search mode it opens the results' view-mode picker. Other crumbs
-    -- have no hold behaviour, and the miss falls through to nothing rather
-    -- than to the chips-mode path below (those dimens are stale here).
-    if self._breadcrumb_zones then
-        for _i, zone in ipairs(self._breadcrumb_zones) do
-            if x >= zone.x and x < zone.x + zone.w then
-                if zone.depth == 0 and self.on_pill_hold then
-                    self.on_pill_hold()
-                    return true
-                end
-                return false
-            end
-        end
-        return false
-    end
     if self._chip_dimens then
         for _i, chip in ipairs(self.chips) do
             local d = self._chip_dimens[chip.key]
