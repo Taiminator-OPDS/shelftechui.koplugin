@@ -151,7 +151,9 @@ local function patchKey(VirtualKey)
         if not (d and d.x and d.w and d.w > 0) then return false end
         local ok = pcall(function()
             local Screen = Device.screen
-            Screen.bb:invertRect(d.x, d.y, d.w, d.h)
+            -- (turned over within its rounded corners: a plain rectangle
+            -- shows square corners until it's drawn again)
+            require("lib/bookshelf_popup_kit").invertRounded(Screen.bb, d.x, d.y, d.w, d.h, f.radius or 0)
             UIManager:setDirty(nil, "fast", d)
             UIManager:forceRePaint()
         end)
