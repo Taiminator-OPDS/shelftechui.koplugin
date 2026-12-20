@@ -19,6 +19,8 @@ the version being installed. Only then is the running folder renamed to
 --]]
 
 local ConfirmBox = require("ui/widget/confirmbox")
+local Device = require("device")
+local Screen = Device.screen
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
@@ -484,11 +486,15 @@ local function purge(path)
     if lfs.attributes(path, "mode") == "directory" then pcall(require("ffi/util").purgeDir, path) end
 end
 
---- In the child: download, verify, unpack into the staging folder.
-local function stage(rel, staging)
+--- In the child: download, verify, unpack into the staging folder. opts
+--- (the Kindle extras): zip, the download's name in the cache; keep, the
+--- zip's top folder to unpack as it is into `staging` (nothing else, and
+--- nothing already there removed).
+local function stage(rel, staging, opts)
+    opts = opts or {}
     local status = { ok = false }
     local function fail(why) status.err = why end
-    local zip = cacheDir() .. "/update.zip"
+    local zip = cacheDir() .. "/" .. (opts.zip or "update.zip")
     local tmp = zip .. ".part"
     pcall(os.remove, tmp)
     pcall(os.remove, zip)
@@ -537,8 +543,10 @@ local function stage(rel, staging)
         end
         os.rename(tmp, zip)
         -- unpack into the staging folder, without the zip's top folder
-        purge(staging)
-        lfs.mkdir(staging)
+        if not opts.keep then
+            purge(staging)
+            lfs.mkdir(staging)
+        end
         local okA, Archiver = pcall(require, "ffi/archiver")
         if not (okA and Archiver and Archiver.Reader) then fail(_("this KOReader can't unpack zips")) break end
         local arc = Archiver.Reader:new()
@@ -546,6 +554,9 @@ local function stage(rel, staging)
         local err
         for entry in arc:iterate() do
             local rel_path = entry.path and entry.path:match("^[^/]+/(.+)$")
+            if opts.keep then
+                rel_path = entry.path and entry.path:sub(1, #opts.keep + 1) == opts.keep .. "/" and entry.path or nil
+            end
             local plain = entry.mode == nil or entry.mode == "file" or entry.mode == "directory"
             if rel_path and rel_path ~= "" and plain and not rel_path:find("%.%.") then
                 if not arc:extractToPath(entry.path, staging .. "/" .. rel_path) then
@@ -681,6 +692,173 @@ end
 
 -- ---------------------------------------------------------------- Settings → System
 
+-- ---------------------------------------------------------------- Kindle extras
+
+-- The Kindle extras (beta): a KUAL extension, its own zip on each release
+-- (kindle-extras/ in the source). Downloaded into the Kindle's extensions
+-- folder; nothing on the Kindle itself changes until it's chosen in KUAL.
+M.EXTRAS_ASSET = "shelftechui-kindle-extras.zip"
+M.EXTRAS_DIR = "/mnt/us/extensions"
+M.EXTRAS_NAME = "stui_extras"
+
+-- What they are, and what's known not to be right yet (kept beside the
+-- extras' README)
+local EXTRAS_WHAT = {
+    _("Start KOReader at boot, in place of Amazon's home screen."),
+    _("A terminal boot screen: a skull drawn line by line as the Kindle starts."),
+    _("A terminal picture when the Kindle is a USB drive."),
+    _("Graffiti sprayed over the power-off screen."),
+    _("Block Amazon's firmware updates (they can undo a jailbreak)."),
+}
+local EXTRAS_ISSUES = {
+    _("Beta: tried on a Kindle Paperwhite 5 only."),
+    _("Needs a jailbroken Kindle with KUAL, and KOReader in /mnt/us/koreader."),
+    _("The boot screen changes one line of Amazon's start-up. If a boot ever stalls with it, the next one brings Amazon's progress bar back by itself."),
+    _("Blocking updates also blocks Amazon's fixes until you allow them again."),
+    _("The graffiti paints out Amazon's message under the logo; on other models it may not line up."),
+    _("Each picture is made on the Kindle the first time it's turned on: a few seconds."),
+}
+
+local function extrasFile() return cacheDir() .. "/extras.lua" end
+
+--- In the child: the newest release with the extras, downloaded and
+--- unpacked into the extensions folder.
+local function fetchExtras()
+    local Http = require("lib/bookshelf_http")
+    local list = Http.getJSON("https://api.github.com/repos/" .. M.OWNER .. "/" .. M.REPO .. "/releases?per_page=10",
+        { accept = "application/vnd.github+json", user_agent = "KOReader-ShelfTechUI" })
+    local rel
+    for _i, r in ipairs(type(list) == "table" and list or {}) do
+        if type(r) == "table" and not r.draft and not rel then
+            for _j, a in ipairs(r.assets or {}) do
+                if a.name == M.EXTRAS_ASSET then
+                    rel = { version = tostring(r.tag_name or ""):gsub("^[vV]", ""), url = a.browser_download_url,
+                        size = tonumber(a.size),
+                        digest = type(a.digest) == "string" and a.digest:match("^sha256:(%x+)$") or nil }
+                end
+            end
+        end
+    end
+    if not rel then
+        local s = require("luasettings"):open(statusFile())
+        s:saveSetting("status", { ok = false, err = _("no release has the extras yet") })
+        s:flush()
+        return
+    end
+    lfs.mkdir(M.EXTRAS_DIR)
+    stage(rel, M.EXTRAS_DIR, { zip = "extras.zip", keep = M.EXTRAS_NAME })
+    local s = require("luasettings"):open(extrasFile())
+    s:saveSetting("version", rel.version)
+    s:flush()
+end
+
+function M.downloadExtras()
+    if M._installing then return end
+    local ffiutil = require("ffi/util")
+    pcall(os.remove, statusFile())
+    local ok, pid = pcall(ffiutil.runInSubProcess, function()
+        local okS, err = pcall(fetchExtras)
+        if not okS then
+            local s = require("luasettings"):open(statusFile())
+            s:saveSetting("status", { ok = false, err = tostring(err) })
+            s:flush()
+        end
+    end)
+    if not ok or not pid then
+        UIManager:show(InfoMessage:new{ text = _("The download couldn't start."), timeout = 3 })
+        return
+    end
+    M._installing = true
+    local msg = InfoMessage:new{ text = _("Downloading the Kindle extras…") }
+    UIManager:show(msg)
+    local waited = 0
+    local function poll()
+        if not ffiutil.isSubProcessDone(pid) and waited < 300 then
+            waited = waited + 1
+            UIManager:scheduleIn(1, poll)
+            return
+        end
+        M._installing = false
+        UIManager:close(msg)
+        local st = require("luasettings"):open(statusFile()):readSetting("status") or { ok = false, err = _("it took too long") }
+        local there = lfs.attributes(M.EXTRAS_DIR .. "/" .. M.EXTRAS_NAME .. "/bin/extras.sh", "mode") == "file"
+        if st.ok and there then
+            local v = require("luasettings"):open(extrasFile()):readSetting("version")
+            UIManager:show(InfoMessage:new{ text = T(_("The Kindle extras%1 are in the Kindle's extensions folder. Nothing has changed yet: open KUAL → ShelfTechUI extras (beta) and choose what to turn on. Every change has its undo there."),
+                v and v ~= "" and (" " .. v) or "") })
+        else
+            UIManager:show(InfoMessage:new{ text = T(_("The extras weren't downloaded: %1."), st.err or _("something went wrong")) })
+        end
+    end
+    UIManager:scheduleIn(1, poll)
+end
+
+--- The card before the download: what the extras are, what's known, and
+--- the warning. Download, or not.
+function M.extrasCard()
+    local Page = require("bos_page")
+    local Look = require("bos_look")
+    local S = function(v) return Screen:scaleBySize(v) end
+    local page
+    page = Page:new{
+        caption = _("Kindle extras (beta)"),
+        card = { w = Screen:getWidth(), h = math.floor(Screen:getHeight() * 0.88) },
+        draw = function(self, bb, y0, w)
+            local x = self.pad
+            local r = self.card_rect
+            local key = S(52)
+            local foot_y = r.y + r.h - S(16) - key
+            local warn = _("Only do this if you wanna give Amazon the bird")
+            -- (drawn at the largest size that fits above the warning: measured
+            -- first, bb = nil, then painted)
+            local function body(target, size)
+                local y = y0
+                local face, head = Look.serif(size), Look.serif(size, true)
+                local lh = S(size + 7)
+                local function para(text, f, gap, color)
+                    y = y + Page.wrap(target, text, f or face, x, y, w, 8, lh, color) + (gap or S(8))
+                end
+                local function list(items)
+                    for _i, t in ipairs(items) do
+                        local h = Page.wrap(target, t, face, x + S(22), y, w - S(22), 4, lh)
+                        if target then Page.wrap(target, "\u{2022}", face, x + S(4), y, S(16), 1, lh) end
+                        y = y + h + S(3)
+                    end
+                    y = y + S(6)
+                end
+                para(_("Changes to the Kindle itself, for jailbroken Kindles. They go into KUAL; you choose each one there, and each has an undo. Amazon's pictures are backed up first."), nil, S(12), Look.GRAY)
+                para(_("What's in it"), head, S(4))
+                list(EXTRAS_WHAT)
+                para(_("Known issues"), head, S(4))
+                list(EXTRAS_ISSUES)
+                return y
+            end
+            local wface = Look.serif(20, true)
+            local wh = Page.wrap(nil, warn, wface, 0, 0, w - S(40), 3, S(30)) + S(32)
+            local size = 15
+            while size > 11 and body(nil, size) + S(6) + wh > foot_y - S(12) do size = size - 1 end
+            local y = body(bb, size)
+            -- the warning, big and plain
+            local wy = math.min(y + S(6), foot_y - S(12) - wh)
+            Look.box(bb, x, wy, w - Look.SHADOW, wh, { shadow = Look.SHADOW })
+            Page.wrap(bb, warn, wface, x + S(18), wy + S(16), w - S(40), 3, S(30))
+            local half = math.floor((w - S(12)) / 2)
+            local rc = Look.button(bb, x, foot_y, half, key, _("Not now"), { size = 13 })
+            self:hit(rc, function(p) p:onClose() end)
+            local rd = Look.button(bb, x + half + S(12), foot_y, half, key, _("Download"), { size = 13, on = true })
+            self:hit(rd, function(p)
+                p:onClose()
+                UIManager:nextTick(function()
+                    pcall(function()
+                        require("ui/network/manager"):runWhenOnline(function() M.downloadExtras() end)
+                    end)
+                end)
+            end)
+        end,
+    }
+    page:show()
+end
+
 function M.settingsItems()
     return {
         {
@@ -733,6 +911,13 @@ function M.settingsItems()
             enabled_func = function() return M.previous() ~= nil end,
             callback = function() M.rollback() end,
         },
+        -- (jailbroken Kindles: the extras, beside the plugin)
+        Device:isKindle() and {
+            text = _("Download Kindle extras (beta)…"),
+            description = _("Changes to the Kindle itself (KOReader at boot, a terminal boot screen, graffiti on the power-off screen…), chosen one by one in KUAL. Shows what's in them and what's known first."),
+            keep_menu_open = true,
+            callback = function() M.extrasCard() end,
+        } or nil,
     }
 end
 
