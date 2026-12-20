@@ -21,8 +21,9 @@ swipes type.
 While the keyboard is up, the text being typed is drawn in the screen's fast
 mode, tidied with one normal redraw when typing pauses.
 
-Off (Settings → Look → ShelfTechUI keyboard), and on devices without a
-touchscreen: KOReader's keyboard as it comes.
+On as ShelfTechUI comes. Off (Settings → Developer settings → ShelfTechUI
+keyboard), and on devices without a touchscreen: KOReader's keyboard as it
+comes.
 
   M.install()   once, at start
 --]]
