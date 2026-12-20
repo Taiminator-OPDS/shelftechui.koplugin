@@ -723,13 +723,6 @@ function Story:onPrev() if self.i > 1 then self:go(self.i - 1) end return true e
 
 function Story:onShow() UIManager:setDirty(self, "full") return true end
 function Story:onCloseWidget()
-    -- (home's Wrapped key: seen now, light)
-    UIManager:nextTick(function()
-        pcall(function()
-            local bw = require("bos_shelf").shelfWidget()
-            if bw then bw:_rebuild() UIManager:setDirty(bw, "ui") end
-        end)
-    end)
     M._freeQR()
     UIManager:setDirty(nil, "full")
 end
@@ -932,39 +925,28 @@ local function readerOpen()
     return R and R.instance ~= nil
 end
 
---- On home, from 1 December: this year's card, once. In January: last
---- year's, once more, if it was never opened. Only with an hour of reading
---- or more to wrap.
---- The Wrapped that's ready now, for home's key: this year's from 1
---- December, last year's until 10 January (with an hour of reading in it).
---- Outside those days, last month's Recap ("2026-11") from the 1st to the
---- 10th (with half an hour in it; Settings → Reading → Monthly recap).
---- Returns year (or month), seen (opened once) -- or nil.
-local ready_memo = {}
---- The last day of January the Wrapped key stays on home (0: it goes with
---- the old year; Settings → Reading → Wrapped key until).
+--- The last day of January the ribbon shows Wrapped (0: it goes with the
+--- old year; Settings → Reading → Wrapped on the ribbon until).
 function M.lastDay()
     return tonumber(Store.get("wrapped_until")) or 1
 end
 
-function M.ready(now)
+--- What the start menu's ribbon opens, always: the year's Wrapped in its
+--- season, else last month's Recap; and whether it's been opened.
+function M.current(now)
     local d = os.date("*t", now or os.time())
-    local year, need
+    local period
     if d.month == 12 or (d.month == 1 and d.day <= M.lastDay()) then
-        if Store.get("wrapped_notify") == false then return nil end
-        year, need = d.month == 12 and d.year or d.year - 1, 3600
-    elseif d.day <= 10 and Store.get("recap_on") ~= false then
-        year, need = d.month == 1 and string.format("%04d-12", d.year - 1) or string.format("%04d-%02d", d.year, d.month - 1), 1800
-    else return nil end
-    -- (the reading asked once a day: it reads the statistics)
-    local day = os.date("%Y-%m-%d", now or os.time())
-    if ready_memo.day ~= day then
-        ready_memo.day, ready_memo.ok = day, Data.secondsIn(year) >= need
+        period = d.month == 12 and d.year or d.year - 1
+    else
+        period = d.month == 1 and string.format("%04d-12", d.year - 1) or string.format("%04d-%02d", d.year, d.month - 1)
     end
-    if not ready_memo.ok then return nil end
-    return year, Store.get("wrapped_opened_" .. year) and true or false
+    return period, Store.get("wrapped_opened_" .. period) and true or false
 end
 
+--- On home, from 1 December: this year's card, once. In January: last
+--- year's, once more, if it was never opened. Only with an hour of reading
+--- or more to wrap.
 function M.maybeNotify(now)
     if Store.get("wrapped_notify") == false or readerOpen() then return false end
     local d = os.date("*t", now or os.time())
@@ -1149,9 +1131,9 @@ function M.settingsItems()
         {
             text_func = function()
                 local u = M.lastDay()
-                return T(_("Wrapped key on home until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
+                return T(_("Wrapped on the ribbon until: %1"), u == 0 and _("31 December") or T(_("%1 January"), u))
             end,
-            description = _("Wrapped's banner at the top of the start menu comes on 1 December. Pick the last day it stays."),
+            description = _("The start menu's ribbon shows Wrapped from 1 December, and last month's Recap the rest of the year. Pick the last day Wrapped stays."),
             keep_menu_open = true,
             callback = function(touchmenu)
                 local function show(v) return v == 0 and _("31 December") or T(_("%1 January"), v) end
@@ -1163,7 +1145,7 @@ function M.settingsItems()
                     if touchmenu and touchmenu.updateItems then touchmenu:updateItems() end
                 end
                 dialog = require("lib/bookshelf_page_dialog").show{
-                    title = function() return _("Wrapped key until") .. ": " .. show(M.lastDay()) end,
+                    title = function() return _("Wrapped on the ribbon until") .. ": " .. show(M.lastDay()) end,
                     page = function() return { blocks = {
                         { type = "slider", value = M.lastDay(), min = 0, max = 10, step = 1, default = 1,
                           format = show, on_change = set, no_value = true },
@@ -1183,12 +1165,6 @@ function M.settingsItems()
             text = T(_("Recap: last month (%1)"), periodOf(last)),
             enabled_func = function() return Data.secondsIn(last) >= 600 end,
             callback = function() M.open(last) end,
-        },
-        {
-            text = _("Monthly recap on home"),
-            description = _("The first ten days of each month (outside Wrapped's days): a key at the end of home's shelf tabs with last month in books, as Wrapped does for the year."),
-            checked_func = function() return Store.get("recap_on") ~= false end,
-            callback = function() Store.set("recap_on", Store.get("recap_on") == false and true or false) end,
         },
         {
             text = _("Books read as more than one copy"),

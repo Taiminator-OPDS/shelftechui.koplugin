@@ -2,10 +2,8 @@
 The start menu (the newspaper on home's bar, the reader's launcher): the news
 page, over most of the screen, with your plugins down its left side.
 
+  ▶██ YOUR 2026 WRAPPED ›  NEW ████████████████████████████████████████◀ (on the edge)
     News · Friday, December 18                              ⟳  ☰  🗑
-   ┌[Meanwhile…]──────────────────────────────────────────╱╲──┐
-   │ YOUR 2026 WRAPPED!   (comic lettering, halftone)    < NEW! >│  (Wrapped,
-   └─────────────────────────────────────────────────────╲╱───┘   while ready)
     PLUGINS            ⇅ 👁  │  All  TheCourt  Slaw        (the sources)
     [S] Storefront           │  checked 17:42
     [L] LocalSend            │  ● Quebec (Attorney General) v. Luamba
@@ -33,8 +31,9 @@ deleted) or unpins it.
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
 off, adds an RSS or Atom feed, removes one you added.
-Wrapped (bos_wrapped.ready: 1 December to 9 January; a month's Recap, the
-1st to the 10th): a comic panel across the top; a tap opens it.
+Wrapped: a black ribbon on the top edge, past it at both ends: the year's
+Wrapped from 1 December (to the last day set), else last month's Recap
+(bos_wrapped.current); a tap opens it.
 (◉): your Hardcover picture, which opens Hardcover's settings. (The quote of
 the day is on the sleep screen now: bos_daily.installSleepQuote.)
 
@@ -265,132 +264,52 @@ end
 
 -- ------------------------------------------------------------------ Wrapped
 
--- a closed polygon (pts: {x, y, x, y, …}) filled, a row at a time
-local function fillPoly(bb, pts, color)
-    local n = #pts / 2
-    local y0, y1 = math.huge, -math.huge
-    for i = 2, #pts, 2 do y0 = math.min(y0, pts[i]) y1 = math.max(y1, pts[i]) end
-    for yy = math.floor(y0), math.ceil(y1) do
-        local cy, xs = yy + 0.5, {}
-        for i = 1, n do
-            local ax, ay = pts[2 * i - 1], pts[2 * i]
-            local j = i % n + 1
-            local bx, by = pts[2 * j - 1], pts[2 * j]
-            if (ay <= cy and by > cy) or (by <= cy and ay > cy) then
-                xs[#xs + 1] = ax + (cy - ay) * (bx - ax) / (by - ay)
-            end
-        end
-        table.sort(xs)
-        for k = 1, #xs - 1, 2 do
-            local a, b = math.floor(xs[k] + 0.5), math.floor(xs[k + 1] + 0.5)
-            if b > a then bb:paintRect(a, yy, b - a, 1, color) end
-        end
+--- Wrapped's ribbon: black, on the start menu's top edge, past it at both
+--- ends and folded back behind it. The year's Wrapped from 1 December, else
+--- last month's Recap (bos_wrapped.current); a tap opens it.
+function StartMenu.wrappedRibbon(page, bb, r)
+    local okW, period, seen = pcall(function() return require("bos_wrapped").current() end)
+    if not (okW and period) then return end
+    local text
+    if type(period) == "string" then
+        local m = os.date("%B", os.time{ year = tonumber(period:sub(1, 4)), month = tonumber(period:sub(6, 7)), day = 1 })
+        text = T(_("Your %1 recap"), m)
+    else
+        text = T(_("Your %1 Wrapped"), period)
     end
-end
-
--- a comic burst: spikes points round cx, cy (radii r and r * inner)
-local function burst(cx, cy, rx, ry, spikes, inner)
-    local pts = {}
-    for i = 0, 2 * spikes - 1 do
-        local a = math.pi * i / spikes - math.pi / 2 + 0.2
-        local k = (i % 2 == 0) and 1 or inner * (1 + 0.08 * math.sin(i * 2.3))
-        pts[#pts + 1] = cx + math.cos(a) * rx * k
-        pts[#pts + 1] = cy + math.sin(a) * ry * k
+    local h, over, fold, nd = S(28), S(12), S(8), S(8)
+    local x0, x1 = r.x - over, r.x + r.w + over
+    local y = r.y - math.floor(h * 0.45)
+    -- the folds (going back behind the card under each end), the ribbon,
+    -- its notched ends
+    for k = 0, fold - 1 do
+        bb:paintRect(r.x - k - 1, y + h + k, k + 1, 1, Look.INK)
+        bb:paintRect(r.x + r.w, y + h + k, k + 1, 1, Look.INK)
     end
-    return pts
-end
-
--- comic lettering: the text leaning forward, white, outlined in black, with
--- a hard shadow; fitted to w. Its width.
-local function letters(bb, text, file, size, x, y, w, h)
-    local Blitbuffer = require("ffi/blitbuffer")
-    local TextWidget = require("ui/widget/textwidget")
-    local t
-    repeat
-        if t then t:free() end
-        t = TextWidget:new{ text = text, face = Look.face(file, size), fgcolor = Blitbuffer.COLOR_BLACK }
-        size = size - 1
-    until (t:getSize().w + t:getSize().h * 0.25 + S(10) <= w and t:getSize().h <= h) or size < 8
-    local sz = t:getSize()
-    local tmp = Blitbuffer.new(sz.w, sz.h, Blitbuffer.TYPE_BB8)
-    tmp:fill(WHITE)
-    t:paintTo(tmp, 0, 0)
-    t:free()
-    -- the ink as runs, a row at a time (the top rows pushed right: the lean)
-    local runs = {}
-    for yy = 0, sz.h - 1 do
-        local lean = math.floor((sz.h - yy) * 0.22)
-        local start
-        for xx = 0, sz.w do
-            local dark = xx < sz.w and tmp:getPixel(xx, yy):getColor8().a < 128
-            if dark and not start then start = xx
-            elseif not dark and start then runs[#runs + 1] = { start + lean, yy, xx - start } start = nil end
+    bb:paintRect(x0, y, x1 - x0, h, Look.INK)
+    for yy = 0, h - 1 do
+        local cut = nd - math.floor(math.abs(yy - (h - 1) / 2) * 2 * nd / h)
+        if cut > 0 then
+            bb:paintRect(x0, y + yy, cut, 1, WHITE)
+            bb:paintRect(x1 - cut, y + yy, cut, 1, WHITE)
         end
     end
-    tmp:free()
-    local ty = y + math.floor((h - sz.h) / 2)
-    local o, sh = math.max(2, S(2)), math.max(3, S(4))
-    local function paint(dx, dy, c) for _i, r in ipairs(runs) do bb:paintRect(x + r[1] + dx, ty + r[2] + dy, r[3], 1, c) end end
-    for dx = -o, o + sh, 1 do for dy = -o, o + sh, 1 do
-        if dx * dx + dy * dy <= o * o or (dx > 0 and dy > 0 and dx == dy) then paint(dx, dy, Look.INK) end
-    end end
-    for k = 1, sh do paint(o + k, o + k, Look.INK) end
-    paint(0, 0, WHITE)
-    return sz.w + math.floor(sz.h * 0.22)
-end
-
---- Wrapped's banner, at the top of the start menu while it's ready (1
---- December to 9 January; a month's Recap, the 1st to the 10th): a comic
---- panel; a tap opens it. Its height (0: none).
-function StartMenu.wrappedBanner(page, bb, x, y, w)
-    local okW, year, seen = pcall(function() return require("bos_wrapped").ready() end)
-    if not (okW and year) then return 0 end
-    local recap = type(year) == "string"
-    local month = recap and os.date("%B", os.time{ year = tonumber(year:sub(1, 4)), month = tonumber(year:sub(6, 7)), day = 1 })
-    local h, sh = S(124), S(7)
-    local pw, ph = w - sh, h - sh
-    -- the panel: a hard shadow, a thick frame, halftone dots thickening to the right
-    bb:paintRect(x + sh, y + sh, pw, ph, Look.INK)
-    bb:paintRect(x, y, pw, ph, WHITE)
-    local step = S(11)
-    for gy = y + step, y + ph - step / 2, step do
-        local row = math.floor((gy - y) / step)
-        for gx = x + step + (row % 2) * math.floor(step / 2), x + pw - step / 2, step do
-            local r = math.floor(step * 0.42 * ((gx - x) / pw) ^ 1.6)
-            if r >= 1 then bb:paintCircle(gx, gy, r, Look.LIGHT) end
-        end
+    local face = Look.face("RobotoCondensed-BoldItalic.ttf", 10)
+    local tx = r.x + S(22)
+    local tw = Look.label(bb, text:upper() .. "  \u{203A}", tx, y, r.w - S(120), h, 10,
+        { face = face, color = WHITE, keep_case = true }) or 0
+    -- not opened yet: NEW, on a white tag after it
+    if not seen then
+        local nf = Look.face("RobotoCondensed-Bold.ttf", 8)
+        local nw = Look.textWidth(_("NEW"), 8, true, nf) + S(12)
+        local nx, ny, nh = tx + tw + S(12), y + S(6), h - S(12)
+        bb:paintRect(nx, ny, nw, nh, WHITE)
+        Look.label(bb, _("NEW"), nx, ny, nw, nh, 8, { face = nf, keep_case = true, align = "center" })
     end
-    local fr = math.max(3, S(4))
-    for k = 0, fr - 1 do bb:paintBorder(x + k, y + k, pw - 2 * k, ph - 2 * k, 1, Look.INK) end
-    -- the burst, at the right, over the frame
-    local br = math.floor(h * 0.62)
-    local bx, by = x + pw - math.floor(br * 0.95), y + math.floor(ph / 2)
-    fillPoly(bb, burst(bx + sh, by + sh, br * 1.12, br * 0.86, 11, 0.7), Look.INK)
-    fillPoly(bb, burst(bx, by, br * 1.12, br * 0.86, 11, 0.7), Look.INK)
-    fillPoly(bb, burst(bx, by, br * 1.12 - fr * 1.6, br * 0.86 - fr * 1.6, 11, 0.7), WHITE)
-    local bt = not seen and _("NEW!") or (recap and month:sub(1, 3):upper() or tostring(year))
-    local bw2 = math.floor(br * 1.1)
-    letters(bb, bt, "Inter-ExtraBold.ttf", 20, bx - math.floor(bw2 / 2), by - math.floor(br * 0.4), bw2, math.floor(br * 0.8))
-    -- the caption box, over the top left corner
-    local cap = recap and _("Meanwhile, last month…") or _("Meanwhile, in your library…")
-    local cf = Look.face("RobotoCondensed-BoldItalic.ttf", 9)
-    local cw = math.min(Look.textWidth(cap, 9, true, cf) + S(20), math.floor(pw * 0.5))
-    local cx, cy, chh = x + S(14), y - S(8), S(30)
-    bb:paintRect(cx + S(3), cy + S(3), cw, chh, Look.INK)
-    bb:paintRect(cx, cy, cw, chh, WHITE)
-    bb:paintBorder(cx, cy, cw, chh, math.max(2, S(2)), Look.INK)
-    Look.label(bb, cap, cx, cy, cw, chh, 9, { face = cf, keep_case = true, align = "center" })
-    -- the title, and what a tap does
-    local room = bx - math.floor(br * 1.12) - x - S(20)
-    local title = recap and T(_("Your %1 recap!"), month) or T(_("Your %1 Wrapped!"), year)
-    letters(bb, title:upper(), "Inter-ExtraBold.ttf", 30, x + S(22), cy + chh + S(2), room, S(62))
-    Look.label(bb, seen and _("Tap for another look ›") or _("Tap to open it ›"), x + S(24), y + ph - S(36), room, S(26), 10,
-        { face = Look.face("RobotoCondensed-Bold.ttf", 10), keep_case = true })
-    page:hit(Geom:new{ x = x, y = y - S(8), w = w, h = h + S(8) }, function(p)
+    page:hit(Geom:new{ x = x0, y = y, w = x1 - x0, h = h }, function(p)
         UIManager:close(p)
-        UIManager:nextTick(function() require("bos_wrapped").open(year) end)
+        UIManager:nextTick(function() require("bos_wrapped").open(period) end)
     end)
-    return h
 end
 
 function StartMenu.open(bw, bottom_inset, _burger, context)
@@ -458,9 +377,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 News.refresh(function() if not p.closed then p:refresh("ui") end end, true)
                 p:refresh("ui")
             end)
-            -- Wrapped, while it's ready: a banner across the top
-            local wb = StartMenu.wrappedBanner(self, bb, x, y + S(10), w)
-            if wb > 0 then y = y + S(10) + wb + S(22) end
+            -- Wrapped (or last month's Recap): a ribbon on the top edge
+            StartMenu.wrappedRibbon(self, bb, r)
             local foot_h = S(52)
             local foot = r.y + r.h - S(12) - foot_h
             local bottom = foot - S(16)
