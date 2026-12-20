@@ -1260,6 +1260,93 @@ function HeroCard:_buildRightColumn(book, regions, state, dimen)
     return column
 end
 
+-- ShelfTechUI: the cover's progress (see _renderFull). What's left to read
+-- is lightened. paintCircle: a circle in the middle, its area going with
+-- what's left, so it closes in on the centre (reaching the corners at 0 %).
+function HeroCard.paintCircle(bb, x, y, w, h, pct)
+    local mx, my = w / 2, h / 2
+    local r = math.sqrt(mx * mx + my * my) * math.sqrt(1 - pct)
+    if r < 1 then return end
+    for yy = math.max(0, math.floor(my - r)), math.min(h - 1, math.ceil(my + r)) do
+        local dy = yy + 0.5 - my
+        local half = r * r - dy * dy
+        if half > 0 then
+            half = math.sqrt(half)
+            local xa = math.max(0, math.floor(mx - half + 0.5))
+            local xb = math.min(w, math.floor(mx + half + 0.5))
+            if xb > xa then bb:lightenRect(x + xa, y + yy, xb - xa, 1, 0.6) end
+        end
+    end
+end
+
+-- paintJigsaw: the cover as a jigsaw, its pieces put in (in an order of the
+-- book's own: seed) as you read; the pieces still missing are pale, with
+-- their outlines, tabs and blanks, drawn in.
+function HeroCard.paintJigsaw(bb, x, y, w, h, pct, seed)
+    local cols = 4
+    local rows = math.max(2, math.floor(cols * h / w + 0.5))
+    local n = cols * rows
+    local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed end
+    local order = {}
+    for i = 1, n do order[i] = i end
+    for i = n, 2, -1 do local j = rnd() % i + 1; order[i], order[j] = order[j], order[i] end
+    local missing = {}
+    for k = math.floor(pct * n + 0.5) + 1, n do missing[order[k]] = true end
+    local function cell(c, r) return r * cols + c + 1 end
+    local function cx(c) return x + math.floor(c * w / cols) end
+    local function cy(r) return y + math.floor(r * h / rows) end
+    for r = 0, rows - 1 do
+        for c = 0, cols - 1 do
+            if missing[cell(c, r)] then bb:lightenRect(cx(c), cy(r), cx(c + 1) - cx(c), cy(r + 1) - cy(r), 0.6) end
+        end
+    end
+    -- the outlines: every edge of a missing piece; inside edges get a tab
+    -- (a half circle, to one side or the other)
+    local th = math.max(1, Space.px(1))
+    local col = Blitbuffer.COLOR_GRAY
+    local tab = math.floor(math.min(w / cols, h / rows) * 0.18)
+    -- (kept inside the cover)
+    local function dot(px, py)
+        px = math.max(x, math.min(x + w - th, math.floor(px)))
+        py = math.max(y, math.min(y + h - th, math.floor(py)))
+        bb:paintRect(px, py, th, th, col)
+    end
+    local function edge(x1, y1, x2, y2, side)
+        local len = math.max(math.abs(x2 - x1), math.abs(y2 - y1))
+        local ux, uy = (x2 - x1) / len, (y2 - y1) / len
+        local mid = len / 2
+        for t = 0, len do
+            if not side or math.abs(t - mid) >= tab then dot(x1 + ux * t, y1 + uy * t) end
+        end
+        if side then
+            local steps = math.max(12, tab * 3)
+            for k = 0, steps do
+                local a = math.pi * k / steps
+                local along, out = mid - tab * math.cos(a), tab * math.sin(a) * side
+                dot(x1 + ux * along - uy * out, y1 + uy * along + ux * out)
+            end
+        end
+    end
+    local function side() return (rnd() % 2 == 0) and 1 or -1 end
+    for r = 0, rows - 1 do
+        for c = 0, cols - 1 do
+            local here = missing[cell(c, r)]
+            -- (right edge, then bottom: the tab's side drawn for each, so
+            -- the sequence stays the same whatever's missing)
+            if c < cols - 1 then
+                local s = side()
+                if here or missing[cell(c + 1, r)] then edge(cx(c + 1), cy(r), cx(c + 1), cy(r + 1), s) end
+            elseif here then edge(cx(cols) - th, cy(r), cx(cols) - th, cy(r + 1)) end
+            if r < rows - 1 then
+                local s = side()
+                if here or missing[cell(c, r + 1)] then edge(cx(c), cy(r + 1), cx(c + 1), cy(r + 1), s) end
+            elseif here then edge(cx(c), cy(rows) - th, cx(c + 1), cy(rows) - th) end
+            if here and c == 0 then edge(cx(0), cy(r), cx(0), cy(r + 1)) end
+            if here and r == 0 then edge(cx(c), cy(0), cx(c + 1), cy(0)) end
+        end
+    end
+end
+
 function HeroCard:_renderFull()
     local cover_h = self.cover_h or self.height
 
@@ -1376,48 +1463,42 @@ function HeroCard:_renderFull()
         cover,
     }
     -- ShelfTechUI: the progress on the cover itself (in place of the
-    -- progress line's bar). What's left to read is a pale circle in the
-    -- middle, closing in as you read -- what's read is at full strength --
-    -- and a badge at the centre gives the percentage.
+    -- progress line's bar), its style chosen in Settings (Top panel → Cover
+    -- progress): a circle of what's left, pale, closing in as you read, or a
+    -- jigsaw building itself up a piece at a time. The percentage is small,
+    -- in the bottom left corner.
     local pct = self.book and tonumber(self.book.book_pct)
     if pct and not cover._unframed_placeholder then
         pct = math.max(0, math.min(1, pct))
+        local style = require("bos_settings_store").get("cover_progress") or "circle"
+        local seed = 0
+        for c in tostring(self.book.title or self.book.filepath or ""):gmatch(".") do seed = (seed * 31 + c:byte()) % 2147483647 end
         function cover_widget:paintTo(bb, x, y)
             FrameContainer.paintTo(self, bb, x, y)
             -- (the card, without its drop shadow)
             local cw, ch = cover:_cardDimensions()
             local cx0, cy0 = x + SHADOW_OFFSET, y + SHADOW_OFFSET
-            local mx, my = cw / 2, ch / 2
-            -- (the circle reaches the corners at 0 %; its area, not its
-            -- radius, goes with what's left)
-            local r = math.sqrt(mx * mx + my * my) * math.sqrt(1 - pct)
-            if r >= 1 then
-                for yy = math.max(0, math.floor(my - r)), math.min(ch - 1, math.ceil(my + r)) do
-                    local dy = yy + 0.5 - my
-                    local half = r * r - dy * dy
-                    if half > 0 then
-                        half = math.sqrt(half)
-                        local xa = math.max(0, math.floor(mx - half + 0.5))
-                        local xb = math.min(cw, math.floor(mx + half + 0.5))
-                        if xb > xa then bb:lightenRect(cx0 + xa, cy0 + yy, xb - xa, 1, 0.6) end
-                    end
+            if style == "jigsaw" then
+                HeroCard.paintJigsaw(bb, cx0, cy0, cw, ch, pct, seed)
+            else
+                HeroCard.paintCircle(bb, cx0, cy0, cw, ch, pct)
+            end
+            -- the percentage: small, ringed in white so it reads on any cover
+            local text = math.floor(pct * 100 + 0.5) .. "%"
+            local face = Font:getFace("cfont", 11)
+            local halo = TextWidget:new{ text = text, face = face, bold = true, fgcolor = Blitbuffer.COLOR_WHITE }
+            local ink = TextWidget:new{ text = text, face = face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+            local ts = ink:getSize()
+            local tx, ty = cx0 + Space.px(6), cy0 + ch - ts.h - Space.px(3)
+            local o = Space.px(2)
+            for dx = -o, o, o do
+                for dy = -o, o, o do
+                    if dx ~= 0 or dy ~= 0 then halo:paintTo(bb, tx + dx, ty + dy) end
                 end
             end
-            -- the badge
-            local t = TextWidget:new{ text = math.floor(pct * 100 + 0.5) .. "%",
-                face = Font:getFace("cfont", 15), bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
-            local ts = t:getSize()
-            local bh = ts.h + Space.px(8)
-            local bw = math.max(bh, ts.w + Space.px(20))
-            local bx = cx0 + math.floor((cw - bw) / 2)
-            local by = cy0 + math.floor((ch - bh) / 2)
-            local rad = math.floor(bh / 2)
-            bb:paintRoundedRect(bx + Space.px(3), by + Space.px(3), bw, bh, Blitbuffer.COLOR_BLACK, rad)
-            bb:paintRoundedRect(bx, by, bw, bh, Blitbuffer.COLOR_BLACK, rad)
-            local bd = Space.px(2)
-            bb:paintRoundedRect(bx + bd, by + bd, bw - 2 * bd, bh - 2 * bd, Blitbuffer.COLOR_WHITE, rad - bd)
-            t:paintTo(bb, bx + math.floor((bw - ts.w) / 2), by + math.floor((bh - ts.h) / 2))
-            t:free()
+            ink:paintTo(bb, tx, ty)
+            halo:free()
+            ink:free()
         end
     end
     local _perf_cover_ms = (_gettime() - _perf_cover_t0) * 1000

@@ -773,6 +773,27 @@ function Page.foldShelves(home, tabs, used, pick)
                 found[#found + 1] = row
             end
         end
+        if g.heading == "Top panel" then
+            -- (ShelfTechUI: how the cover shows your progress)
+            local STYLES = { { "circle", _("Circle") }, { "jigsaw", _("Jigsaw") } }
+            local function now() return Store.get("cover_progress") or "circle" end
+            local sub = {}
+            for _s, st in ipairs(STYLES) do
+                sub[#sub + 1] = { text = st[2], radio = true,
+                    checked_func = function() return now() == st[1] end,
+                    callback = function()
+                        Store.set("cover_progress", st[1])
+                        pcall(function() require("bos_home").refresh() end)
+                    end }
+            end
+            found[#found + 1] = {
+                text_func = function()
+                    for _s, st in ipairs(STYLES) do if st[1] == now() then return T(_("Cover progress: %1"), st[2]) end end
+                end,
+                description = _("How the cover in the top panel shows how far you've read. Circle: what's left is a pale circle that closes in on the centre. Jigsaw: the cover builds itself up a piece at a time."),
+                sub_item_table = sub,
+            }
+        end
         if g.heading == "_look" then
             -- (how big and how sharp: Look's)
             home._to_look = found
