@@ -579,17 +579,22 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             end
             pager(nx, nw, bottom - S(40), o.npg, npages, function(n) o.npg = n end)
 
-            -- the foot: (you) · Close book · ⚙ ⏻, no boxes
+            -- the foot: (you, and your friends) · Close book · ⏻, no boxes
             bb:paintRect(r.x + S(12), foot - S(8), r.w - S(24), Look.LINE, Look.INK)
             local ax = x
             if HC.signedIn() then
                 local dv = S(40)
-                avatar(bb, ax, foot + math.floor((foot_h - dv) / 2), dv)
-                self:hit(Geom:new{ x = ax - S(6), y = foot, w = dv + S(12), h = foot_h }, function(p)
+                local ay = foot + math.floor((foot_h - dv) / 2)
+                avatar(bb, ax, ay, dv)
+                -- (the friends glyph beside it: your picture opens them)
+                local fr = Geom:new{ x = ax + dv + S(6), y = foot, w = S(30), h = foot_h }
+                glyph(bb, "\u{F0C0}", fr, S(18))
+                local spot = Geom:new{ x = ax - S(6), y = foot, w = dv + S(42), h = foot_h }
+                self:hit(spot, function(p)
                     UIManager:close(p)
-                    UIManager:nextTick(function() require("bos_hardcover_ui").settings() end)
+                    UIManager:nextTick(function() require("bos_hardcover_ui").friends(spot) end)
                 end)
-                ax = ax + dv + S(18)
+                ax = ax + dv + S(48)
                 HC.fetchAvatar(function() if not self.closed then self:refresh("ui") end end)
             end
             if in_reader then
@@ -614,12 +619,6 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     { text = _("Restart KOReader"), callback = act("restart") },
                     { text = _("Exit KOReader"), callback = act("exit") },
                 }, rpw)
-            end)
-            local rs = Geom:new{ x = rpw.x - key - S(10), y = foot, w = key, h = foot_h }
-            glyph(bb, UI.GLYPH.cog, rs, S(22))
-            self:hit(rs, function(p)
-                UIManager:close(p)
-                UIManager:nextTick(function() require("dispatcher"):execute({ bookshelfos_settings = true }) end)
             end)
             if o.moving then
                 -- (moving: a tap anywhere else is done)

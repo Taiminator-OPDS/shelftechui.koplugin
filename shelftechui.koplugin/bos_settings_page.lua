@@ -161,8 +161,8 @@ local function arrange(surface)
     local SortWidget = require("ui/widget/sortwidget")
     local list = {}
     for _i, c in ipairs(Controls.shown(surface)) do
-        table.insert(list, { text = c.spacer and ("\u{2014}\u{2014}  " .. _("Spacer") .. "  \u{2014}\u{2014}") or c.name,
-                             orig_item = c.id })
+        if c.mainstay ~= surface then table.insert(list, { text = c.spacer and ("\u{2014}\u{2014}  " .. _("Spacer") .. "  \u{2014}\u{2014}") or c.name,
+                             orig_item = c.id }) end
     end
     if #list < 2 then
         UIManager:show(InfoMessage:new{ text = T(_("Add at least two %1 first."), SURFACE[surface].things) })

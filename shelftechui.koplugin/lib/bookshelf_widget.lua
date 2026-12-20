@@ -3,6 +3,8 @@
 -- + two ShelfRows + chevron pagination footer. Owns chip-state and refresh.
 --
 local InputContainer  = require("ui/widget/container/inputcontainer")
+-- the folder KOReader runs from (its plugins' paths are relative to it)
+local START_CWD = require("libs/libkoreader-lfs").currentdir()
 local BookshelfSettings = require("lib/bookshelf_settings_store")
 local GestureZones    = require("lib/bookshelf_gesture_zones")
 local TextSegments    = require("lib/bookshelf_text_segments")
@@ -22068,8 +22070,21 @@ function BookshelfWidget:_openStartMenu(force)
     end
     local ok, StartMenu = pcall(require, "lib/bookshelf_start_menu")
     if not ok or not StartMenu then
-        logger.warn("[bookshelf] start menu unavailable:", tostring(StartMenu))
-        return
+        -- (not found: say why -- the folder KOReader is in now against the one
+        -- it started in, the open error, the files open -- and, when the
+        -- folder has moved, go back to it and try again)
+        local lfs = require("libs/libkoreader-lfs")
+        local cwd = lfs.currentdir()
+        local _f, err = io.open("plugins/shelftechui.koplugin/lib/bookshelf_start_menu.lua", "r")
+        if _f then _f:close() end
+        local fds = 0
+        pcall(function() for _n in lfs.dir("/proc/self/fd") do fds = fds + 1 end end)
+        logger.warn("[bookshelf] start menu unavailable: cwd", cwd, "started in", START_CWD,
+            "open:", tostring(err), "fds:", fds, "--", tostring(StartMenu):sub(1, 120))
+        if START_CWD and cwd ~= START_CWD and lfs.chdir(START_CWD) then
+            ok, StartMenu = pcall(require, "lib/bookshelf_start_menu")
+        end
+        if not ok or not StartMenu then return end
     end
     StartMenu.open(self, self._footer_h_last or Screen:scaleBySize(40),
         self._burger_dimen, "library")

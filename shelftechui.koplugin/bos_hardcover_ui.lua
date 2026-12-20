@@ -442,6 +442,9 @@ function M.friends(anchor)
     if #people == 0 then
         items[#items + 1] = { text = _("The readers you follow show here."), enabled = false, separator_before = true, callback = function() end }
     end
+    -- (last: your own account, as the start menu's picture of you opens this)
+    items[#items + 1] = { text = "\u{F007}  " .. _("Your Hardcover account"), separator_before = true,
+        callback = function() M.settings() end }
     -- friends' Wrapped, like stories, on top (when Hardcover has any)
     local menu
     HC.friendsWrapped(function(list)
