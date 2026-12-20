@@ -32,7 +32,7 @@ The store finds the running instance through bos_online.bookdrop()
   destinationFor()/startBookDownload()   saving a book
   rememberBook()               "Recently viewed" on the storefront
   openManga()                  ☰ → Manga
-  settingsItems()              Settings → Connect → Store
+  settingsItems()              Settings → Discover → Store
 
 Settings are kept in koreader/settings/bookdrop.lua (key "filters",
 "recent_books"). The store's sort is NOT kept here: it's ShelfTechUI's
@@ -729,7 +729,7 @@ function Bookdrop:startBookDownload(book, acquisition, destination)
     end)
 end
 
--- Z-LIBRARY ACCOUNT (Settings → Connect → Store → Z-Library). The address
+-- Z-LIBRARY ACCOUNT (Settings → Discover → Store → Z-Library). The address
 -- of your Z-Library domain, then email, then password; the sign-in itself
 -- is Zlibrary.login (bookdrop_zlibrary_provider.lua).
 function Bookdrop:showZlibraryBaseUrlDialog()
@@ -855,7 +855,7 @@ function Bookdrop:refreshSettingsMenu() end -- (the Settings app redraws its own
 function Bookdrop:showStoreHome() require("bos_store").open() end
 function Bookdrop:runSearch(query) require("bos_store").open{ query = query } end
 
---- The store's settings, as rows for the Settings app (Connect → Store).
+--- The store's settings, as rows for the Settings app (Discover → Store).
 --- Each row: text, an optional description, mandatory_func (the value shown
 --- on the right) and sub_item_table_func (the choices). Add a row here to
 --- add a store setting.

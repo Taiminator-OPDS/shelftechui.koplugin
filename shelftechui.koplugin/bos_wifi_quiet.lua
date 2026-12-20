@@ -15,7 +15,7 @@ sync raises it on every wake away from known Wi-Fi) isn't shown either:
 the Wi-Fi chip says whether it's connected, and the Quick Settings panel
 shows the result when you connect yourself.
 
-On unless turned off: Settings → Connect → Wi-Fi messages.
+On unless turned off: Settings → Device → Wi-Fi and Transfer.
 
   M.install()   once, at start
 --]]

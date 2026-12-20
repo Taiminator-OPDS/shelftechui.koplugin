@@ -968,21 +968,10 @@ function Page.sections(plugin)
     table.insert(look.items, note_heading)
     table.insert(look.items, note)
 
-    local Transfer = require("bos_transfer")
-    local connect_more = { {
-        text = _("Hide Wi-Fi progress messages"),
-        description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it; \"Error connecting to the network\" isn't shown either. Questions and the list of networks still show."),
-        checked_func = function() return Store.get("wifi_quiet") ~= false end,
-        callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
-    } }
-    local connect = { id = "stui_connect", name = _("Connect"), icon = require("bos_ui").PLUGIN_DIR .. "icons/connect.svg", items = {
-        { heading = _("Transfer") },
-        {
-            text = _("Transfer"),
-            description = _("Send books to this device from a browser on the same Wi-Fi. Opening it turns it on and shows a QR code; its folder, code and timer are on the same page. Also a Quick Settings tile."),
-            mandatory_func = function() return Transfer.isRunning() and _("On") or _("Off") end,
-            callback = function() Transfer.show() end,
-        },
+    -- Discover: finding and getting books, and the readers you follow (the
+    -- network itself, Wi-Fi and Transfer, is Device's). Its id stays
+    -- stui_connect (the store's "Libraries, formats and language" opens it).
+    local connect = { id = "stui_connect", name = _("Discover"), icon = "star.full", items = {
         { heading = _("Store") },
         {
             text = _("Open the store"),
@@ -1062,11 +1051,33 @@ function Page.sections(plugin)
         end
     end
 
-    table.insert(connect.items, moreOptions(connect_more))
     placed[_("Transfer")], placed[_("Bookdrop store")] = true, true
 
     local device = { id = "stui_device", name = _("Device"), icon = "appbar.settings", items = {} }
     fold(device, "setting", _("This device"))
+    -- the network: Wi-Fi (KOReader's Network, lifted out of This device, and
+    -- ours) and Transfer, which works over it
+    do
+        local Transfer = require("bos_transfer")
+        local net
+        for i, it in ipairs(device.items) do
+            if it.text == _("Network") then net = table.remove(device.items, i) break end
+        end
+        table.insert(device.items, { heading = _("Wi-Fi and Transfer") })
+        if net then table.insert(device.items, net) end
+        table.insert(device.items, {
+            text = _("Hide Wi-Fi progress messages"),
+            description = _("KOReader's \"Scanning for networks…\", \"Turning on Wi-Fi…\", \"Connecting to network…\" and the like aren't shown: the Wi-Fi chip and status line say it; \"Error connecting to the network\" isn't shown either. Questions and the list of networks still show."),
+            checked_func = function() return Store.get("wifi_quiet") ~= false end,
+            callback = function() Store.set("wifi_quiet", Store.get("wifi_quiet") == false) end,
+        })
+        table.insert(device.items, {
+            text = _("Transfer"),
+            description = _("Send books to this device from a browser on the same Wi-Fi. Opening it turns it on and shows a QR code; its folder, code and timer are on the same page. Also a Quick Settings tile."),
+            mandatory_func = function() return Transfer.isRunning() and _("On") or _("Off") end,
+            callback = function() Transfer.show() end,
+        })
+    end
     if require("bos_usbdrive").available() then
         table.insert(device.items, { heading = _("USB drive") })
         table.insert(device.items, {
@@ -1091,7 +1102,7 @@ function Page.sections(plugin)
     local tools = { id = "stui_tools", name = _("Tools"), icon = "appbar.tools", items = {} }
     fold(tools, "tools", _("Tools"))
     fold(tools, "search", _("Search and look up"))
-    -- KOReader's plugins for books from elsewhere: Connect's, beside the store
+    -- KOReader's plugins for books from elsewhere: Discover's, beside the store
     do
         local SERVICES = { [_("Calibre")] = true, [_("Cloud storage")] = true, [_("Cloud storage+")] = true,
             [_("Wallabag")] = true, [_("News downloader (RSS/Atom)")] = true, [_("OPDS catalog")] = true,
@@ -1102,9 +1113,8 @@ function Page.sections(plugin)
             if not it.heading and it.text and SERVICES[it.text] then table.insert(moved, 1, table.remove(tools.items, i)) end
         end
         if #moved > 0 then
-            local at = #connect.items   -- (before More options)
-            table.insert(connect.items, at, { heading = _("Other services") })
-            for k, it in ipairs(moved) do table.insert(connect.items, at + k, it) end
+            table.insert(connect.items, { heading = _("Other services") })
+            for _k, it in ipairs(moved) do table.insert(connect.items, it) end
         end
     end
 

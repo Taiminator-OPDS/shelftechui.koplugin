@@ -6,7 +6,7 @@ Hardcover and remembers things; the screens are bos_hardcover_ui.
 Signing in, two ways:
   * a link code (as a Kindle links Goodreads): the device shows a code and a
     QR code, you approve on hardcover.app/link on a phone. This needs an app
-    ID from Hardcover (Settings → Connect → Hardcover → App ID); with one,
+    ID from Hardcover (Settings → Discover → Hardcover → App ID); with one,
     it's the way offered.
   * an API key from hardcover.app, pasted into Transfer's page from a phone
     or a computer (or typed here).

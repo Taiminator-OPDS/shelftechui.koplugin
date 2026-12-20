@@ -2,7 +2,7 @@
 Recommendations from the internet, from what you read (Open Library): over
 Wi-Fi only, fetched at most once a day in a background process, with no
 account and nothing about you sent but the authors, series and genres asked
-about. On unless turned off (Settings → Connect → Recommendations).
+about. On unless turned off (Settings → Discover → Recommendations).
 
   More in your series           books in series you've started that aren't
                                 on the device

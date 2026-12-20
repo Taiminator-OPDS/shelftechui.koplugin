@@ -298,7 +298,7 @@ end
 function M.run(file, hint, opts)
     local HC = require("bos_hardcover")
     if not HC.signedIn() then
-        return info(_("Sign in to Hardcover first (Settings → Connect → Hardcover)."), 4)
+        return info(_("Sign in to Hardcover first (Settings → Discover → Hardcover)."), 4)
     end
     local msg = require("ui/widget/infomessage"):new{ text = _("Asking Hardcover…") }
     UIManager:show(msg)

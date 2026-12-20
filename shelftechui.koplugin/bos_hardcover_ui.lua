@@ -855,7 +855,7 @@ end
 
 -- ---------------------------------------------------------------- settings
 
---- Hardcover's page in the Settings app (Connect → Hardcover): who you
+--- Hardcover's page in the Settings app (Discover → Hardcover): who you
 --- are there, what's sent as you read, what shows at home.
 function M.settingsItems()
     local function toggle(key, default, text, help, after)

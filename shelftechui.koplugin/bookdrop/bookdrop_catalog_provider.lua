@@ -59,7 +59,7 @@ CatalogProvider.sources = {
 }
 
 -- The DEFAULT library order, used until you choose your own in Settings →
--- Connect → Store → Library priority: a lower number comes first; equal
+-- Discover → Store → Library priority: a lower number comes first; equal
 -- numbers keep their source_order order; a library missing here (your own
 -- added ones) counts as 6. See YOUR ORDER below for what the order does.
 local SOURCE_PRIORITY = {
@@ -71,7 +71,7 @@ local SOURCE_PRIORITY = {
     zlibrary = 1,
 }
 
--- YOUR ORDER (Settings → Connect → Store → Library priority).
+-- YOUR ORDER (Settings → Discover → Store → Library priority).
 -- Saved in ShelfTechUI's settings as "store_library_order", a list of
 -- library ids, most wanted first. The order is used three ways:
 --   * the order libraries are asked in (Search.start in bos_store.lua): only

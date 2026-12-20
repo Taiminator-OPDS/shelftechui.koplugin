@@ -342,7 +342,7 @@ function Search.start(query, page, filters, on_update, exact)
     session.total = #sources
     if #sources == 0 then
         session.finished = true
-        session.errors = { _("No libraries are chosen (Settings → Connect → Store).") }
+        session.errors = { _("No libraries are chosen (Settings → Discover → Store).") }
         UIManager:nextTick(function() on_update(session) end)
         return session
     end
@@ -591,7 +591,7 @@ end
 ---              count) have one; every other book goes after them, still in
 ---              Best match order. Because it's stable, equal counts keep
 ---              their Best match order too.
----   "library"  by your library order (Settings → Connect → Store → Library
+---   "library"  by your library order (Settings → Discover → Store → Library
 ---              priority), each library's books by best match: done in
 ---              CatalogProvider:sortBooks.
 ---   "small" / "large"  by file size (sizeBytes: the library's size, or
@@ -636,7 +636,7 @@ function M.sortBooks(books, query, sort, filters)
     return books
 end
 
---- YOUR FORMAT CHOICES (Settings → Connect → Store → Formats), applied to a
+--- YOUR FORMAT CHOICES (Settings → Discover → Store → Formats), applied to a
 --- book from any library. The libraries only use them to decide which books
 --- to send (a book needs one ticked format), so a book with an EPUB and a PDF
 --- arrived with both; this keeps only the ticked ones:
@@ -1730,7 +1730,7 @@ function Store:settings()
         table.insert(items, { text = _("Manga"), callback = function() bd:openManga() end })
     end
     -- the store's settings -- libraries (add, remove, order), formats,
-    -- language, recommendations -- are Settings' (Connect → Store); then
+    -- language, recommendations -- are Settings' (Discover → Store); then
     -- home and Hardcover (UI.appMenu: the same menu in each)
     UI.appMenu("store", items, { text = _("Store settings…"), callback = function()
         pcall(function()
@@ -2294,7 +2294,7 @@ function M.confirmRemove(id, name, done)
     })
 end
 
---- Settings → Connect → Store → Library priority: every library, built-in
+--- Settings → Discover → Store → Library priority: every library, built-in
 --- and yours, in order. Tap one: move it to the top, up, down or to the
 --- bottom (and back to the list, in its new place). The order is saved by
 --- CatalogProvider.setOrder; what it changes is described at YOUR ORDER in
@@ -2351,7 +2351,7 @@ function M.priorityItems()
     return items
 end
 
---- Settings → Connect → Store → Your libraries.
+--- Settings → Discover → Store → Your libraries.
 function M.libraryItems()
     local Libs = require("bos_store_libs")
     local items = {}
