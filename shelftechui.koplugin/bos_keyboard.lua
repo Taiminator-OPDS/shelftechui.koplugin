@@ -303,11 +303,13 @@ end
 function Board:getSize() return Geom:new{ w = self.dimen.w, h = self.dimen.h } end
 
 function Board:paintTo(bb, x, y)
-    -- (key rects are kept on screen: moved with the board when it moves)
-    local dx, dy = x - self.dimen.x, y - self.dimen.y
+    -- (key rects are kept on screen: moved with the board when it moves;
+    -- where it was is its own, as the keyboard's paint resets dimen's)
+    local dx, dy = x - (self._px or 0), y - (self._py or 0)
     if dx ~= 0 or dy ~= 0 then
         for _i, k in ipairs(self.keys) do k.rect.x, k.rect.y = k.rect.x + dx, k.rect.y + dy end
     end
+    self._px, self._py = x, y
     self.dimen.x, self.dimen.y = x, y
     local kb = self.keyboard
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, kb._stui_bordered and PANEL or KEY)
@@ -521,7 +523,10 @@ local function installKeyboard(VK)
         local BottomContainer = require("ui/widget/container/bottomcontainer")
         self[1] = BottomContainer:new{ dimen = Screen:getSize(), board }
         self._stui_board = board
-        self.dimen = Geom:new{ w = self.width, h = self.height }
+        -- (the board's own box, as KOReader points it at its frame: placed
+        -- when painted, so the keyboard's refresh is where it's drawn, not
+        -- the top of the screen, which left it unseen on e-ink)
+        self.dimen = board.dimen
     end
 
     --- A key tapped: what KOReader's key does on a tap.

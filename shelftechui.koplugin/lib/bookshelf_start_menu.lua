@@ -23,9 +23,10 @@ yours (as moved), A to Z, newest first, most opened, last opened
 News (bos_news): the sources as chips (All, or one), what's new first, a dot
 for what you haven't opened. A tap opens it as a book (fetched and made the
 first time; started, not finished: a black "Resume" ribbon on the right,
-sticking out past the card; finished: grey, at the bottom); a swipe left on
-one hides it (gone, with its book); a hold pins it (a thumbtack: never
-deleted) or unpins it.
+sticking out past the card; finished: grey, at the bottom); a hold puts a
+ribbon on it the same way, "📌 Pin │ 🗑 Delete": Pin (a thumbtack: kept
+through every deletion) or Unpin, and Delete (gone with its book, pinned or
+not); a tap elsewhere puts it away. A swipe left or right turns a page.
 🗑: delete all the news now (pinned items stay), and auto-delete: never, or
 after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
 own when the page opens, every half hour at most); ☰ turns sources on and
@@ -259,6 +260,24 @@ function StartMenu.launcherDirty(bw, rect)
         local ui = rd and rd.instance
         if ui then UIManager:setDirty(ui, "ui", rect or require("lib/bookshelf_reader_buttons").tapRect()) end
     end)
+end
+
+-- A slim black ribbon on the right, its notched end to the left, sticking
+-- out `over` past the card's edge and folded round behind it, a hard shadow
+-- under it: w wide (with the overhang), at ry, rh tall. paint(x, w) draws
+-- what's on it (between the notch and the overhang). Its rect.
+local function ribbon(bb, edge, ry, w, rh, paint)
+    local nd, over = S(8), S(10)
+    local rx = edge + over - w
+    bb:paintRect(rx + S(4), ry + S(4), edge - rx - S(4), rh, Look.MID or Look.GRAY)
+    bb:paintRect(rx, ry, w, rh, Look.INK)
+    for yy = 0, rh - 1 do
+        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
+        if cut > 0 then bb:paintRect(rx, ry + yy, cut, 1, WHITE) end
+    end
+    for k = 0, over - 1 do bb:paintRect(edge, ry + rh + k, over - k, 1, Look.INK) end
+    paint(rx + nd, w - nd - over)
+    return Geom:new{ x = rx, y = ry, w = w, h = rh }
 end
 
 -- ------------------------------------------------------------------ Wrapped
@@ -554,7 +573,6 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     Look.serif(14, false, true), nx, iy0, nw, 3, S(22), Look.GRAY)
             end
             local iy = iy0
-            o.rows = {}
             local last = (starts[o.npg + 1] or (#items + 1)) - 1
             for i = starts[o.npg] or 1, math.min(#items, last) do
                 local it = items[i]
@@ -562,23 +580,16 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 -- (started, not finished: a black "Resume" ribbon on the right,
                 -- sticking out past the card's edge, folded round behind it)
                 local rib_w = 0
-                if it.state == "reading" then
+                if it.state == "reading" and o.menu ~= it then
                     local rt = _("Resume")
-                    local rh, nd, over = S(26), S(8), S(10)
+                    local rh = S(26)
                     local edge = r.x + r.w
                     rib_w = Look.textWidth(rt, 9, true) + S(30)
-                    local rx, ry = edge + over - rib_w, iy + math.floor((tl - rh) / 2)
-                    -- a hard shadow, the ribbon, its notched end, the fold
-                    bb:paintRect(rx + S(4), ry + S(4), edge - rx - S(4), rh, Look.MID or Look.GRAY)
-                    bb:paintRect(rx, ry, rib_w, rh, Look.INK)
-                    for yy = 0, rh - 1 do
-                        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
-                        if cut > 0 then bb:paintRect(rx, ry + yy, cut, 1, WHITE) end
-                    end
-                    for k = 0, over - 1 do bb:paintRect(edge, ry + rh + k, over - k, 1, Look.INK) end
-                    Look.label(bb, rt, rx + nd, ry, rib_w - nd - over, rh, 9,
-                        { color = WHITE, keep_case = true, bold = true, align = "center" })
-                    rib_w = rib_w - over - (edge - (nx + nw)) + S(10)
+                    ribbon(bb, edge, iy + math.floor((tl - rh) / 2), rib_w, rh, function(lx, lw)
+                        Look.label(bb, rt, lx, iy + math.floor((tl - rh) / 2), lw, rh, 9,
+                            { color = WHITE, keep_case = true, bold = true, align = "center" })
+                    end)
+                    rib_w = rib_w - S(10) - (edge - (nx + nw)) + S(10)
                 end
                 local th = Page.wrap(bb, it.title or "", tface, nx + gut, iy, nw - gut - rib_w, 2, tl,
                     done and Look.GRAY or nil)
@@ -597,16 +608,13 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 Look.label(bb, table.concat(meta, " \u{00B7} "), mx, my, nw - (mx - nx), S(24), 10,
                     { color = Look.GRAY, keep_case = true, face = mface })
                 local rect = Geom:new{ x = nx, y = iy, w = nw, h = heights[i] - S(6) }
-                o.rows[#o.rows + 1] = { rect = rect, it = it }
                 self:hit(rect, function(p)
                     UIManager:close(p)
                     UIManager:nextTick(function() News.open(it) end)
                 end, function(p)
-                    -- (held: pinned, or not)
-                    News.pin(it, not it.pinned)
+                    -- (held: its ribbons, Pin and Delete)
+                    o.menu, o.menu_y = it, rect.y
                     p:refresh("ui")
-                    UIManager:show(require("ui/widget/notification"):new{
-                        text = it.pinned and _("Pinned: kept when news is deleted") or _("Unpinned") })
                 end)
                 iy = iy + heights[i]
             end
@@ -655,25 +663,55 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                     { text = _("Exit KOReader"), callback = act("exit") },
                 }, rpw)
             end)
+            if o.menu then
+                -- a held item's ribbon, where Resume goes: Pin (or Unpin) |
+                -- Delete; a tap anywhere else puts it away
+                local it = o.menu
+                local acts = {
+                    { "\u{F08D}", it.pinned and _("Unpin") or _("Pin"), function(p)
+                        News.pin(it, not it.pinned)
+                        o.menu = nil
+                        p:refresh("ui")
+                        UIManager:show(require("ui/widget/notification"):new{
+                            text = it.pinned and _("Pinned: kept when news is deleted") or _("Unpinned") })
+                    end },
+                    { "\u{F1F8}", _("Delete"), function(p)
+                        o.menu = nil
+                        StartMenu.deleteItem(p, it)
+                    end },
+                }
+                local rh, gw, pad = S(30), S(24), S(16)
+                local ws, total = {}, 0
+                for i, a in ipairs(acts) do
+                    ws[i] = pad + gw + S(8) + Look.textWidth(a[2], 10, true) + pad
+                    total = total + ws[i]
+                end
+                local ry = o.menu_y + math.floor((tl - rh) / 2)
+                self:hit(self.card_rect, function(p) o.menu = nil p:refresh("ui") end)
+                ribbon(bb, r.x + r.w, ry, total + S(18), rh, function(lx)
+                    local ax = lx
+                    for i, a in ipairs(acts) do
+                        if i > 1 then bb:paintRect(ax, ry + S(6), math.max(1, S(1)), rh - S(12), WHITE) end
+                        glyph(bb, a[1], Geom:new{ x = ax + pad, y = ry, w = gw, h = rh }, S(13), WHITE)
+                        Look.label(bb, a[2], ax + pad + gw + S(8), ry, ws[i] - pad - gw - S(8), rh, 10,
+                            { color = WHITE, keep_case = true, bold = true })
+                        self:hit(Geom:new{ x = ax, y = ry - S(6), w = ws[i], h = rh + S(12) }, a[3])
+                        ax = ax + ws[i]
+                    end
+                end)
+            end
             if o.moving then
                 -- (moving: a tap anywhere else is done)
                 self:hit(self.card_rect, function(p) o.moving = nil p:refresh("ui") end)
                 for _i, m in ipairs(mover) do self:hit(m[1], m[2]) end
             end
         end,
-        on_swipe = function(self, dir, ges)
-            -- (left on an item: hidden; else a page of news along; down, it goes)
-            local at = ges and ges.pos
-            if dir == "west" and at then
-                for _i, row in ipairs(o.rows or {}) do
-                    local rr = row.rect
-                    if at.x >= rr.x and at.x < rr.x + rr.w and at.y >= rr.y and at.y < rr.y + rr.h then
-                        return StartMenu.hideItem(self, row.it, o)
-                    end
-                end
-            end
-            if dir == "west" then o.npg = o.npg + 1 self:refresh("ui")
-            elseif dir == "east" and o.npg > 1 then o.npg = o.npg - 1 self:refresh("ui")
+        on_swipe = function(self, dir)
+            -- (left and right: a page of news along; down, it goes)
+            if dir == "west" or dir == "east" then
+                o.menu = nil
+                o.npg = math.max(1, o.npg + (dir == "west" and 1 or -1))
+                self:refresh("ui")
             elseif dir == "south" then self:onClose() end
         end,
         on_close = function()
@@ -692,16 +730,14 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
     return page
 end
 
---- An item hidden (swiped left): gone with its book, and not brought back
---- by its feed. A pinned one stays.
-function StartMenu.hideItem(page, it, o)
-    if it.pinned then
-        UIManager:show(require("ui/widget/notification"):new{ text = _("Pinned: hold it to unpin it first") })
-        return true
-    end
-    require("bos_news").hide(it)
+--- An item deleted from its ribbons: gone with its book, and not brought
+--- back by its feed. Pinned or not: Delete is asked for by name.
+function StartMenu.deleteItem(page, it)
+    local News = require("bos_news")
+    if it.pinned then News.pin(it, false) end
+    News.hide(it)
     page:refresh("ui")
-    UIManager:show(require("ui/widget/notification"):new{ text = T(_("Hidden: %1"), it.title or "") })
+    UIManager:show(require("ui/widget/notification"):new{ text = T(_("Deleted: %1"), it.title or "") })
     return true
 end
 
