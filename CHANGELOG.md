@@ -2,6 +2,27 @@
 
 Each version's section is its release notes (GitHub releases and Storefront show them).
 
+## 1.46.0
+
+- **Guides**: a short walkthrough over the screen itself, pointing at the real controls. Getting around (home: shelves and tabs, books, the start menu, news, settings), Reading (in a book: the toolbar, Quick Settings, selecting text) and News. Each asks once, Show me or Not now; Settings → System → Guides runs any of them again.
+- **News, in the start menu**
+  - The start menu opens on today's news from your sources (TheCourt.ca, Supreme Advocacy on Slaw, and any RSS or Atom feed you add). Tap a headline to read it as a book.
+  - Every news book gets a newspaper front page as its cover, the headline as its headline.
+  - Hold a headline for a slim ribbon: Pin (kept however the news is deleted) or Delete. Swipe left or right for more. Started articles carry a Resume ribbon; finished ones go grey, at the bottom.
+  - A **News tab** on home keeps the articles you've opened, and your other shelves leave them out.
+  - Settings → Home → News: how often to check for new items (each time, every 30 minutes up to once a day, or only with ⟳), and when old news deletes itself. ⟳ always gets the feed as it is now. Delete all lets headlines come back on the next check.
+- **Wrapped** is a button at the foot of the start menu: the year's from 1 December, last month's recap the rest of the year.
+- **Home**
+  - The tabs sit in a floating dock at the foot, the newspaper key at its end. In a folder, back and forward keys, with the trail written above.
+  - Cover progress on the top panel: a pale circle closing in, or a jigsaw that fills in piece by piece (Settings → Home → Top panel), the percentage small in the corner.
+  - The settings cog always on home's bar; friends behind your picture in the start menu.
+- **ShelfTechUI's own keyboard**: every key drawn and touched as one board, pressed in its own rounded shape, with its own accent pop-up; KOReader's layouts, languages and globe key as before. Its switch is in Developer settings. Fixed: the keyboard sometimes didn't appear on e-ink (its refresh went to the top of the screen).
+- **Delete** in a book card's ⋯ menu, and on the first page of the selection menu.
+- **Settings regrouped**: Connect is now Discover (store, Hardcover, recommendations); Wi-Fi and Transfer moved to Device; long sections gathered into submenus (News, Library, Gestures on home, Keyboard, Time and date, Battery and sleep, Updates…).
+- **Sleep screen**: the quote alone.
+- **Kindle extras (beta)**: an optional KUAL extension for boot, USB and power-off screens, from Settings → System → Updates on a Kindle. Read the warning first.
+- **Smaller things**: dead code pruned.
+
 ## 1.45.0
 
 - **X-Ray maps**

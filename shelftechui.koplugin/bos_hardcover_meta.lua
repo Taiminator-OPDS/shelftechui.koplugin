@@ -130,21 +130,6 @@ local function setCover(file, d, cb)
     end, 45)
 end
 
-local function summary(d)
-    local lines = { d.title or "" }
-    if d.authors and #d.authors > 0 then lines[#lines + 1] = T(_("by %1"), table.concat(d.authors, ", ")) end
-    if d.series then
-        lines[#lines + 1] = d.series_index and T(_("%1, book %2"), d.series, (tostring(d.series_index):gsub("%.0$", ""))) or d.series
-    end
-    if d.year then lines[#lines + 1] = tostring(d.year) end
-    if d.genres and #d.genres > 0 then
-        local g = {}
-        for i = 1, math.min(4, #d.genres) do g[i] = d.genres[i] end
-        lines[#lines + 1] = table.concat(g, " · ")
-    end
-    return table.concat(lines, "\n")
-end
-
 --- Ask, then write: Hardcover's book in the book card (its cover, title,
 --- authors, series, year, genres, description); the key at the bottom right
 --- takes its details and cover, ⋯ has details only, another edition,

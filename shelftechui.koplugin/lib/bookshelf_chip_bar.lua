@@ -315,12 +315,6 @@ end
 -- something nobody had asked for.
 -- Both keys are mode-suffixed by the store helper so day and night themes stay
 -- independent, exactly like the cover/progress colours.
-local function _modeSuffix()
-    local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-    if ok and CP and CP.modeSuffix then return CP.modeSuffix() end
-    return ""
-end
-
 local function _readBarColor(base_key)
     -- As everywhere else the shelf paints (bookshelf_theme_pack.colour: the
     -- defaults on Plain, the theme's colours, the reader's edit or own).

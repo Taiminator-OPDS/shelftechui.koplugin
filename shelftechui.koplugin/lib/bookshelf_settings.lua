@@ -70,14 +70,6 @@ local function isTrue(key)
     return BookshelfSettings.isTrue(key)
 end
 
-local function checkmark(key)
-    -- Return nil (not "") for the off state so Menu omits the mandatory
-    -- TextWidget rather than allocating an empty one (which would take
-    -- space and misalign rows).
-    if isTrue(key) then return "\xe2\x9c\x93" end
-    return nil
-end
-
 -- ─── Sub-actions ──────────────────────────────────────────────────────────────
 
 -- Token picker: opens a popout Menu listing the bookshelf-scoped token
