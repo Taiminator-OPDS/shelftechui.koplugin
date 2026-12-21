@@ -1170,6 +1170,16 @@ function Page.sections(plugin)
     end
     for i = #upd, 1, -1 do table.insert(system.items, 1, upd[i]) end
     table.insert(system.items, { heading = _("ShelfTechUI") })
+    -- the guides (bos_tour): any of them again
+    table.insert(system.items, { text = _("Guides"),
+        description = _("How to get around ShelfTechUI, and each new feature, shown over the screen itself. New ones ask once; here they're all, any time."),
+        sub_item_table_func = function()
+            local Tour, out = require("bos_tour"), {}
+            for _i, g in ipairs(Tour.GUIDES) do
+                out[#out + 1] = { text = g.name, keep_menu_open = false, callback = function() Tour.run(g.id) end }
+            end
+            return out
+        end })
     pick(system.items, { _("About ShelfTechUI"), _("Reset all ShelfTechUI settings") })
 
     -- Developer settings: every switch that gives KOReader's original

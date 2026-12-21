@@ -325,6 +325,10 @@ function BookshelfOS:init()
         BookshelfOS._update_scheduled = true
         UIManager:scheduleIn(20, function() pcall(function() require("bos_update").autoCheck() end) end)
     end
+    -- guides (bos_tour): the first one home has not asked yet, asked
+    if not self.ui.document then
+        UIManager:scheduleIn(3, function() pcall(function() require("bos_tour").maybe("home") end) end)
+    end
     -- Wrapped: from 1 December, a card on home (once), and in January once more
     if not self.ui.document then
         UIManager:scheduleIn(8, function() BookshelfOS.wrappedNote() end)
@@ -576,6 +580,8 @@ function BookshelfOS:onReaderReady()
     pcall(function() require("bos_bookdetail").installEnd(self.ui) end)
     -- the Kindle's status lines, in place of KOReader's footer
     pcall(function() require("bos_statusbar").Reader.install(self.ui) end)
+    -- the reading guide, asked once (bos_tour)
+    UIManager:scheduleIn(1.5, function() pcall(function() require("bos_tour").maybe("book") end) end)
 end
 
 function BookshelfOS:onPageUpdate()
