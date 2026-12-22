@@ -169,7 +169,9 @@ function M.installChrome()
     patch("popup cards", function()
         local Kit = require("lib/bookshelf_popup_kit")
         local FrameContainer = require("ui/widget/container/framecontainer")
-        Kit.RADIUS = 0
+        -- (the theme's corners: the cards round theirs, the buttons on them
+        -- the same)
+        Kit.RADIUS = Look.RADIUS
         Kit.STRIP_BG = WHITE
         Kit.SHADOW = BLACK
         Kit.DIM_ON_GREY = Blitbuffer.COLOR_DARK_GRAY
@@ -221,7 +223,8 @@ function M.installChrome()
                     if self.title_bar then Retro.pinstripeTitleBar(self.title_bar) end
                     local f = self.movable and self.movable[1]
                     if f and f.bordersize then
-                        f.radius = 0
+                        -- (the theme's corners, as every other pop-up's)
+                        f.radius = Look.RADIUS
                         f.bordersize = Look.LINE
                         f.color = BLACK
                         if not f._bos_shadowed then

@@ -250,6 +250,86 @@ function M.installDialogs()
 end
 
 -- ---------------------------------------------------------------------------
+-- KOReader's other pop-ups: number and time pickers, radio lists, the text
+-- viewer, a three-way confirm, a progress window, a QR code. The same card
+-- as the rest (rounded 2px outline, hard shadow) and the same chip buttons.
+-- ---------------------------------------------------------------------------
+
+local function findIn(w, test, depth)
+    if type(w) ~= "table" or (depth or 0) > 6 then return end
+    for i, c in ipairs(w) do
+        if type(c) == "table" then
+            if test(c) then return w, i, c end
+            local p, j, f = findIn(c, test, (depth or 0) + 1)
+            if p then return p, j, f end
+        end
+    end
+end
+
+--- The dialog's own frame (the first bordered FrameContainer in it), as a
+--- card: rounded, a 2px black outline, a hard shadow under it.
+function M.card(dialog)
+    local p, i, f = findIn(dialog, function(c)
+        return getmetatable(c) == FrameContainer and (c.bordersize or 0) > 0 and not c._bos_card
+    end)
+    if not f or (p._bos_shadowed) then return end
+    f._bos_card = true
+    f.radius = require("bos_look").RADIUS
+    f.bordersize = UI.line()
+    f.color = BLACK
+    local sh = Shadowed:new{ f }
+    sh._bos_shadowed = true
+    p[i] = sh
+end
+
+function M.installPickers()
+    local Skin = package.loaded["bos_skin"]
+    local function wrap(path, method, after)
+        local okM, Class = pcall(require, path)
+        if not (okM and type(Class) == "table" and type(Class[method]) == "function") or Class["_bos_" .. method] then return end
+        Class["_bos_" .. method] = true
+        local orig = Class[method]
+        Class[method] = function(self, ...)
+            if not on("dialogs") then return orig(self, ...) end
+            local r
+            if Skin and Skin.scoped then r = table.pack(Skin.scoped("retro", {}, orig, self, ...))
+            else r = table.pack(orig(self, ...)) end
+            local ok, err = pcall(after or M.card, self)
+            if not ok then logger.warn("ShelfTechUI: pop-up look (" .. path .. "):", err) end
+            return unpack(r, 1, r.n)
+        end
+    end
+    -- (rebuilt on every change: after each update)
+    wrap("ui/widget/spinwidget", "update")
+    wrap("ui/widget/doublespinwidget", "update")
+    wrap("ui/widget/datetimewidget", "createLayout")
+    wrap("ui/widget/radiobuttonwidget", "update")
+    wrap("ui/widget/textviewer", "init")
+    wrap("ui/widget/progressbardialog", "init")
+    wrap("ui/widget/qrmessage", "init")
+    -- button dialogs (a book's actions, KOReader's choices): each row of
+    -- buttons a segmented strip, as the text sheet's (its card is
+    -- stui_retro's); the selection menu's own sheet is bos_skin's
+    local okB, ButtonDialog = pcall(require, "ui/widget/buttondialog")
+    if okB and not ButtonDialog._bos_segments then
+        ButtonDialog._bos_segments = true
+        local orig = ButtonDialog.init
+        ButtonDialog.init = function(self, ...)
+            if not on("dialogs") or (Skin and Skin.depth or 0) > 0 or not (Skin and Skin.scoped) then return orig(self, ...) end
+            return Skin.scoped("segment", {}, orig, self, ...)
+        end
+    end
+    -- three ways out: a window like ConfirmBox's
+    wrap("ui/widget/multiconfirmbox", "init", function(self)
+        local _p, _i, mov = findIn(self, function(c) return getmetatable(c) == require("ui/widget/container/movablecontainer") end)
+        if mov then
+            self.movable = mov
+            M.window(self, _("Confirm"), nil)
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------------------
 -- KOReader's main menu (the tabs of icons)
 -- ---------------------------------------------------------------------------
 

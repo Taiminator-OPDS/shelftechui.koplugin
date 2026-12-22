@@ -153,6 +153,7 @@ local function installChips()
                         if getmetatable(c) == LineWidget then c.background = Blitbuffer.COLOR_BLACK end
                     end
                     table.insert(rows, FrameContainer:new{ bordersize = b, margin = 0, padding = 0,
+                        radius = require("bos_look").RADIUS,
                         color = Blitbuffer.COLOR_BLACK, background = Blitbuffer.COLOR_WHITE, w })
                 end
             end
@@ -410,6 +411,22 @@ function Skin.guard(menu, kind)
     end
 end
 
+--- A list's page counter ("Page 1 of 3") as a chip: outlined, rounded,
+--- bold, in home's font; then(): what puts its text back.
+function Skin.chipCounter(t, after)
+    if not t or t._bos_chip then return end
+    t._bos_chip = true
+    t.bordersize = UI.line()
+    t.radius = S(14)
+    t.text_font_bold = true
+    t.text_font_face = fontName()
+    t.padding_h = S(14)
+    -- (setText skips re-building when the text is unchanged)
+    t:free()
+    t:init()
+    if after then after() end
+end
+
 local function installLists()
     local Menu = require("ui/widget/menu")
     -- MenuItem is local to menu.lua: reach it through Menu.updateItems
@@ -424,7 +441,12 @@ local function installLists()
     Menu.init = function(self, ...)
         local kind = Skin.pending_menu
         Skin.pending_menu = nil
-        if not kind then return orig_init(self, ...) end
+        if not kind then
+            -- every other list: its page counter as a chip
+            local r = orig_init(self, ...)
+            if on("dialogs") then pcall(Skin.chipCounter, self.page_info_text, function() self:updatePageInfo() end) end
+            return r
+        end
         self._bos_skin = kind
         self.line_color = Blitbuffer.COLOR_LIGHT_GRAY
         local ok, header = pcall(makeHeader, self, kind)
@@ -432,20 +454,20 @@ local function installLists()
         else logger.warn("ShelfTechUI: list header failed:", header) end
         local r = orig_init(self, ...)
         Skin.guard(self, kind)
-        -- the page counter as a chip
-        pcall(function()
-            local t = self.page_info_text
-            t.bordersize = UI.line()
-            t.radius = S(14)
-            t.text_font_bold = true
-            t.text_font_face = fontName()
-            t.padding_h = S(14)
-            -- (setText skips re-building when the text is unchanged)
-            t:free()
-            t:init()
-            self:updatePageInfo()
-        end)
+        pcall(Skin.chipCounter, self.page_info_text, function() self:updatePageInfo() end)
         return r
+    end
+    -- KOReader's book information and sort lists: theirs too
+    for _i, spec in ipairs{ { "ui/widget/keyvaluepage", "page_info_text" }, { "ui/widget/sortwidget", "footer_page" } } do
+        local okC, Class = pcall(require, spec[1])
+        if okC and type(Class) == "table" and type(Class.init) == "function" then
+            local orig = Class.init
+            Class.init = function(self, ...)
+                local r = table.pack(orig(self, ...))
+                if on("dialogs") then pcall(Skin.chipCounter, self[spec[2]]) end
+                return unpack(r, 1, r.n)
+            end
+        end
     end
 
     if MenuItem then
@@ -824,6 +846,7 @@ function Skin.install()
     try("search", installSearch)
     try("highlight", installHighlight)
     try("retro dialogs", function() require("bos_retro").installDialogs() end)
+    try("pickers", function() require("bos_retro").installPickers() end)
     try("retro menu", function() require("bos_retro").installMenu() end)
     try("retro file search", function() require("bos_retro").installSearch() end)
     try("toasts", installToasts)
