@@ -505,6 +505,15 @@ end
 local function installKeyboard(VK)
     local orig_addKeys = VK.addKeys
 
+    -- Showing, hiding or switching layers, KOReader flashes the keyboard's
+    -- area white: ours redraws its keys clean, so a plain refresh (a flash
+    -- once its refresh reached the keyboard, not the top of the screen)
+    local orig_refresh = VK._refresh
+    VK._refresh = function(self, want_flash, fullscreen)
+        if self._stui_board then want_flash = false end
+        return orig_refresh(self, want_flash, fullscreen)
+    end
+
     VK.addKeys = function(self, ...)
         if not M.enabled() or not Device:isTouchDevice() then return orig_addKeys(self, ...) end
         self:free()

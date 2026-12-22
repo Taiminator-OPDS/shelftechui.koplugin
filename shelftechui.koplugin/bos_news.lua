@@ -675,9 +675,53 @@ local function safe(s)
     return (require("util").getSafeFilename and require("util").getSafeFilename(s)) or s:gsub('[/\\:*?"<>|]', "_")
 end
 
+-- (out of the library: the News tab shows them, from the News collection,
+-- and the library and its other shelves don't)
+local function root() return require("datastorage"):getDataDir() .. "/stui_news" end
+
 function M.folder(src)
-    local home = G_reader_settings:readSetting("home_dir") or require("device").home_dir or "."
-    return home .. "/News/" .. safe(src.short or src.name or src.id)
+    return root() .. "/" .. safe(src.short or src.name or src.id)
+end
+
+--- Once: news books from before (in the library's News folder) moved out,
+--- with what KOReader keeps beside them, in the News collection still; an
+--- item whose book is gone is one to fetch again.
+function M.moveOut()
+    if Store().get("news_moved") then return end
+    local lfs = require("libs/libkoreader-lfs")
+    local util = require("util")
+    local home = G_reader_settings:readSetting("home_dir") or require("device").home_dir
+    local old_root = home and (home .. "/News/")
+    local all, moved = get("items") or {}, {}
+    for id, list in pairs(all) do
+        local src = byId(id)
+        for _i, it in ipairs(list) do
+            if it.file and lfs.attributes(it.file, "mode") ~= "file" then
+                it.file, it.covered = nil, nil
+            elseif it.file and src and old_root and it.file:sub(1, #old_root) == old_root then
+                local dir = M.folder(src)
+                util.makePath(dir)
+                local to = dir .. "/" .. it.file:match("([^/]+)$")
+                if os.rename(it.file, to) then
+                    local sdr_from, sdr_to = it.file:gsub("%.[^./]+$", ".sdr"), to:gsub("%.[^./]+$", ".sdr")
+                    if lfs.attributes(sdr_from, "mode") == "directory" then os.rename(sdr_from, sdr_to) end
+                    pcall(function() require("readcollection"):removeItem(it.file) end)
+                    moved[to] = true
+                    it.file = to
+                end
+            end
+        end
+    end
+    put("items", all)
+    if next(moved) then M.collect(moved) end
+    -- the library's News folders, emptied: gone
+    if old_root and lfs.attributes(old_root, "mode") == "directory" then
+        for name in lfs.dir(old_root) do
+            if name ~= "." and name ~= ".." then pcall(lfs.rmdir, old_root .. name) end
+        end
+        pcall(lfs.rmdir, old_root:sub(1, -2))
+    end
+    Store().set("news_moved", true)
 end
 
 --- (background only) the book for an item: its path, or nil and why.
