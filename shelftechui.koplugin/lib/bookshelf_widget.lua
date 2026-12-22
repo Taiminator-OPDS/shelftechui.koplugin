@@ -2060,11 +2060,14 @@ function BookshelfWidget:_rebuild()
                 placeholder,
             }
         else
+            -- (the divider band in the strip's slot, as the shelves have:
+            -- the tabs are in the dock, and drawn here too they showed a
+            -- second row of tabs and moved the top panel down)
             empty_vgroup = VerticalGroup:new{
                 align = "left",
                 hero,
                 VerticalSpan:new{ width = PAD },
-                chips,
+                self:_buildDividerBand(content_w, chip_h),
                 VerticalSpan:new{ width = PAD },
                 placeholder,
             }
@@ -2090,6 +2093,9 @@ function BookshelfWidget:_rebuild()
             allow_mirroring = false,
         }
         empty_overlap[#empty_overlap + 1] = empty_frame
+        -- (ShelfTechUI's status bar goes at the head of this frame, as at
+        -- the shelves' column: bos_home)
+        self._empty_frame = empty_frame
         -- Always build the footer on an empty tab: it hosts the start-menu
         -- hamburger (and, in selection mode, the bucket+✕ bar). The gate
         -- used to be `if self._selection:isActive()`, which dropped the

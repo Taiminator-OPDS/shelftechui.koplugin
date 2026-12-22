@@ -19,6 +19,12 @@ local function enabled()
     return require("bos_settings_store").get("home_status_bar") ~= false
 end
 
+local function pad_of(self)
+    local pad
+    pcall(function() pad = self:_layoutPrimitives() end)
+    return pad or 12
+end
+
 --- The status bar at the shelf's width, inset by Bookshelf's own side margin.
 local function buildBar(self)
     local pad
@@ -85,8 +91,17 @@ function Home.install()
             if okB then bar = b else logger.warn("ShelfTechUI: status bar failed:", b) end
             if bar then Home.h = bar:getSize().h end
         end
+        self._empty_frame = nil
         local res = table.pack(orig_rebuild(self, ...))
-        if bar and Home.h > 0 then
+        local ef = self._empty_frame
+        if bar and Home.h > 0 and ef and ef[1] then
+            -- an empty shelf: the bar over its top panel and card, so the
+            -- panel sits where it does over the shelves
+            local pad = pad_of(self)
+            ef.padding_top = math.floor(pad * 0.75)
+            ef[1] = VerticalGroup:new{ align = "left", Home.bar,
+                VerticalSpan:new{ width = pad }, ef[1] }
+        elseif bar and Home.h > 0 then
             local placed = pcall(function()
                 local d = self._shelf_dims
                 local og = self._overlap_group
