@@ -367,7 +367,6 @@ function BookshelfWidget:init()
     -- it restores on launch AND on widget re-creation (e.g. reader return).
     self._expanded = BookshelfSettings.isTrue("home_expanded")
 
-
     local Selection = require("lib/bookshelf_selection")
     self._selection = Selection.new()
 
@@ -3497,39 +3496,6 @@ function BookshelfWidget:_themeFlipsRaw()
     return (dark and true or false) ~= (inverting and true or false)
 end
 
--- _themeButton(btn) -> btn, recoloured for a manual dark shelf.
---
--- KOReader's Button hard-codes COLOR_BLACK for its text and its icons are
--- black-on-transparent bitmaps, so neither takes a colour from us. But Button
--- keeps the widget it built as `label_widget`, and both kinds can be reached
--- through it: a TextWidget takes a new fgcolor, an IconWidget takes
--- ImageWidget's `invert`, which flips the bitmap after it paints.
---
--- Returns the button so this can wrap a constructor inline.
-function BookshelfWidget:_themeButton(btn)
-    if not btn then return btn end
-    local ok, CP = pcall(require, "lib/bookshelf_cover_progress")
-    -- Colors > Panel text (or a panel colour's own ink) colours the footer's
-    -- buttons on any shelf, as it does the hamburger and grid (_chromeInk).
-    local panel_ink = ok and CP and CP.panelInk and CP.panelInk() or nil
-    if not (panel_ink or self:_themeFlips()) then return btn end
-    local lw = btn.label_widget
-    if not lw then return btn end
-    if lw.is_icon then
-        -- Left alone: ImageWidget's `invert` flips the icon's whole RECT,
-        -- the panel behind the glyph included.
-        return btn
-    elseif type(lw.fgcolor) ~= "nil" then
-        -- type(), NOT `~= nil`. A Blitbuffer colour is an ffi.metatype with an
-        -- __eq metamethod, so comparing one against nil routes through __eq
-        -- and crashes indexing the nil operand. Same trap bookshelf_color.lua
-        -- documents at the top of parseColorValue.
-        local ink = panel_ink or (ok and CP and CP.ink and CP.ink()) or nil
-        lw.fgcolor = ink or Blitbuffer.COLOR_WHITE
-    end
-    return btn
-end
-
 -- _chipViewMode() -> ViewMode.COVERS | ViewMode.LIST | nil
 --
 -- The active chip's own view-mode pin, or nil to follow the global settings.
@@ -4809,15 +4775,6 @@ function BookshelfWidget:_searchLevel()
     return false, false
 end
 
--- _isSearchResults() — is the shelf showing search RESULTS right now?
--- Deepest entry only: a drill into an author found via search is that
--- author's shelf, not the results page.
-function BookshelfWidget:_isSearchResults()
-    local path = self._drilldown_path
-    local tip = path and path[#path]
-    return tip ~= nil and tip.kind == "search"
-end
-
 -- Long-press on the Search results pill: pick the results' view mode.
 -- A global setting rather than per anything -- search is one surface.
 function BookshelfWidget:_showSearchViewModePicker()
@@ -4899,61 +4856,6 @@ end
 
 function BookshelfWidget:_isListMode()
     return ViewMode.isList(self:_viewMode())
-end
-
--- _flipViewMode() -- the footer-hold gesture: pin THIS CHIP to the other mode.
---
--- It used to write the shelf-wide boolean for the current state (expanded or
--- collapsed), because those globals were the model. They are gone -- the mode
--- lives on the chip, over one fixed Auto policy (lib/bookshelf_view_mode.lua)
--- -- so the gesture now writes the same pin the Shelf style dialog writes:
--- whatever is on screen flips, here, for this chip.
---
--- Always effective, which the old one was not: a global write could be
--- outranked by a chip pin and appear to do nothing, and needed a notification
--- to explain which setting was really deciding. A pin outranks everything, so
--- the explanations went with the globals. The one exception is a search
--- drill, where chip pins are deliberately not consulted; the gesture is a
--- no-op there and says so instead of silently writing something invisible.
---
--- Synchronous save: a deliberate, user-visible preference change is exactly
--- the action boundary settings flush at.
-function BookshelfWidget:_flipViewMode()
-    if self:_isSearchResults() then
-        -- The same gesture semantics as everywhere else: flip whatever is on
-        -- screen. It writes the search results' own mode (the maintainer's
-        -- ruling), never a chip pin; the three-way picker with Auto lives on
-        -- the Search results pill's long-press instead.
-        local target = self:_isListMode() and ViewMode.COVERS or ViewMode.LIST
-        BookshelfSettings.save("search_view_mode",
-            target ~= ViewMode.COVERS and target or nil)
-        BookshelfSettings.flush()
-        self:_rebuild()
-        UIManager:setDirty(self, "ui")
-        return true
-    end
-    self:_markOpdsNav()
-    local anchor_fp = self._page_items and _itemFilepath(self._page_items[1])
-    local TabModel = require("lib/bookshelf_tab_model")
-    -- Covers <-> list.
-    local target = self:_isListMode() and ViewMode.COVERS or ViewMode.LIST
-    local tabs, hit = TabModel.load(), nil
-    for _i, t in ipairs(tabs or {}) do
-        if t.id == self.chip then hit = t break end
-    end
-    if hit then
-        hit[ViewMode.CHIP_KEY] = target
-        TabModel.save(tabs)
-    end
-    logger.dbg("[bookshelf perf] view mode pinned: chip=" .. tostring(self.chip)
-        .. " -> " .. tostring(target))
-    if anchor_fp then
-        local gidx = self:_globalIndexOfFilepath(anchor_fp)
-        if gidx then self:_setCursorToShow(gidx, anchor_fp) end
-    end
-    self:_rebuild()
-    UIManager:setDirty(self, "ui")
-    return true
 end
 
 -- _listLines() — the list's line LAYOUT: { show_cover, lines }, where each
@@ -12010,21 +11912,6 @@ function BookshelfWidget:_schedulePreload(direction)
     UIManager:scheduleIn(PRELOAD_START_DELAY_S, self._preload_fn)
 end
 
--- Shared pagination for footer chevrons (tap) and the Page X of Y jump.
--- Arms the same wipe direction + cover preload the swipe path already
--- arms in _paginateNext/_paginatePrev: without _wipe_dir the tap fell
--- through to the non-wipe branch, and without _schedulePreload the next
--- page's covers stayed cold on every chevron turn.
-function BookshelfWidget:_footerStep(direction)
-    self:_markOpdsNav()
-    self:_advanceCursor(direction)
-    self:_syncPageFromCursor()
-    local dir = direction > 0 and 1 or -1
-    self._wipe_dir = dir
-    self:_swapShelvesInPlace()
-    self:_schedulePreload(dir)
-end
-
 -- Shared pagination logic for swipe and hardware-key page-turn handlers.
 -- Hero-position-aware preview cycling is gesture-only (depends on swipe
 -- coordinates) so it stays in the swipe wrappers; everything else —
@@ -13080,15 +12967,6 @@ function BookshelfWidget:_opdsFeedRef(tab)
     return tab.source.id, feed_url
 end
 
--- want_count sentinel: "walk this feed until it actually ends".
---
--- Every other want is derived from a cursor and is therefore a guess at how
--- much the reader is about to need, which is why they are all capped. This one
--- is a question the reader asked outright by tapping "last page" on a feed of
--- unknown length, and a cap would answer it with a number that is not the
--- answer. math.huge rather than a magic integer so the walk's own
--- `count < want_count` test needs no special case.
-local FETCH_ALL = math.huge
 
 -- _opdsPrefsTab() -> the real CHIP behind the current view, or nil.
 --
@@ -13200,18 +13078,7 @@ function BookshelfWidget:_opdsFetchMore(tab, want_count, replace, on_done)
     -- Clamped here rather than at each caller because every caller derives
     -- want from a cursor, and a cursor can always be sent further than any one
     -- fetch should chase.
-    --
-    -- FETCH_ALL is the one exception, and it is exempt on purpose. It is not a
-    -- cursor overshoot - it is the reader tapping "last page" on a feed of
-    -- unknown length, which is a direct question ("where does this end?") that
-    -- a cap can only answer wrongly. It is safe to leave unbounded precisely
-    -- because it is explicit: the progress line counts up, a tap stops it
-    -- within about a tenth of a second, and everything already fetched is
-    -- kept, so the worst case of a long walk is that the reader ends it early.
-    if want_count ~= FETCH_ALL then
-        local _OW = require("lib/bookshelf_opds_window")
-        want_count = math.min(want_count or 0, _OW.MAX_FETCH_ENTRIES)
-    end
+    want_count = math.min(want_count or 0, require("lib/bookshelf_opds_window").MAX_FETCH_ENTRIES)
     -- Per-catalog socket budget, resolved once for the whole walk rather than
     -- per page: every page of one fetch belongs to the same catalog, and the
     -- chip cannot change under a running coroutine. Read off the CHIP, not the
@@ -13702,49 +13569,6 @@ function BookshelfWidget:_opdsFetchMore(tab, want_count, replace, on_done)
                 on_done()
             end
         end)
-    end)
-end
-
--- _opdsWalkToEnd() - "last page" on a feed whose length nobody knows.
---
--- The footer can only offer a jump when there is a known last page to jump to.
--- On an OPDS feed there usually is not: totalResults is absent or a lie (see
--- OpdsWindow.slice), so the page count is a lower bound and the chevron used
--- to be disabled. Walking the chain is the only way to answer the question, so
--- that is what this does - unbounded, because a cap cannot answer "where does
--- it end", and stoppable, because an unbounded walk that could not be stopped
--- would be a trap.
---
--- Landing is the same for all three outcomes - reached the end, hit an error,
--- reader stopped it - because all three mean the same thing to someone looking
--- at a shelf: put me on the last page that has books.
-function BookshelfWidget:_opdsWalkToEnd()
-    local tab = self:_opdsEffectiveTab()
-    if not tab or not tab.source or tab.source.kind ~= "opds" then return end
-    local OpdsSource = require("lib/bookshelf_opds_source")
-    local OpdsWindow = require("lib/bookshelf_opds_window")
-    local server = OpdsSource.getServer(tab.source.id)
-    if not server then return end
-    local feed_url = tab.source.feed_url or server.url
-    self:_opdsFetchMore(tab, FETCH_ALL, false, function()
-        -- Counted back out of storage rather than captured before the walk:
-        -- what landed is the only thing that decides where the reader goes,
-        -- and the walk may have stopped anywhere.
-        local n     = OpdsWindow.count(tab.source.id, feed_url)
-        local view  = self:_viewSize() or 1
-        local pages = math.max(1, math.ceil(n / view))
-        self._cursor = (pages - 1) * view + 1
-        self:_syncPageFromCursor()
-        -- Armed, as every other page change arms it. _opdsAfterPage returns at
-        -- its first line without it, so the page this lands on got no cover or
-        -- nav-resolve pass at all: on a catalog that models each book as a
-        -- one-entry subcatalog (Gutenberg does) the last page stayed a grid of
-        -- unresolved folders until the reader paged away and back. There is no
-        -- risk of it spending itself on a fetch - the walk it follows has just
-        -- filled the window, so the page is usable and the silent branch takes
-        -- it straight to the cover pass.
-        self:_markOpdsNav()
-        self:_swapShelvesInPlace()
     end)
 end
 
@@ -18125,7 +17949,6 @@ function BookshelfWidget:_buildBookEditTab(book, modal, avail_w, avail_h, part)
             vg[#vg + 1] = padded(grid, 0, 0)
         end
 
-
         -- Arranging shows the Actions alone, right under the strip.
         if arranging then
             local only, only_focus = VerticalGroup:new{ align = "left" }, {}
@@ -20840,7 +20663,6 @@ function BookshelfWidget:_openGroupMenu(group, kind)
         for i = #blocks, first, -1 do table.remove(blocks, i) end
         for i = #mine, 1, -1 do table.insert(blocks, 1, mine[i]) end
     end
-
 
     -- Custom image (#70). Folders take a filesystem path and may already
     -- have an auto-detected cover.jpg; author/series/genre/tag stacks take a

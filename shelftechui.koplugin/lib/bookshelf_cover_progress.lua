@@ -99,7 +99,6 @@ function M.ratingStars(r)
     return table.concat(out)
 end
 
-
 -- Cover-badge font scale. Single source of truth for the page-count
 -- pill, series-number pill, ×N count badge, and completed-tickbox
 -- glyph. Read inline (not memoised) so settings menu nudge dialogs see
@@ -788,7 +787,6 @@ local NIGHT_DEFAULT_PLANK             = { hex = "#B08050" }  -- light oak, same 
 -- it raw, the ribbon and badges take it with this default behind it.
 local NIGHT_DEFAULT_FOLDER_BG         = { grey = 0xE5 }  -- displays 0x1A, 90% black
 
-
 -- Memoised resolvers. resolvedColors() is called multiple times per
 -- cover paint (once per active indicator type per cover), and each call
 -- used to do seven BookshelfSettings.reads + five parseColorValue calls
@@ -892,7 +890,6 @@ local function _readModeColor(base_key, default_day, default_night, suffix)
     end
     return _partRead(base_key) or default_day
 end
-
 
 -- ink() -> the themed text colour, or nil to leave a widget's own default.
 --
@@ -1109,12 +1106,6 @@ function M.pickedBarColors()
         fill = (type(picked_fill) ~= "nil") and colors.fill or nil,
         bg   = (type(picked_track) ~= "nil") and colors.track or nil,
     }
-end
-
--- Exposed for the settings menu's pickColor helper so it writes the
--- same suffixed key resolvedColors reads from. Returns "" or "_night".
-function M.modeSuffix()
-    return _modeSuffix()
 end
 
 -- The colour menu's slot (Colors for: Light | Dark): which of the reader's

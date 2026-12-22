@@ -1953,7 +1953,7 @@ function Settings:_settingsSubItems()
     -- already decoded and kept (lib/bookshelf_image_contrast).
     items[#items + 1] = {
         text = _("Image contrast"),
-        help_text = _("Deepens the shadows and mid-tones of covers and spines, which can help on a screen with few greys. Applied once to each picture, never per paint."),
+        help_text = _("Deepens the shadows and mid-tones of covers, which can help on a screen with few greys. Applied once to each picture, never per paint."),
         sub_item_table_func = function()
             return { self:_imageContrastRow("boost") }
         end,
@@ -2844,24 +2844,6 @@ function Settings:_behaviourSubItems()
         .. "refresh, so it does nothing on LCD screens). Fast / Medium "
         .. "/ Slow trade snappiness for smoothness. Slow looks "
         .. "smoothest but takes longer on older panels."))
-    items[#items + 1] = {
-        text = _("Closing book notification"),
-        help_text = _("Show a 'Closing book…' message in the center "
-            .. "of the screen while a book is being closed back to "
-            .. "home. The book-close work takes a moment, so "
-            .. "the message confirms your gesture landed during the "
-            .. "wait. Some users on color e-ink panels see a brief "
-            .. "flash from the message appearing. Turn it off here "
-            .. "if you prefer no message and no flash."),
-        checked_func   = function()
-            return BookshelfSettings.nilOrTrue("show_close_msg")
-        end,
-        keep_menu_open = true,
-        callback = function()
-            local enabled = BookshelfSettings.nilOrTrue("show_close_msg")
-            BookshelfSettings.save("show_close_msg", not enabled)
-        end,
-    }
     return items
 end
 
@@ -3673,12 +3655,11 @@ function Settings:_startMenuSubItems()
         end
         return {
             text_func = function()
-                return _("Start menu") .. ": " .. labels[readPos()]
+                return _("Newspaper key") .. ": " .. labels[readPos()]
             end,
-            help_text = _("Where the start-menu button sits in the"
-                .. " footer. Right moves the button and its menu to"
-                .. " the bottom-right corner; Off hides the button"
-                .. " entirely."),
+            help_text = _("Where the newspaper key, which opens the start"
+                .. " menu, sits in the dock: at its left end, its right"
+                .. " end, or not at all."),
             sub_item_table_func = function()
                 return {
                     optionRow("left",  labels.left),

@@ -1381,7 +1381,38 @@ function Page.tidy(S)
         table.insert(home.items, i, submenu(_("Status line"),
             _("The line of figures in the top panel: ShelfTechUI's icons, or Home's own line of words."), lines))
     end
-    -- gestures on home: one row
+    -- a submenu holding one row: that row in its place (its name's start
+    -- changed from `from` to `to`)
+    local function lift(items, name, from, to)
+        local k = findRow(items, { name })
+        local only = k and children(items[k])
+        if not (only and #only == 1) then return end
+        local c, tf = {}, only[1].text_func
+        for key, v in pairs(only[1]) do c[key] = v end
+        if from then
+            c.text, c.text_func = nil, function()
+                local t = tf and tf() or only[1].text or ""
+                return (t:gsub("^" .. from, to))
+            end
+        end
+        items[k] = c
+    end
+    -- where the newspaper key sits in the dock; the covers' contrast
+    lift(home.items, _("Start menu position"))
+    lift(look.items, _("Image contrast"))
+    -- gestures on home: one row, with Behavior's taps and gestures (its
+    -- page-turn animation stays a row of its own; "Closing book
+    -- notification" goes: a closing book is parked, never announced)
+    local taps = {}
+    local bi = findRow(home.items, { _("Behavior") })
+    if bi then
+        local beh = table.remove(home.items, bi)
+        for _k, c in ipairs(children(beh)) do
+            local n = rowName(c)
+            if n and n:find(_("Page turn animation"), 1, true) == 1 then table.insert(home.items, bi, c)
+            elseif n ~= _("Closing book notification") then taps[#taps + 1] = c end
+        end
+    end
     i = findRow(home.items, { _("Swipe down on home") })
     if i then
         local g = takeRows(home.items, { _("Swipe down on home"), _("Edge swipes on home"), _("More options") })
@@ -1392,8 +1423,9 @@ function Page.tidy(S)
                 for _k, c in ipairs(children(it)) do rows[#rows + 1] = c end
             else rows[#rows + 1] = it end
         end
+        for _k, c in ipairs(taps) do rows[#rows + 1] = c end
         table.insert(home.items, i, submenu(_("Gestures on home"),
-            _("Swiping down on home, from the edges, and from any screen."), rows))
+            _("Swiping down on home, from the edges and from any screen; tapping and holding books; switching home's gestures on and off."), rows))
     end
     -- the library: one row, under Shelves (its page, then its settings)
     h = findHeading(home.items, _("Library"))

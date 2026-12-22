@@ -40,12 +40,10 @@ local MAGIC = "BSC1"
 -- not a mirror of the library, and still modest next to BIM's cover
 -- database -- the largest thing bookshelf touches on a Kindle.
 M.MAX_BYTES = 96 * 1024 * 1024
--- Ornament renders (keys "ornament:...", bookshelf_ornaments) have a budget
--- of their own and their own file names: the ornament library's previews
--- are kept too, and in the covers' budget a browse through a few hundred
--- pieces pushed the shelf's covers out (PW5, 2026-10-31: 32 MB of renders,
--- 59 MB of covers, against 96 MB).
-M.ORNAMENT_MAX_BYTES = 24 * 1024 * 1024
+-- Ornament renders (keys "ornament:...", file names "o…") had a budget of
+-- their own. Ornaments are gone (ShelfTechUI 1.44.0) and nothing writes
+-- them: a budget of none, so the next sweep deletes what's left of them.
+M.ORNAMENT_MAX_BYTES = 0
 local ORNAMENT_PREFIX = "ornament:"
 -- Both budgets together never take more than this share of the room the
 -- store has: the free space plus what it already holds. A full disk crashed

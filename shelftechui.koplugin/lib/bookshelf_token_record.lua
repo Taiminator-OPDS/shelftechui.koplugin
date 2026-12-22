@@ -448,16 +448,6 @@ function TokenRecord.isWrapper(x)
     return type(mt) == "table" and mt[MARKER] ~= nil
 end
 
--- TokenRecord.unwrap(x) -> the record x wraps, or x itself. Idempotent, so it
--- is safe to call at any boundary that persists a record without first asking
--- whether the thing in hand is a wrapper.
-function TokenRecord.unwrap(x)
-    if type(x) ~= "table" then return x end
-    local mt = getmetatable(x)
-    if type(mt) == "table" and mt[MARKER] ~= nil then return mt[MARKER] end
-    return x
-end
-
 -- The set of fields this adapter can produce that a shelf record does not
 -- carry. Exported so a test (and, later, the line editor's token picker) can
 -- enumerate them rather than restating the list.
