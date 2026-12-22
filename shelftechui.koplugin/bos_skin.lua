@@ -82,7 +82,7 @@ local function installChips()
         if sc and cls == Button and type(o) == "table" then
             o.text_font_face = fontName()
             o.text_font_bold = true
-            if type(o.text) == "string" and not o.text_func then o.text = UI.caps(o.text) end
+            if type(o.text) == "string" and not o.text_func and sc.style ~= "sheet" then o.text = UI.caps(o.text) end
             if sc.style == "retro" then
                 -- a square button with a hard shadow, monospaced capitals
                 o.text_font_face = "stui_chrome"
@@ -106,6 +106,23 @@ local function installChips()
                     end
                     return orig_paint(btn, bb, x, y)
                 end
+                return b
+            end
+            if sc.style == "sheet" then
+                -- a dialog's action, as Android's: a full pill, 48dp to
+                -- touch, an outline, the label in sentence case
+                o.bordersize = UI.line()
+                o.height = math.max(o.height or 0, S(48))
+                o.padding = 0
+                o.text_font_size = o.text_font_size or 16
+                o.background = Blitbuffer.COLOR_WHITE
+                local b = orig_new(cls, o)
+                pcall(function()
+                    if b.frame then
+                        b.frame.radius = math.floor(b.frame:getSize().h / 2)
+                        b.frame.color = Blitbuffer.COLOR_BLACK
+                    end
+                end)
                 return b
             end
             if sc.style == "segment" then
@@ -167,6 +184,7 @@ local function installChips()
         end
         self.sep_width = S(8) -- the gap between chips
         if sc.style == "retro" then self.sep_width = S(12) end
+        if sc.style == "sheet" then self.sep_width = S(10) end
         local r = orig_bt_init(self, ...)
         if sc.style == "retro" then
             -- room for the last row's shadows

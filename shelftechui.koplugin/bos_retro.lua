@@ -307,16 +307,36 @@ function M.installPickers()
     wrap("ui/widget/textviewer", "init")
     wrap("ui/widget/progressbardialog", "init")
     wrap("ui/widget/qrmessage", "init")
-    -- button dialogs (a book's actions, KOReader's choices): each row of
-    -- buttons a segmented strip, as the text sheet's (its card is
-    -- stui_retro's); the selection menu's own sheet is bos_skin's
+    -- button dialogs (a book's actions, KOReader's choices), as Android's
+    -- (Material 3): 24dp inside the card, the title left and bold, 16dp
+    -- to the actions (no rule), each action a 48dp pill, 10dp apart (its
+    -- card is stui_retro's); the selection menu's own sheet is bos_skin's
     local okB, ButtonDialog = pcall(require, "ui/widget/buttondialog")
     if okB and not ButtonDialog._bos_segments then
         ButtonDialog._bos_segments = true
         local orig = ButtonDialog.init
         ButtonDialog.init = function(self, ...)
             if not on("dialogs") or (Skin and Skin.depth or 0) > 0 or not (Skin and Skin.scoped) then return orig(self, ...) end
-            return Skin.scoped("segment", {}, orig, self, ...)
+            if self.title and not self.use_info_style then
+                self.title_align = self.title_align or "left"
+                self.title_face = require("bos_look").text(15, true)
+                self.title_padding, self.title_margin = 0, 0
+            end
+            local r = table.pack(Skin.scoped("sheet", {}, orig, self, ...))
+            pcall(function()
+                local VerticalSpan = require("ui/widget/verticalspan")
+                local _p, _i, f = findIn(self.movable, function(c)
+                    return getmetatable(c) == FrameContainer and c[1] and c[1][1] == self.title_group
+                end)
+                if not f then return end
+                local pad = S(22)
+                f.padding, f.padding_top, f.padding_bottom = pad, pad, pad - S(4)
+                local vg = f[1]
+                -- (the rule under the title: a gap)
+                vg[2] = VerticalSpan:new{ width = (self.title or self._added_widgets) and S(16) or 0 }
+                vg:resetLayout()
+            end)
+            return unpack(r, 1, r.n)
         end
     end
     -- three ways out: a window like ConfirmBox's
