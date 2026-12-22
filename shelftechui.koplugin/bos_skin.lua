@@ -123,6 +123,18 @@ local function installChips()
                         b.frame.color = Blitbuffer.COLOR_BLACK
                     end
                 end)
+                -- a solid hard shadow under it, rounded as the pill is, so
+                -- it stands off the card (an outline alone looked skeletal)
+                local orig_paint = b.paintTo
+                b.paintTo = function(btn, bb, x, y)
+                    local f = btn.frame or btn[1]
+                    local sz = f and f:getSize() or btn:getSize()
+                    if btn.enabled ~= false then
+                        -- (solid black, down and right, as the cards' own)
+                        bb:paintRoundedRect(x + S(4), y + S(5), sz.w, sz.h, Blitbuffer.COLOR_BLACK, math.floor(sz.h / 2))
+                    end
+                    return orig_paint(btn, bb, x, y)
+                end
                 return b
             end
             if sc.style == "segment" then
@@ -186,7 +198,7 @@ local function installChips()
         if sc.style == "retro" then self.sep_width = S(12) end
         if sc.style == "sheet" then self.sep_width = S(10) end
         local r = orig_bt_init(self, ...)
-        if sc.style == "retro" then
+        if sc.style == "retro" or sc.style == "sheet" then
             -- room for the last row's shadows
             table.insert(self.container, require("ui/widget/verticalspan"):new{ width = S(8) })
         end
