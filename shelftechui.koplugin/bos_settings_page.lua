@@ -1198,7 +1198,7 @@ function Page.sections(plugin)
         _("KOReader's Reading progress (Reading statistics, and its gesture) opens Insights. Off: KOReader's own page.")))
     table.insert(dev.items, {
         text = _("ShelfTechUI keyboard"),
-        description = _("A keyboard made for e-ink: a key shows pressed the moment your finger lands and types at once; white rounded keys for letters and numbers, grey ones for shift, backspace and return, as a Kindle's own. Every language and its accents (hold a key) as KOReader has them. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
+        description = _("KOReader's keyboard in ShelfTechUI's look: white rounded keys with a black outline on a white board, a pressed key black within its rounded shape. Everything it does stays KOReader's. Off: KOReader's keyboard as it comes. (Seen the next time the keyboard opens.)"),
         checked_func = function() return Store.get("keyboard_look") ~= "koreader" end,
         callback = function() Store.set("keyboard_look", Store.get("keyboard_look") ~= "koreader" and "koreader" or nil) end,
     })
