@@ -1,14 +1,17 @@
 --[[
-Guides: how to get around ShelfTechUI, and each new feature, a step at a
-time over the screen itself. The screen goes dark but for what a step is
-about, outlined; a card says what it does, with a slim black ribbon on it
-("GUIDE · 2 / 9"). A tap anywhere: the next step; a swipe right: the one
-before; Skip ends it.
+Guides: how to get around ShelfTechUI, and each new feature, as a tutorial
+over the screen itself. The screen goes dark but for what a step is about,
+outlined; a card with a slim black ribbon ("GUIDE · 2 / 9") says what to do.
 
-Each guide asks first, once, where it belongs (home, or a book): a card
-"Show me" / "Not now". Either way it isn't asked again; Settings → System →
-Guides runs any of them again. A new feature ships with a guide here
-(M.GUIDES; its steps point at the real thing).
+A step with an action (act: a tap, a hold or a swipe, on the outlined part)
+is tried for real: the guide steps aside, the gesture goes to what's under
+it (the tab switches, the menu opens, your summary shows), and when that's
+closed again the guide comes back at the next step. Another gesture gets a
+nudge; "Skip step" goes on without it. A step without one: a tap anywhere.
+
+Each guide asks first, once, where it belongs (home, or a book): "Show me" /
+"Not now". Settings → System → Guides runs any of them again. A new feature
+ships with a guide here (M.GUIDES).
 
   M.maybe(where)   on home or in a book: the first guide there not asked yet
   M.run(id)        a guide now (one for a book, with no book open: the next
@@ -43,14 +46,20 @@ function Tour:init()
         HoldTour = { GestureRange:new{ ges = "hold", range = self.dimen } },
     }
     self.i = 1
+    -- (what's under it: home, or the book; an action's done when it's back on top)
+    local stack = UIManager._window_stack
+    self.base = stack[#stack] and stack[#stack].widget
 end
 
--- where the step points, now (nil: nothing, the card in the middle)
-function Tour:target()
-    local st = self.steps[self.i]
-    local ok, r = pcall(function() return st.at and st.at() end)
+local function act(self) local st = self.steps and self.steps[self.i] return not self.prompt and st and st.act end
+
+-- where a step points, now (nil: nothing, the card in the middle)
+function Tour:targetOf(i)
+    local st = self.steps[i]
+    local ok, r = pcall(function() return st and st.at and st.at() end)
     if ok and r and r.w and r.w > 0 and r.h > 0 and r.x then return r end
 end
+function Tour:target() return self:targetOf(self.i) end
 
 function Tour:paintTo(bb)
     local W, H = self.dimen.w, self.dimen.h
@@ -71,6 +80,7 @@ function Tour:paintTo(bb)
     else
         bb:darkenRect(0, 0, W, H, 0.55)
     end
+    if r and act(self) then M.hint(bb, r, act(self)) end
     -- the card: above the target or below it, whichever has room
     local cw = math.min(W - 2 * S(24), S(560))
     local cx = math.floor((W - cw) / 2)
@@ -85,10 +95,16 @@ function Tour:paintTo(bb)
         return h
     end
     local th, bh = measure(st.title, tface), measure(st.text, bface)
+    local nudge = act(self) and self.nudge and _("Try it on the outlined part, or Skip step.")
+    local nh = nudge and (measure(nudge, Look.text(10, false, true)) + S(8)) or 0
     local rib, foot = S(30), S(56)
-    local ch = S(16) + rib + S(14) + th + S(10) + bh + S(14) + foot
+    local ch = S(16) + rib + S(14) + th + S(10) + bh + nh + S(14) + foot
     local cy
-    if not r then cy = math.floor((H - ch) / 2)
+    local a = act(self)
+    if r and a and a.ges == "swipe" and a.dir == "south" then
+        -- (under the arrow, which runs down past the outlined part)
+        cy = math.min(H - ch - S(16), r.y + S(14) + S(150) + S(34) + S(28))
+    elseif not r then cy = math.floor((H - ch) / 2)
     elseif r.y + r.h / 2 > H / 2 then cy = math.max(S(16), r.y - S(28) - ch)
     else cy = math.min(H - ch - S(16), r.y + r.h + S(28)) end
     local sh = Look.SHADOW
@@ -111,7 +127,9 @@ function Tour:paintTo(bb)
     Page.wrap(bb, st.title, tface, cx + S(22), y, inner)
     y = y + th + S(10)
     Page.wrap(bb, st.text, bface, cx + S(22), y, inner)
-    -- Skip · Back · Next (Done)
+    if nudge then Page.wrap(bb, nudge, Look.text(10, false, true), cx + S(22), y + bh + S(8), inner, nil, nil, Look.GRAY) end
+    self.card_rect = Geom:new{ x = cx, y = cy, w = cw, h = ch }
+    -- Skip · Back · Next (Done; Skip step, on a step with an action)
     local fy = cy + ch - foot + S(6)
     local bw, bh2 = S(128), S(42)
     local last = self.i == #self.steps
@@ -123,16 +141,19 @@ function Tour:paintTo(bb)
         self.back_rect = nil
         return
     end
-    self.next_rect = Look.button(bb, cx + cw - S(22) - bw, fy, bw, bh2, last and _("Done") or _("Next ›"),
-        { on = true, size = 11, keep_case = true }) or Geom:new{ x = cx + cw - S(22) - bw, y = fy, w = bw, h = bh2 }
+    local doing = act(self)
+    if doing then bw = math.max(bw, Look.textWidth(_("Skip step"), 11, true) + S(36)) end
+    self.next_rect = Look.button(bb, cx + cw - S(22) - bw, fy, bw, bh2,
+        doing and _("Skip step") or (last and _("Done") or _("Next ›")),
+        { on = not doing, size = 11, keep_case = true }) or Geom:new{ x = cx + cw - S(22) - bw, y = fy, w = bw, h = bh2 }
     self.skip_rect = nil
     if not last then
-        self.skip_rect = Geom:new{ x = cx + S(12), y = fy, w = S(110), h = bh2 }
-        Look.label(bb, _("Skip"), cx + S(22), fy, S(100), bh2, 11, { keep_case = true, color = Look.GRAY })
+        self.skip_rect = Geom:new{ x = cx + S(12), y = fy, w = S(150), h = bh2 }
+        Look.label(bb, _("End guide"), cx + S(22), fy, S(140), bh2, 11, { keep_case = true, color = Look.GRAY })
     end
     self.back_rect = nil
     if self.i > 1 then
-        self.back_rect = Geom:new{ x = cx + cw - S(22) - bw - S(130), y = fy, w = S(120), h = bh2 }
+        self.back_rect = Geom:new{ x = cx + cw - S(22) - bw - S(120), y = fy, w = S(110), h = bh2 }
         Look.label(bb, _("‹ Back"), self.back_rect.x, fy, self.back_rect.w, bh2, 11, { keep_case = true, align = "center" })
     end
 end
@@ -141,15 +162,64 @@ local function inside(p, r) return r and p.x >= r.x and p.x < r.x + r.w and p.y 
 
 function Tour:go(i)
     if i < 1 then return end
+    -- (a step to try on something that isn't on screen, the newspaper
+    -- switched off, say: passed over, the way it was going)
+    local dir = i < self.i and -1 or 1
+    while self.steps[i] and self.steps[i].act and not self:targetOf(i) do i = i + dir end
+    if i < 1 then return end
     if i > #self.steps then return self:finish() end
-    self.i = i
+    self.i, self.nudge = i, nil
     UIManager:setDirty("all", "ui")
 end
 
 function Tour:finish()
+    self.ended = true
     UIManager:close(self)
     UIManager:setDirty(nil, "full")
     if self.done then self.done() end
+end
+
+--- The step's gesture, for real: the guide steps aside, the gesture goes
+--- to what's under it, and the guide comes back once that's done. A step
+--- that opens something (want = "open") comes back when it's closed again,
+--- or the same step if nothing opened; else after a moment.
+function Tour:passThrough(ges)
+    local a = act(self)
+    UIManager:close(self)
+    self.hidden = true
+    UIManager:sendEvent(require("ui/event"):new("Gesture", ges))
+    local base, opened, waited = self.base, false, 0
+    local function check()
+        if self.ended then return end
+        local stack = UIManager._window_stack
+        local top = stack[#stack] and stack[#stack].widget
+        if top ~= base then opened = true end
+        waited = waited + 1
+        local back = top == base and (opened or (a.want ~= "open" and waited >= 3) or waited >= 5)
+        if not back then return UIManager:scheduleIn(0.4, check) end
+        self.hidden = false
+        UIManager:show(self)
+        if a.want == "open" and not opened then
+            self.nudge = true
+            UIManager:setDirty("all", "ui")
+        else self:go(self.i + 1) end
+    end
+    UIManager:scheduleIn(0.5, check)
+    return true
+end
+
+-- the gesture this step asks for, on the outlined part?
+function Tour:matches(kind, ges)
+    local a = act(self)
+    if not a or a.ges ~= kind then return false end
+    if kind == "swipe" and a.dir and ges.direction ~= a.dir then return false end
+    local r = self:target()
+    return r ~= nil and inside(ges.pos, r)
+end
+
+function Tour:wrong()
+    if not self.nudge then self.nudge = true UIManager:setDirty("all", "ui") end
+    return true
 end
 
 function Tour:onTapTour(_, ges)
@@ -163,18 +233,73 @@ function Tour:onTapTour(_, ges)
     end
     if inside(ges.pos, self.skip_rect) then return self:finish() or true end
     if inside(ges.pos, self.back_rect) then self:go(self.i - 1) return true end
-    self:go(self.i + 1)
+    if inside(ges.pos, self.next_rect) then self:go(self.i + 1) return true end
+    if self:matches("tap", ges) then return self:passThrough(ges) end
+    if act(self) then return self:wrong() end
+    if not inside(ges.pos, self.card_rect) then self:go(self.i + 1) end
     return true
 end
 
 function Tour:onSwipeTour(_, ges)
     if self.prompt then return true end
+    if self:matches("swipe", ges) then return self:passThrough(ges) end
+    if act(self) then return self:wrong() end
     if ges.direction == "east" then self:go(self.i - 1)
     elseif ges.direction == "west" then self:go(self.i + 1) end
     return true
 end
 
-function Tour:onHoldTour() return true end
+function Tour:onHoldTour(_, ges)
+    if self:matches("hold", ges) then return self:passThrough(ges) end
+    if act(self) then return self:wrong() end
+    return true
+end
+
+--- What to do, drawn on the outlined part: a ring for a tap, two for a
+--- hold, an arrow for a swipe; white with a black edge, on light or dark.
+function M.hint(bb, r, a)
+    local cx, cy = r.x + math.floor(r.w / 2), r.y + math.floor(r.h / 2)
+    local function ring(rad, t)
+        bb:paintCircle(cx, cy, rad + S(2), Look.INK, t + S(4))
+        bb:paintCircle(cx, cy, rad, WHITE, t)
+    end
+    if a.ges == "tap" then
+        ring(S(22), S(5))
+        bb:paintCircle(cx, cy, S(7), Look.INK)
+    elseif a.ges == "hold" then
+        ring(S(30), S(4))
+        ring(S(16), S(4))
+        bb:paintCircle(cx, cy, S(6), Look.INK)
+    elseif a.ges == "swipe" then
+        -- (from the start of the part, the way to swipe, past its edge)
+        local len, t = S(150), S(10)
+        local dx = (a.dir == "east" and 1) or (a.dir == "west" and -1) or 0
+        local dy = (a.dir == "south" and 1) or (a.dir == "north" and -1) or 0
+        local sx = dx ~= 0 and (cx - dx * math.floor(len / 2)) or cx
+        local sy = dy ~= 0 and (dy > 0 and r.y + S(14) or r.y + r.h - S(14)) or cy
+        local function seg(c, w)
+            if dy ~= 0 then bb:paintRect(sx - math.floor(w / 2), math.min(sy, sy + dy * len), w, len, c)
+            else bb:paintRect(math.min(sx, sx + dx * len), sy - math.floor(w / 2), len, w, c) end
+        end
+        seg(Look.INK, t + S(6))
+        seg(WHITE, t)
+        -- the head: a filled triangle at the end
+        local ex, ey = sx + dx * len, sy + dy * len
+        local hl, hw = S(34), S(30)
+        for k = 0, hl do
+            local half = math.floor(hw * (hl - k) / hl)
+            if dy ~= 0 then
+                local yy = ey + dy * k
+                bb:paintRect(ex - half - S(3), yy, 2 * half + S(6), 1, Look.INK)
+                if half > S(3) then bb:paintRect(ex - half + S(3), yy, 2 * half - S(6), 1, WHITE) end
+            else
+                local xx = ex + dx * k
+                bb:paintRect(xx, ey - half - S(3), 1, 2 * half + S(6), Look.INK)
+                if half > S(3) then bb:paintRect(xx, ey - half + S(3), 1, 2 * half - S(6), WHITE) end
+            end
+        end
+    end
+end
 function Tour:onClose() self:finish() return true end
 
 -- ------------------------------------------------------------------ the steps
@@ -191,78 +316,83 @@ local function chipRect(key)
     if d and cb.dimen and cb.dimen.x then return Geom:new{ x = cb.dimen.x + d.x, y = cb.dimen.y, w = d.w, h = cb.dimen.h } end
 end
 
+local function newsKey() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end
+local function tabs() local bw = home() local cb = bw and bw._chip_bar return cb and cb.dimen end
+local function topBand() return Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = S(70) } end
+local function books()
+    local bw, bar = home(), require("bos_home").bar
+    if not (bw and bw._dock_rect) then return end
+    local top = bar and bar.dimen and bar.dimen.y and (bar.dimen.y + bar.dimen.h + S(8)) or S(80)
+    return Geom:new{ x = S(12), y = top, w = Screen:getWidth() - S(24), h = bw._dock_rect.y - top - S(12) }
+end
+
+-- (act: the gesture to try; want "open": it opens something, and the guide
+-- comes back when that's closed)
 local HOME = {
     { title = _("Welcome to ShelfTechUI"),
-      text = _("A quick tour of how to get around. Tap anywhere for the next step, swipe right to go back.") },
-    { title = _("Your shelves"),
+      text = _("A quick tutorial: you'll try each thing for real. Tap anywhere to start.") },
+    { title = _("Tap a tab"),
       text = _("The tabs along the bottom are your shelves. Tap one to switch to it."),
-      at = function() local bw = home() local cb = bw and bw._chip_bar return cb and cb.dimen end },
-    { title = _("Hold a tab for its menu"),
-      text = _("Add a tab after it, rearrange your tabs, edit one (its name, icon, and what it shows), or remove it."),
-      at = function() local bw = home() return bw and chipRect(bw.chip) end },
-    { title = _("Your books"),
-      text = _("Tap a cover to read. Hold one for its card: details, collections, select more books, delete. Pinch to make covers bigger or smaller; swipe down to refresh."),
-      at = function()
-          local bw, bar = home(), require("bos_home").bar
-          if not (bw and bw._dock_rect) then return end
-          local top = bar and bar.dimen and bar.dimen.y and (bar.dimen.y + bar.dimen.h + S(8)) or S(80)
-          return Geom:new{ x = S(12), y = top, w = Screen:getWidth() - S(24), h = bw._dock_rect.y - top - S(12) }
-      end },
-    { title = _("The start menu"),
-      text = _("The newspaper opens the start menu: today's news, your apps and plugins, your profile and friends, Wrapped, and power."),
-      at = function() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end },
-    { title = _("News"),
-      text = _("In the start menu, tap a headline to read it. Hold one to pin it (kept when news is deleted) or delete it. Swipe left or right for more."),
-      at = function() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end },
+      at = tabs, act = { ges = "tap" } },
+    { title = _("Hold a tab"),
+      text = _("Holding a tab gives its menu: add a tab, rearrange them, edit one, or remove it. Close the menu to carry on."),
+      at = function() local bw = home() return bw and chipRect(bw.chip) end, act = { ges = "hold", want = "open" } },
+    { title = _("Hold a book"),
+      text = _("Holding a cover gives its card: details, collections, select more books, delete. Close the card to carry on. (A tap opens the book.)"),
+      at = books, act = { ges = "hold", want = "open" } },
+    { title = _("Tap the newspaper"),
+      text = _("It opens the start menu: today's news, your apps, your profile and friends, Wrapped, and power. Hold a headline there to pin or delete it. Close it to carry on."),
+      at = newsKey, act = { ges = "tap", want = "open" } },
     { title = _("The News tab"),
       text = _("Articles you've opened are kept here, each with its own front page as the cover, and left off your other shelves."),
       at = function() return chipRect("stui_news") end },
-    { title = _("Wrapped"),
-      text = _("Your year in books, at the bottom of the start menu from 1 December. The rest of the year it's last month's recap."),
-      at = function() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end },
-    { title = _("Search and settings"),
-      text = _("The bar at the top: search your books, and the cog for Settings. Its keys are yours to choose (Settings → Home → Status bar)."),
-      at = function() return barChip("settings") or (require("bos_home").bar and require("bos_home").bar.dimen) end },
-    { title = _("Swipe down for your summary"),
-      text = _("A swipe down from the top of home shows your reading summary. Open a book for a few tips there too."),
-      at = function() return Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = S(70) } end },
+    { title = _("Swipe down from the top"),
+      text = _("Your reading summary: what you're reading, your figures, words to review. Close it to carry on."),
+      at = topBand, act = { ges = "swipe", dir = "south", want = "open" } },
+    { title = _("Tap the cog"),
+      text = _("Settings, in sections. The bar's keys are yours to choose (Settings → Home → Status bar). Close Settings to carry on."),
+      at = function() return barChip("settings") end, act = { ges = "tap", want = "open" } },
+    { title = _("That's it"),
+      text = _("Open a book for a few reading tips. Settings → System → Guides runs any guide again.") },
 }
 
 local BOOK = {
     { title = _("Reading"),
-      text = _("A few tips for reading. Tap anywhere for the next one."), },
-    { title = _("The reading toolbar"),
-      text = _("Tap the middle of the page for the toolbar: Home and Search, the book's card, a track to skim chapters, then Contents · Notebook · Pages and Glimpse · Pin · Stats."),
+      text = _("A few things to try while you read. Tap anywhere to start.") },
+    { title = _("Tap the middle of the page"),
+      text = _("The reading toolbar: Home and Search, the book's card, a track to skim chapters, Contents · Notebook · Pages. Close it to carry on."),
       at = function()
           local W, H = Screen:getWidth(), Screen:getHeight()
-          return Geom:new{ x = math.floor(W / 4), y = math.floor(H / 3), w = math.floor(W / 2), h = math.floor(H / 3) }
-      end },
-    { title = _("Quick Settings"),
-      text = _("Swipe down from the top of the page: light, warmth, Wi-Fi, night mode, rotation."),
-      at = function() return Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = S(70) } end },
-    { title = _("Select text"),
-      text = _("Hold a word, then drag the handles. A bar comes up: Highlight · Note · Copy · Look up, and ⋯ for the rest."), },
-    { title = _("The start menu, from a book"),
-      text = _("The newspaper in the corner opens the start menu over your book: news, apps, Wrapped, and Close book."),
+          return Geom:new{ x = math.floor(W / 3), y = math.floor(H / 3), w = math.floor(W / 3), h = math.floor(H / 3) }
+      end, act = { ges = "tap", want = "open" } },
+    { title = _("Swipe down from the top"),
+      text = _("Quick Settings: light, warmth, Wi-Fi, night mode, rotation. Close it to carry on."),
+      at = topBand, act = { ges = "swipe", dir = "south", want = "open" } },
+    { title = _("Hold a word"),
+      text = _("Its meaning, from your dictionaries. To highlight, note or copy, hold and drag over more words: a bar comes up with Highlight · Note · Copy · Look up. Close the dictionary to carry on."),
+      at = function()
+          local W, H = Screen:getWidth(), Screen:getHeight()
+          return Geom:new{ x = S(30), y = math.floor(H * 0.25), w = W - S(60), h = math.floor(H * 0.4) }
+      end, act = { ges = "hold", want = "open" } },
+    { title = _("Tap the newspaper"),
+      text = _("The start menu, over your book: news, apps, Wrapped, and Close book. Close it to carry on."),
       at = function()
           local RB = require("lib/bookshelf_reader_buttons")
           return RB.showMenu() and RB.tapRect()
-      end },
+      end, act = { ges = "tap", want = "open" } },
+    { title = _("Happy reading"),
+      text = _("Settings → System → Guides runs this again.") },
 }
 
 local NEWS = {
-    { title = _("The news, in the start menu"),
-      text = _("Tap the newspaper. Today's headlines from your sources are at the top: tap one to read it as a book, with a front page for its cover."),
-      at = function() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end },
-    { title = _("Pin or delete"),
-      text = _("Hold a headline for its ribbon: Pin keeps it however the news is deleted, Delete removes it and its book. Swipe left or right for more headlines."),
-      at = function() local bw = home() return bw and bw._burger_dimen and bw._burger_dimen.x and bw._burger_dimen end },
-    { title = _("The News tab"),
+    { title = _("Tap the newspaper"),
+      text = _("The start menu opens on today's headlines from your sources: tap one to read it as a book, with a front page for its cover. Hold one to pin or delete it; swipe left or right for more. Close it to carry on."),
+      at = newsKey, act = { ges = "tap", want = "open" } },
+    { title = _("Tap the News tab"),
       text = _("Articles you've opened are kept here, and left off your other shelves."),
-      at = function() return chipRect("stui_news") end },
+      at = function() return chipRect("stui_news") end, act = { ges = "tap" } },
     { title = _("How often, and how long"),
-      text = _("Settings → Home → News: your sources, how often to check for new items, and when old news deletes itself. ⟳ in the start menu always checks at once."),
-      at = function() return barChip("settings") end },
+      text = _("Settings → Home → News: your sources, how often to check for new items, and when old news deletes itself. ⟳ in the start menu always checks at once.") },
 }
 
 --- Every guide, where it's asked, and what it says when it asks. covered:
