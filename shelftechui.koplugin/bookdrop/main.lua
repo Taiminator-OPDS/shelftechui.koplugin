@@ -17,11 +17,9 @@ this folder is the machinery the store runs on:
   bookdrop_covercache.lua         covers saved on the device
   bookdrop_curated_home.lua       the storefront's built-in shelves
                                   (the covers are in assets/covers)
-  manga_downloader.lua            fetches the manga reader's helper program
-  manga/                          the RakuYomi manga plugin, bundled
   main.lua (this file)            the plugin itself: your filter choices,
                                   downloading a book, covers on screen, the
-                                  store's rows in Settings, starting Manga
+                                  store's rows in Settings
 
 How it's loaded: ShelfTechUI's main.lua starts this as a KOReader plugin
 (Bookdrop:init below runs once for the file browser and once for the reader).
@@ -31,7 +29,6 @@ The store finds the running instance through bos_online.bookdrop()
   loadCoversProgressively()    covers for a list of results
   destinationFor()/startBookDownload()   saving a book
   rememberBook()               "Recently viewed" on the storefront
-  openManga()                  ☰ → Manga
   settingsItems()              Settings → Discover → Store
 
 Settings are kept in koreader/settings/bookdrop.lua (key "filters",
@@ -42,7 +39,6 @@ Licence: AGPL-3.0 (see NOTICE and LICENSE-AGPL-3.0 in this folder).
 --]]
 
 local CoverCache = require("bookdrop_covercache")
-local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Dispatcher = require("dispatcher")
 local Device = require("device")
@@ -51,7 +47,6 @@ local InputDialog = require("ui/widget/inputdialog")
 local LuaSettings = require("luasettings")
 local Zlibrary = require("bookdrop_zlibrary_provider")
 local Trapper = require("ui/trapper")
-local logger = require("logger")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
@@ -129,195 +124,6 @@ function Bookdrop:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
-    self.manga_plugin = self:loadBundledManga()
-end
-
--- The RakuYomi manga plugin (AGPL-3.0, https://github.com/tachibana-shin/rakuyomi)
--- is bundled unchanged under manga/ so Bookdrop is the single plugin users
--- install. It is booted the way KOReader's plugin loader boots a plugin:
--- dofile its main.lua, then InputContainer:new{ ui = self.ui } runs its init,
--- and it is registered as a UI module so events reach it. Its Rust server
--- binary is started lazily on first use, so a missing binary (not built for
--- this device) only disables the Manga tab, never Bookdrop itself.
-function Bookdrop:loadBundledManga()
-    local manga_root = self.path .. "/manga"
-    package.path = manga_root .. "/?.lua;" .. package.path
-    local ok, RakuyomiMain = pcall(dofile, manga_root .. "/main.lua")
-    if not ok or type(RakuyomiMain) ~= "table" then
-        require("logger").warn("Bookdrop: bundled manga plugin failed to load: "
-            .. tostring(RakuyomiMain))
-        return nil
-    end
-    local instance_ok, instance = pcall(RakuyomiMain.new, RakuyomiMain, { ui = self.ui })
-    if not instance_ok or not instance then
-        require("logger").warn("Bookdrop: bundled manga plugin failed to initialize: "
-            .. tostring(instance))
-        return nil
-    end
-    if self.ui.registerModule then
-        self.ui:registerModule("rakuyomi", instance)
-    end
-    -- Seed the Aidoku community source list and the bundled manga source files
-    -- on first run.  Popular sources (7 .aix files downloaded at build time by
-    -- dev/fetch-popular-sources.sh) are copied into the server's sources directory
-    -- so users can search and download immediately without installing anything.
-    pcall(function()
-        local lfs = require("libs/libkoreader-lfs")
-        local data_dir = require("datastorage"):getDataDir()
-        local rakuyomi_dir = data_dir .. "/rakuyomi"
-        if lfs.attributes(rakuyomi_dir, "mode") ~= "directory" then
-            lfs.mkdir(rakuyomi_dir)
-        end
-        local settings_path = rakuyomi_dir .. "/settings.json"
-        if not lfs.attributes(settings_path, "mode") then
-            local fh = io.open(settings_path, "w")
-            if fh then
-                fh:write([=[
-{"source_lists":["https://raw.githubusercontent.com/tachibana-shin/aidoku-community-sources/gh-pages/index.min.json"]}
-]=])
-                fh:close()
-            end
-        end
-        -- Seed bundled .aix source files (installed once, never overwritten)
-        local bundled_dir = self.path .. "/manga/sources"
-        if lfs.attributes(bundled_dir, "mode") == "directory" then
-            local rakuyomi_sources = rakuyomi_dir .. "/sources"
-            if lfs.attributes(rakuyomi_sources, "mode") ~= "directory" then
-                lfs.mkdir(rakuyomi_sources)
-            end
-            -- Purge macOS resource-fork turds (._*) that may have been
-            -- copied alongside real .aix files on previous installs.
-            for file in lfs.dir(rakuyomi_sources) do
-                if file:match("^%._") then
-                    os.remove(rakuyomi_sources .. "/" .. file)
-                end
-            end
-            local ffiutil = require("ffi/util")
-            local first = true
-            for file in lfs.dir(bundled_dir) do
-                -- Skip macOS resource-fork turds (._*) and hidden files
-                if file:match("%.aix$") and not file:match("^%.") then
-                    local dest = rakuyomi_sources .. "/" .. file
-                    if not lfs.attributes(dest, "mode") then
-                        ffiutil.copyFile(bundled_dir .. "/" .. file, dest)
-                        if first then
-                            logger.dbg("Bookdrop: seeding pre-installed manga sources")
-                            first = false
-                        end
-                    end
-                end
-            end
-        end
-    end)
-    return instance
-end
-
--- ☰ → Manga in the store. The manga reader needs a helper program
--- (manga/server, built for each kind of device, ~25 MB) that isn't shipped
--- in the zip: if it's missing or for another device, it's offered for
--- download (manga_downloader.lua) and the manga library opens afterwards.
-function Bookdrop:openManga()
-    local manga = self.manga_plugin
-    if not (manga and manga.openLibraryView) then
-        UIManager:show(InfoMessage:new{
-            text = _("Manga is not available in this build."),
-        })
-        return
-    end
-
-    local MangaDownloader = require("manga_downloader")
-    local server_path = self.path .. "/manga/server"
-    local valid, _ = MangaDownloader.validateBinary(server_path)
-
-    if valid then
-        -- Binary exists and matches this platform — launch immediately.
-        local ok, err = pcall(manga.openLibraryView, manga)
-        if not ok then
-            UIManager:show(InfoMessage:new{
-                text = string.format(_("Manga failed to start: %s"), tostring(err)),
-            })
-        end
-        return
-    end
-
-    -- Invalid or missing binary — delete whatever is there and offer download.
-    if valid == false then
-        os.remove(server_path)
-        os.remove(self.path .. "/manga/cbz_metadata_reader")
-    end
-    self:_offerMangaDownload(manga)
-end
-
-function Bookdrop:_offerMangaDownload(manga)
-    local MangaDownloader = require("manga_downloader")
-    local platform = MangaDownloader.detectPlatform()
-    UIManager:show(ConfirmBox:new{
-        text = T(_(
-            "The manga reader needs a small runtime (~25 MB) to be downloaded "
-            .. "once for your device (%1).\n\nDownload now?"
-        ), platform),
-        ok_text = _("Download"),
-        ok_callback = function()
-            -- Defer to next tick so the offer dialog fully closes
-            -- before the download progress UI appears.
-            UIManager:nextTick(function()
-                self:_startMangaDownload(manga)
-            end)
-        end,
-        cancel_text = _("Not now"),
-        cancel_callback = function()
-            self:showStoreHome()
-        end,
-    })
-end
-
-function Bookdrop:_startMangaDownload(manga)
-    local MangaDownloader = require("manga_downloader")
-    local NetworkMgr = require("ui/network/manager")
-    NetworkMgr:runWhenConnected(function()
-        local loading = InfoMessage:new{
-            text = _("Downloading manga runtime…\n\nPlease wait."),
-            dismissable = false,
-        }
-        UIManager:show(loading)
-        UIManager:forceRePaint()
-
-        local ok, err
-        Trapper:wrap(function()
-            ok, err = MangaDownloader.downloadAndInstall(self.path .. "/manga")
-        end)
-
-        UIManager:close(loading)
-
-        if ok then
-            UIManager:show(InfoMessage:new{
-                text = _("Manga reader is ready."),
-                timeout = 1.5,
-            })
-            UIManager:scheduleIn(0.3, function()
-                local launch_ok, launch_err = pcall(manga.openLibraryView, manga)
-                if not launch_ok then
-                    UIManager:show(InfoMessage:new{
-                        text = string.format(_("Manga failed to start: %s"), tostring(launch_err)),
-                    })
-                end
-            end)
-        else
-            UIManager:show(ConfirmBox:new{
-                text = T(_("Could not download the manga runtime:\n%1\n\nTry again?"), err or _("unknown error")),
-                ok_text = _("Retry"),
-                ok_callback = function()
-                    UIManager:nextTick(function()
-                        self:_startMangaDownload(manga)
-                    end)
-                end,
-                cancel_text = _("Not now"),
-                cancel_callback = function()
-                    self:showStoreHome()
-                end,
-            })
-        end
-    end)
 end
 
 -- "Bookdrop" as a gesture/shortcut action (Settings → Gestures): opens the store.
@@ -537,9 +343,30 @@ function Bookdrop:destinationFor(book, acquisition)
         .. " - " .. safeFilename(book.author) .. "." .. extension
 end
 
--- Asks "Download X?" (with a warning for big files) then downloads.
--- Already there: says where instead. (The store mostly calls
--- startBookDownload directly, having asked in its own way.)
+-- The download's own sheets (ShelfTechUI's, as the quote and Headline only
+-- use: bos_daily.sheet), what's behind them grayed.
+local function sheet(spec)
+    spec.dim = true
+    return require("bos_daily").sheet(spec)
+end
+local function mb(bytes) return string.format("%.1f MB", bytes / 1024 / 1024) end
+-- "by Author · EPUB · 2.3 MB · Standard Ebooks"
+local function aboutLine(book, acquisition)
+    local t = {}
+    if book.author and book.author ~= "" then t[#t + 1] = T(_("by %1"), book.author) end
+    t[#t + 1] = acquisition.format or (acquisition.extension or "epub"):upper()
+    if tonumber(acquisition.size) then t[#t + 1] = mb(tonumber(acquisition.size)) end
+    if book.source and book.source ~= "" then t[#t + 1] = book.source end
+    return table.concat(t, " \u{00B7} ")
+end
+local function folderOf(path) return (path:match("^(.*)/[^/]*$") or path) end
+local function readNow(path)
+    local ok = pcall(function() require("bos_shelf").open(path) end)
+    if not ok then require("apps/reader/readerui"):showReader(path) end
+end
+
+-- Asks "Download X?" (with a word on big files) then downloads. Already
+-- there: says so, with Read now.
 function Bookdrop:downloadBook(book, acquisition)
     if not acquisition or not acquisition.url then
         UIManager:show(InfoMessage:new{ text = _("No downloadable file is available.") })
@@ -551,33 +378,29 @@ function Bookdrop:downloadBook(book, acquisition)
     local existing = io.open(destination, "rb")
     if existing then
         existing:close()
-        UIManager:show(InfoMessage:new{
-            text = T(_("Already downloaded to:\n%1"), destination),
-        })
+        sheet{ caption = _("On your device"), title = book.title, sub = folderOf(destination),
+            buttons = {
+                { text = _("Read now"), dark = true, callback = function() readNow(destination) end },
+                { text = _("Close"), callback = function() end },
+            } }
         return
     end
-
-    local confirmation_text = T(_("Download %1 (%2) from %3?"), book.title,
-        acquisition.format or extension:upper(), book.source or _("the catalog"))
     local download_size = tonumber(acquisition.size)
-    if download_size and download_size >= LARGE_DOWNLOAD_BYTES then
-        confirmation_text = confirmation_text .. "\n\n" .. T(
-            _("This is a large file (%1) and may take several minutes. Keep KOReader open until it finishes."),
-            string.format("%.1f MB", download_size / 1024 / 1024))
-    end
-
-    UIManager:show(ConfirmBox:new{
-        text = confirmation_text,
-        ok_text = _("DOWNLOAD"),
-        ok_callback = function() self:startBookDownload(book, acquisition, destination) end,
-    })
+    sheet{ caption = _("Download"), title = book.title, sub = aboutLine(book, acquisition),
+        note = download_size and download_size >= LARGE_DOWNLOAD_BYTES
+            and _("A big file: it may take several minutes. Keep KOReader open until it's done.") or nil,
+        buttons = {
+            { text = _("Download"), dark = true, callback = function() self:startBookDownload(book, acquisition, destination) end },
+            { text = _("Not now"), callback = function() end },
+        } }
 end
 
 -- DOWNLOADING A BOOK. Steps:
 --   1. Written to "<destination>.part" first, renamed when complete, so a
 --      half-downloaded book never appears in your library.
---   2. Runs in a separate process with a "Tap to pause or cancel" message
---      (Trapper:dismissableRunInSubprocess), so the screen stays responsive.
+--   2. Runs in a separate process (Trapper:dismissableRunInSubprocess), so
+--      the screen stays responsive, under a sheet with a bar that follows
+--      the .part file as it grows, and Stop (which asks first).
 --      (On the macOS emulator it runs in-process; see below.)
 --   3. Z-Library: a fresh download link is fetched first (theirs expire).
 --   4. The answer is checked: HTTP 200, not an HTML page (a sign-in page
@@ -585,19 +408,14 @@ end
 --      one.
 --   5. Done: the file browser refreshes and self.on_downloaded(path, book)
 --      is called (the store uses it to offer "Read now"); otherwise a
---      "Downloaded to" message.
+--      "Downloaded" sheet with Read now. Failed: a sheet with Try again.
 -- Errors come back as one readable line ("the download timed out...").
 function Bookdrop:startBookDownload(book, acquisition, destination)
     local part_path = destination .. ".part"
     os.remove(part_path)
-    local size_text = acquisition.size and string.format("%.1f MB", acquisition.size / 1024 / 1024)
-        or _("unknown size")
+    local total = tonumber(acquisition.size)
 
     Trapper:wrap(function()
-        Trapper:setPausedText(
-            T(_("Downloading %1 is paused."), book.title),
-            _("Cancel download"), _("Continue")
-        )
         local function downloadTask()
             local task_ok, task_result = xpcall(function()
                 local http = require("socket.http")
@@ -699,14 +517,35 @@ function Bookdrop:startBookDownload(book, acquisition, destination)
             -- keep the cancellable subprocess path below.
             completed, result = true, downloadTask()
         else
-            completed, result = Trapper:dismissableRunInSubprocess(downloadTask,
-                T(_("Downloading %1\n%2 · %3\n\nTap to pause or cancel."),
-                    book.title, acquisition.format or _("EBOOK"), size_text))
+            -- (the bar follows the .part file; Stop asks, then ends it)
+            local lfs = require("libs/libkoreader-lfs")
+            local card
+            local function stop()
+                sheet{ caption = _("Stop"), title = T(_("Stop downloading %1?"), book.title),
+                    buttons = {
+                        { text = _("Stop"), dark = true, callback = function()
+                            if card and card.dismiss_callback then card.dismiss_callback() end
+                        end },
+                        { text = _("Keep going"), callback = function() end },
+                    } }
+            end
+            card = sheet{ caption = _("Downloading"), title = book.title, sub = aboutLine(book, acquisition),
+                modal = true, close = stop,
+                progress = function()
+                    local got = lfs.attributes(part_path, "size") or 0
+                    if total and total > 0 then
+                        return got / total, T(_("%1 of %2"), mb(got), mb(total))
+                    end
+                    return nil, got > 0 and T(_("%1 so far"), mb(got)) or _("Starting…")
+                end,
+                buttons = { { text = _("Stop"), stay = true, callback = stop } } }
+            completed, result = Trapper:dismissableRunInSubprocess(downloadTask, card)
+            UIManager:close(card)
         end
 
         if not completed then
             os.remove(part_path)
-            UIManager:show(InfoMessage:new{ text = _("Download cancelled.") })
+            UIManager:show(require("ui/widget/notification"):new{ text = _("Download stopped.") })
         elseif result and result.success then
             if self.ui and self.ui.onRefresh then self.ui:onRefresh() end
             -- (the store offers to read it now)
@@ -716,15 +555,20 @@ function Bookdrop:startBookDownload(book, acquisition, destination)
                 handled = ok_h and res == true
             end
             if not handled then
-                UIManager:show(InfoMessage:new{
-                    text = T(_("Downloaded successfully to:\n%1"), destination),
-                })
+                sheet{ caption = _("Downloaded"), title = book.title, sub = folderOf(destination),
+                    buttons = {
+                        { text = _("Read now"), dark = true, callback = function() readNow(destination) end },
+                        { text = _("Close"), callback = function() end },
+                    } }
             end
         else
-            UIManager:show(InfoMessage:new{
-                text = T(_("Download failed: %1"),
-                    tostring(result and result.error or "download process exited without a result")),
-            })
+            local why = tostring(result and result.error or "the download stopped without an answer")
+            sheet{ caption = _("Download failed"), title = book.title,
+                body = why:sub(1, 1):upper() .. why:sub(2) .. ".",
+                buttons = {
+                    { text = _("Try again"), dark = true, callback = function() self:startBookDownload(book, acquisition, destination) end },
+                    { text = _("Close"), callback = function() end },
+                } }
         end
     end)
 end

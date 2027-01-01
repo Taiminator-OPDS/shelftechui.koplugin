@@ -28,49 +28,6 @@ local Color = {}
 local _hex_cache = {}
 local _last_color_mode = nil  -- tracks last seen is_color_enabled for auto-flush
 
--- Default hex for each field when the user taps "Default" in the picker.
--- nil means "clear the setting entirely" (fall back to the field's own
--- default-color logic in the render path).
-local DEFAULT_HEX = {
-    fill        = "#404040",  -- matches the 75%-black greyscale default
-    bg          = "#BFBFBF",  -- matches the 25%-black greyscale default
-    track       = "#404040",
-    tick        = "#000000",
-    border      = "#000000",
-    invert      = "#FFFFFF",
-    metro_fill  = "#000000",
-    plank       = "#B08050",  -- the spine shelf's wood: light oak (see cover_progress DEFAULT_PLANK)
-    text_color  = nil,        -- "book text color" — clear rather than default
-    symbol_color = nil,       -- "match text" — clear rather than default
-    -- Cover-indicator colors (bookshelf-specific). bookmark matches
-    -- progress_fill's default so the in-progress glyph keeps its pre-2.2.5
-    -- "darkish" look when the field is unset. badge_fg / badge_bg match the
-    -- hard-coded pill defaults (black text on a white fill) plus the
-    -- halo'd-check defaults (black outline, white centre) — see
-    -- bookshelf_cover_progress.M.buildOutlinedGlyphWidget.
-    bookmark           = "#404040",
-    complete_bookmark  = "#FFFFFF",  -- white centre on the finished badge
-    favorite_star      = "#FFD700",  -- yellow on color panels; luminance on B&W
-    badge_fg           = "#000000",
-    badge_bg           = "#FFFFFF",
-    border             = "#000000",  -- cover frame + pill / badge borders
-    -- Folder overlay defaults match the color-mode appearance of the
-    -- FolderCard module's CARDBOARD / CARDBOARD_EDGE constants. On B&W
-    -- devices the picker offers greys, so this hex is only ever shown as the
-    -- picker's "default" swatch on color screens. Field names match rawColors().folder_bg / .folder_fg so
-    -- the settings menu's pickColor helper can pass the same string to
-    -- both lookups.
-    folder_bg   = "#E7C9A9",
-    folder_fg   = "#000000",
-    -- Selected chip (#294). Defaults describe the appearance the invert
-    -- produces today (black fill, paper-white label), so the picker opens on
-    -- what the user is already looking at.
-    chip_selected_bg = "#000000",
-    chip_selected_fg = "#FFFFFF",
-    -- Micro-module card hairline (issue 424): black, what the light theme
-    -- draws when it is unset.
-    module_border    = "#000000",
-}
 
 -- Accepts "#RGB", "#RRGGBB", or the same forms without the leading #.
 -- Returns the canonical "#RRGGBB" upper-cased form, or nil if malformed.

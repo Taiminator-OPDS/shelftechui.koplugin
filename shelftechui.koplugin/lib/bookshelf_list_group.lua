@@ -51,7 +51,6 @@ local Blitbuffer     = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Geom           = require("ui/geometry")
 local OverlapGroup   = require("ui/widget/overlapgroup")
-local Screen         = require("device").screen
 local Space          = require("lib/bookshelf_space")
 local CoverProgress  = require("lib/bookshelf_cover_progress")
 local BookshelfSettings = require("lib/bookshelf_settings_store")

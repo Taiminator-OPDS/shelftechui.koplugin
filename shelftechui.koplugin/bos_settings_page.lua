@@ -30,7 +30,7 @@ local S = UI.S
 
 local Page = {}
 
-Page.VERSION = "1.46.0"
+Page.VERSION = "1.47.0"
 
 -- Dispatcher's sub-menus edit tables in place and flag `caller.updated`.
 local saver = setmetatable({}, { __newindex = function() Store.save() end })
@@ -161,8 +161,8 @@ local function arrange(surface)
     local SortWidget = require("ui/widget/sortwidget")
     local list = {}
     for _i, c in ipairs(Controls.shown(surface)) do
-        if c.mainstay ~= surface then table.insert(list, { text = c.spacer and ("\u{2014}\u{2014}  " .. _("Spacer") .. "  \u{2014}\u{2014}") or c.name,
-                             orig_item = c.id }) end
+        table.insert(list, { text = c.spacer and ("\u{2014}\u{2014}  " .. _("Spacer") .. "  \u{2014}\u{2014}") or c.name,
+                             orig_item = c.id })
     end
     if #list < 2 then
         UIManager:show(InfoMessage:new{ text = T(_("Add at least two %1 first."), SURFACE[surface].things) })
@@ -614,8 +614,6 @@ local function toolbarItems()
         toggle("toolbar_edges", _("Tapping the top or bottom edge"),
             _("Tapping near the top or bottom of the page opens the toolbar too. Off: the top opens what swiping down opens, and the bottom opens the text sheet.")),
         { heading = _("What it shows") },
-        toggle("status_icons", _("Status line with icons"),
-            _("The status line at the top (here, in Quick Settings, on the reading summary and in Settings): the time, then a sun with the brightness, a Wi-Fi icon, and a battery that fills with the charge next to its percentage. Off: the shelves' own status line (Top panel → Status line).")),
         {
             text = _("The STATS button"),
             description = _("What STATS opens. Holding it always opens KOReader's statistics."),
@@ -756,7 +754,7 @@ function Page.foldShelves(home, tabs, used, pick)
                     local Status = require("bos_status")
                     found[#found + 1] = {
                         text = _("Status line with icons"),
-                        description = _("The top panel's status line as ShelfTechUI's icons: the time, the light, Wi-Fi and the battery. Off: your own line, made below (tap it to edit it)."),
+                        description = _("The status line as ShelfTechUI's icons, here and in the reading toolbar, Quick Settings, the reading summary and Settings: the time, the light, Wi-Fi and the battery. Off: your own line, made below (tap it to edit it)."),
                         checked_func = function() return Status.enabled() end,
                         callback = function()
                             Store.set("status_icons", not Status.enabled())
@@ -1010,10 +1008,6 @@ function Page.sections(plugin)
                 })
             end
         end
-        if bd and bd.openManga then
-            table.insert(connect.items, { text = _("Manga"), description = _("Bookdrop's manga reader."),
-                callback = function() bd:openManga() end })
-        end
     end
     table.insert(connect.items, { heading = _("Hardcover") })
     table.insert(connect.items, {
@@ -1194,6 +1188,9 @@ function Page.sections(plugin)
     pick(dev.items, { _("ShelfTechUI text sheet"), _("Compact selection menu"), _("ShelfTechUI's book page") })
     table.insert(dev.items, toggle("words_look", _("My words"),
         _("KOReader's vocabulary builder opens as My words. Off: KOReader's own.")))
+    table.insert(dev.items, toggle("koreader_news_off", _("Turn off KOReader's News downloader"),
+        _("ShelfTechUI's News does its job, so KOReader's own News downloader isn't loaded (it downloaded every item into a folder of books). Off: it's loaded again. Either way, from the next time KOReader starts."),
+        function() require("bos_news").offKOReaderNews() end))
     table.insert(dev.items, toggle("insights_look", _("Insights for reading progress"),
         _("KOReader's Reading progress (Reading statistics, and its gesture) opens Insights. Off: KOReader's own page.")))
     table.insert(dev.items, {
@@ -1307,10 +1304,16 @@ local function newsItems()
             end,
             callback = function() News.toggle(src.id) end }
     end
+    rows[#rows + 1] = { heading = _("Refresh by itself") }
+    for _i, src in ipairs(News.sources()) do
+        rows[#rows + 1] = { text = src.name,
+            description = _("Refreshed when the News page opens, as often as set below; otherwise only when you tap \u{27F3}. A refresh replaces the feed with what it lists now: unpinned items it no longer lists go from it."),
+            checked_func = function() return News.auto(src.id) end,
+            callback = function() News.setAuto(src.id, not News.auto(src.id)) end }
+    end
     -- how often it looks
     local function everyName(m)
         if m == 0 then return _("Each time the page opens")
-        elseif m < 0 then return _("Only when I tap \u{27F3}")
         elseif m < 60 then return T(_("Every %1 minutes"), m)
         elseif m == 60 then return _("Every hour")
         elseif m < 1440 then return T(_("Every %1 hours"), math.floor(m / 60))
@@ -1322,9 +1325,17 @@ local function newsItems()
             checked_func = function() return News.every() == m end,
             callback = function() Store.set("news_every", m) end }
     end
+    rows[#rows + 1] = { heading = _("Home") }
+    rows[#rows + 1] = { text = _("News shelf on home"),
+        description = _("A NEWS shelf on home with the articles you've downloaded, after For you. The News page in the start menu has them either way."),
+        checked_func = function() return News.hasTab() end,
+        callback = function()
+            News.setTab(not News.hasTab())
+            refreshHome()
+        end }
     rows[#rows + 1] = { heading = _("Checking") }
-    rows[#rows + 1] = { text = _("Check for new items"),
-        description = _("How often the News page looks for new items when you open it (on Wi-Fi). \u{27F3} on the page always looks at once."),
+    rows[#rows + 1] = { text = _("How often"),
+        description = _("How often feeds that refresh by themselves are checked when you open the News page (on Wi-Fi). \u{27F3} on the page refreshes at once."),
         mandatory_func = function() return everyName(News.every()) end,
         sub_item_table = every }
     rows[#rows + 1] = { heading = _("Deleting") }
@@ -1336,8 +1347,8 @@ local function newsItems()
             checked_func = function() return Store.get("news_keep_days") == k.key end,
             callback = function() Store.set("news_keep_days", k.key) end }
     end
-    rows[#rows + 1] = { text = _("Delete news by itself"),
-        description = _("News items older than this go, with the books made from them. Pinned items stay."),
+    rows[#rows + 1] = { text = _("Delete downloaded articles"),
+        description = _("Downloaded articles older than this are deleted from the device. Pinned ones stay. The feed isn't touched: an article still in it can be downloaded again."),
         mandatory_func = function()
             for _i, k in ipairs(KEEP) do if Store.get("news_keep_days") == k.key then return k.text end end
         end,
@@ -1508,23 +1519,32 @@ function Page.tidy(S)
                     for _j, c in ipairs(children(keyboard)) do t[#t + 1] = c end
                     return t
                 end })
-            -- (still among Developer settings' switches too)
-            if stui_kb then
-                local d = findRow(dev.items, { _("Insights for reading progress") })
-                table.insert(dev.items, (d or #dev.items) + 1, stui_kb)
-            end
         end
         local time = kid(_("Time and date"))
         if time then add[#add + 1] = time end
+        -- (the quote: with KOReader's own sleep screen choices, Screen →
+        -- Sleep screen, when that's a plain list; else with the battery)
         local sleep = {}
-        if quote then sleep[#sleep + 1] = quote end
+        if quote then
+            local scr
+            for _j, c in ipairs(device.items) do if rowName(c) == _("Screen") then scr = c end end
+            local screen_sub = children(scr or kid(_("Screen")))
+            local ss
+            for _j, c in ipairs(screen_sub) do if rowName(c) == _("Sleep screen") then ss = c end end
+            if ss and type(ss.sub_item_table) == "table" then
+                quote.separator = true
+                table.insert(ss.sub_item_table, 1, quote)
+            else
+                sleep[#sleep + 1] = quote
+            end
+        end
         for _j, n in ipairs({ _("Autosuspend timeout"), _("Autoshutdown timeout"), _("Device status alerts") }) do
             local c = kid(n)
             if c then sleep[#sleep + 1] = c end
         end
         if #sleep > 0 then
             add[#add + 1] = submenu(_("Battery and sleep"),
-                _("The quote on the sleep screen, when it sleeps and turns off by itself, and its battery and charging alerts."), sleep)
+                _("When it sleeps and turns off by itself, and its battery and charging alerts."), sleep)
         end
         local rest = {}
         local taken = {}
@@ -1794,7 +1814,7 @@ function Page.items()
                 UIManager:show(InfoMessage:new{
                     text = _("ShelfTechUI") .. " " .. Page.VERSION .. "\n\n"
                         .. _("A complete retro-tech interface for KOReader: home, reading toolbar, Quick Settings, text sheet, Contents, Notebook, Pages, pinned pages, six themes and a Settings app.") .. "\n\n"
-                        .. _("Home is built on Bookshelf by AndyHazz; includes Glimpse by Erik Fanki and the Bookdrop store with RakuYomi (all AGPL-3.0), in ShelfTechUI's themes. The reading toolbar is based on the Kobo-style toolbar by Lina (nessnos, MIT). Inspired by Shortcuts Toolbar by xusoo and KoboUI by nessnos, and by ideas from Aleph (BookOrbit); no Aleph code is used."),
+                        .. _("Home is built on Bookshelf by AndyHazz; includes Glimpse by Erik Fanki and the Bookdrop store (both AGPL-3.0), in ShelfTechUI's themes. The reading toolbar is based on the Kobo-style toolbar by Lina (nessnos, MIT). Inspired by Shortcuts Toolbar by xusoo and KoboUI by nessnos, and by ideas from Aleph (BookOrbit); no Aleph code is used."),
                 })
             end,
         },

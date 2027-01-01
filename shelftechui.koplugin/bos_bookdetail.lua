@@ -1350,6 +1350,84 @@ local function nextAfter(file)
     return best, me
 end
 
+-- A news article's card (its end, or its status): what it is, then Delete
+-- and Pin -- no stars, review or what's next -- and, in the article, Home
+-- under them (the article kept).
+local function newsPage(file, reader, it, opts)
+    local Page = require("bos_page")
+    local News = require("bos_news")
+    local page
+    local src
+    for _i, s in ipairs(News.sources()) do if s.id == it.src then src = s end end
+    -- (home, ShelfTechUI's -- not KOReader's file browser; then, for Delete,
+    -- once the article is really closed: a parked book is closed first)
+    local function leave(after)
+        page:onClose()
+        UIManager:nextTick(function()
+            if reader then pcall(function() require("bos_shelf").home() end) end
+            if after then
+                UIManager:scheduleIn(reader and 1 or 0, function()
+                    pcall(function() require("lib/bookshelf_reader_park").runInFileManager(after) end)
+                end)
+            end
+        end)
+    end
+    local function delete()
+        -- (asked for here: deleted even when pinned)
+        if it.pinned then News.pin(it, false) end
+        News.hide(it)
+        pcall(function() repo().invalidateBookCache("news") end)
+        UIManager:show(require("ui/widget/notification"):new{ text = T(_("Deleted: %1"), it.title or "") })
+        UIManager:setDirty("all", "ui")
+    end
+    local function draw(self, bb, y, w)
+        local x = self.pad
+        y = y + require("bos_page").wrap(bb, it.title or "", Look.serif(20, true), x, y, w, 3, S(30)) + S(4)
+        local meta = {}
+        if src then meta[#meta + 1] = src.short or src.name end
+        if it.date then meta[#meta + 1] = it.date end
+        Look.label(bb, table.concat(meta, " \u{00B7} "), x, y, w, S(20), 11, { keep_case = true, color = Look.GRAY })
+        y = y + S(26)
+        Look.label(bb, it.pinned and _("Pinned: kept when news is deleted") or _("Kept until news is deleted"),
+            x, y, w, S(20), 10, { keep_case = true, color = Look.GRAY })
+        y = y + S(40)
+        local keys = {
+            { _("Delete"), function() leave(delete) end },
+            { it.pinned and _("Unpin") or _("Pin"), function()
+                News.pin(it, not it.pinned)
+                page:refresh("ui")
+            end },
+        }
+        local gap = S(10)
+        local kw = math.floor((w - Look.SHADOW_SMALL - gap * (#keys - 1)) / #keys)
+        for i, k in ipairs(keys) do
+            local kx = x + (i - 1) * (kw + gap)
+            Look.button(bb, kx, y, kw, S(48), k[1], { on = k[3] })
+            self:hit(Geom:new{ x = kx, y = y, w = kw, h = S(48) }, k[2])
+        end
+        y = y + S(48)
+        if reader then
+            y = y + S(14)
+            local hw = w - Look.SHADOW_SMALL
+            Look.button(bb, x, y, hw, S(48), "\u{F015}  " .. _("Home"), { on = true })
+            self:hit(Geom:new{ x = x, y = y, w = hw, h = S(48) }, function() leave() end)
+            y = y + S(48)
+        end
+        return y
+    end
+    page = Page:new{ caption = opts.ending and _("Finished") or _("Article"), draw = draw,
+        -- (small: it grows to what it holds)
+        card = { h = S(120), radius = S(26) },
+        on_close = function()
+            M._end_open = nil
+            if reader and reader.doc_settings then pcall(function() reader.doc_settings:flush() end) end
+            if opts.on_close then pcall(opts.on_close) end
+        end }
+    M._end_open = page
+    page:show()
+    return page
+end
+
 --- KOReader's book page (its BookStatusWidget), redone: the book, how far
 --- you are, its status (Reading / On hold / Finished), your stars (to the
 --- book and, when you're signed in, Hardcover), your review -- and, once
@@ -1359,6 +1437,8 @@ end
 function M.page(file, reader, opts)
     opts = opts or {}
     if M._end_open then return M._end_open end
+    local news = require("bos_news").itemOf(file)
+    if news then return newsPage(file, reader, news, opts) end
     local Page = require("bos_page")
     local Look = require("bos_look")
     local S = Look.S
@@ -1507,7 +1587,10 @@ function M.page(file, reader, opts)
         -- (in the book: keep reading, or close it; at home: done)
         local last = reader and {
             { _("Keep reading"), function() page:onClose() end },
-            { _("Close book"), go(function() reader:onClose() end), true },
+            -- (ShelfTechUI's home, as the toolbar's close goes: onClose alone
+            -- left nothing underneath a book opened from a page, and KOReader
+            -- quit; KOReader's onHome went to its file browser)
+            { _("Close book"), go(function() require("bos_shelf").home() end), true },
         } or { { _("Done"), function() page:onClose() end } }
         y = y + S(6)
         local k3 = math.floor((w - Look.SHADOW_SMALL - gap * (#last - 1)) / #last)
@@ -1536,8 +1619,10 @@ end
 function M.finished(file, reader) return M.page(file, reader, { ending = true }) end
 
 --- KOReader's book page (Book status: its menu, gestures) is this page;
---- past a book's last page too, in place of KOReader's end-of-book page or
---- pop-up. (Settings → ShelfTechUI's book page off: KOReader's.)
+--- past a book's last page too, in place of KOReader's end-of-book pop-up
+--- or page -- when KOReader's "End of document action" is one of those; its
+--- other actions (next file, file browser, mark as read, back to the start)
+--- are KOReader's. (Settings → ShelfTechUI's book page off: KOReader's.)
 function M.installEnd(ui)
     local st = ui and ui.status
     if not st or st._stui_end then return end
@@ -1553,8 +1638,9 @@ function M.installEnd(ui)
     st.onEndOfBook = function(self, ...)
         local file = self.ui.document and self.ui.document.file
         local qs = require("ui/quickstart").quickstart_filename
+        local action = G_reader_settings:readSetting("end_document_action") or "pop-up"
         if require("bos_settings_store").get("end_card") == false or not file
-                or (qs and file == qs) then
+                or (qs and file == qs) or (action ~= "pop-up" and action ~= "book_status") then
             return own(self, ...)
         end
         -- (swiping on past the end: the card's already up)

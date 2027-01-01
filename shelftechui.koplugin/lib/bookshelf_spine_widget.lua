@@ -234,24 +234,6 @@ local function _glyphTopLift(show_titles)
     return GLYPH_TOP_LIFT_REGULAR
 end
 
---- How far a status badge hangs below the COVER on a list thumbnail, as a
---- fraction of the badge's own height.
----
---- Not zero, and the first attempt at this was. Tucking the badges fully
---- inside read as wrong -- the overhang is what makes them look like marks
---- ON the book rather than part of its artwork -- and it also HID the
---- in-progress bookmark outright, because that glyph paints UNDER the cover
---- image (see _renderShadowedCard) and the grid only ever shows you the part
---- hanging past the edge.
----
---- Small, and clamped by the slack that actually exists: a list card is a
---- fixed box and its bottom edge lines up with the row divider, so the only
---- room to hang into is whatever the artwork left empty (nine pixels for a
---- 1.50 cover on a PW5, and NONE at all for one at the aspect cap, which
---- fills its card). Clamping rather than picking a pixel count is what keeps
---- a cap-filling cover from putting its badge on the divider.
-local LIST_BADGE_DANGLE = 0.15
-
 -- When the Cover badge size enlarges a bottom-anchored bookmark glyph,
 -- this fraction of the EXTRA height extends the visible dangle downward;
 -- the remainder grows inward (up, under the cover/progress bar). The

@@ -19,8 +19,6 @@ local InputContainer  = require("ui/widget/container/inputcontainer")
 local LeftContainer   = require("ui/widget/container/leftcontainer")
 local Size            = require("ui/size")
 local TextWidget      = require("lib/bookshelf_colour_text")
-local Device          = require("device")
-local Screen          = Device.screen
 local Space           = require("lib/bookshelf_space")
 
 -- FrameContainer that pixel-inverts its own rect after painting -- the same

@@ -23,7 +23,6 @@ Author pages get the author's portrait from Open Library too.
 Everything fetched is kept under koreader/cache/stui_online.
 --]]
 
-local Device = require("device")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local T = require("ffi/util").template
@@ -31,7 +30,6 @@ local _ = require("gettext")
 
 local Look = require("bos_look")
 local Store = require("bos_settings_store")
-local Screen = Device.screen
 local BLACK, WHITE = Look.BLACK, Look.WHITE
 local S = Look.S
 

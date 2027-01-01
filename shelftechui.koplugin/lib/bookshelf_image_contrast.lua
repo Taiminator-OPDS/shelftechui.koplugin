@@ -183,13 +183,6 @@ function M.boostImage(bb)
     return ok and changed or false
 end
 
--- spineLook(look, max_luma) -> the spine's fill with the boost applied.
--- Sampled spines sit in a narrow band of dark greys under the ceiling that
--- keeps their light titles legible (about 55..max_luma on real covers), so
--- neighbours look alike on 16 greys. The band is stretched DOWN toward
--- black with the ceiling fixed (spreading it both ways sent the lighter
--- half to the ceiling, all one grey); r, g, b scale together, hue kept.
-local spread = setmetatable({}, { __mode = "k" })
 -- flushForeground(): drop what holds boosted pictures in memory, so the
 -- next paint makes them again at the current strength from the raw disk
 -- copies. Called when the boost changes.

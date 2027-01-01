@@ -8,6 +8,9 @@ is tried for real: the guide steps aside, the gesture goes to what's under
 it (the tab switches, the menu opens, your summary shows), and when that's
 closed again the guide comes back at the next step. Another gesture gets a
 nudge; "Skip step" goes on without it. A step without one: a tap anywhere.
+A step on something that isn't on screen (the newspaper switched off, no
+News shelf) is passed over: one with an action always, one without when it
+says need.
 
 Each guide asks first, once, where it belongs (home, or a book): "Show me" /
 "Not now". Settings → System → Guides runs any of them again. A new feature
@@ -112,17 +115,8 @@ function Tour:paintTo(bb)
     bb:paintRect(cx, cy, cw, ch, WHITE)
     bb:paintBorder(cx, cy, cw, ch, math.max(2, S(2)), Look.INK)
     -- its ribbon: from the left edge in, notched at its end
-    local rtext = (self.prompt and _("New") or T(_("Guide · %1 / %2"), self.i, #self.steps)):upper()
-    local rw = Look.textWidth(rtext, 9, true) + S(44)
     local ry = cy + S(16)
-    local nd = S(8)
-    bb:paintRect(cx - S(10), ry, rw, rib, Look.INK)
-    for yy = 0, rib - 1 do
-        local cut = nd - math.floor(math.abs(yy - (rib - 1) / 2) * 2 * nd / rib)
-        if cut > 0 then bb:paintRect(cx - S(10) + rw - cut, ry + yy, cut, 1, WHITE) end
-    end
-    for k = 0, S(10) - 1 do bb:paintRect(cx - k - 1, ry + rib + k, k + 1, 1, Look.INK) end
-    Look.label(bb, rtext, cx + S(22), ry, rw - S(44), rib, 9, { color = WHITE, keep_case = true, bold = true })
+    Look.ribbon(bb, cx, ry, self.prompt and _("New") or T(_("Guide · %1 / %2"), self.i, #self.steps))
     local y = ry + rib + S(14)
     Page.wrap(bb, st.title, tface, cx + S(22), y, inner)
     y = y + th + S(10)
@@ -165,7 +159,7 @@ function Tour:go(i)
     -- (a step to try on something that isn't on screen, the newspaper
     -- switched off, say: passed over, the way it was going)
     local dir = i < self.i and -1 or 1
-    while self.steps[i] and self.steps[i].act and not self:targetOf(i) do i = i + dir end
+    while self.steps[i] and (self.steps[i].act or self.steps[i].need) and not self:targetOf(i) do i = i + dir end
     if i < 1 then return end
     if i > #self.steps then return self:finish() end
     self.i, self.nudge = i, nil
@@ -305,10 +299,6 @@ function Tour:onClose() self:finish() return true end
 -- ------------------------------------------------------------------ the steps
 
 local function home() return require("bos_shelf").shelfWidget() end
-local function barChip(id)
-    local bar = require("bos_home").bar
-    for _i, c in ipairs(bar and bar.chips or {}) do if c.id == id and c._rect then return c._rect end end
-end
 local function chipRect(key)
     local bw = home()
     local cb = bw and bw._chip_bar
@@ -343,15 +333,15 @@ local HOME = {
     { title = _("Tap the newspaper"),
       text = _("It opens the start menu: today's news, your apps, your profile and friends, Wrapped, and power. Hold a headline there to pin or delete it. Close it to carry on."),
       at = newsKey, act = { ges = "tap", want = "open" } },
-    { title = _("The News tab"),
-      text = _("Articles you've opened are kept here, each with its own front page as the cover, and left off your other shelves."),
-      at = function() return chipRect("stui_news") end },
+    { title = _("The News shelf"),
+      text = _("Articles you've downloaded are kept here, each with its own front page as the cover, and left off your other shelves."),
+      at = function() return chipRect("stui_news") end, need = true },
     { title = _("Swipe down from the top"),
       text = _("Your reading summary: what you're reading, your figures, words to review. Close it to carry on."),
       at = topBand, act = { ges = "swipe", dir = "south", want = "open" } },
     { title = _("Tap the cog"),
-      text = _("Settings, in sections. The bar's keys are yours to choose (Settings → Home → Status bar). Close Settings to carry on."),
-      at = function() return barChip("settings") end, act = { ges = "tap", want = "open" } },
+      text = _("Settings, in sections, at the other end of the dock from the newspaper. Close Settings to carry on."),
+      at = function() local bw = home() return bw and bw._cog_dimen end, act = { ges = "tap", want = "open" } },
     { title = _("That's it"),
       text = _("Open a book for a few reading tips. Settings → System → Guides runs any guide again.") },
 }
@@ -386,13 +376,13 @@ local BOOK = {
 
 local NEWS = {
     { title = _("Tap the newspaper"),
-      text = _("The start menu opens on today's headlines from your sources: tap one to read it as a book, with a front page for its cover. Hold one to pin or delete it; swipe left or right for more. Close it to carry on."),
+      text = _("The start menu opens on the headlines from your sources: tap one to read it as a book, with a front page for its cover. Hold one to pin or delete it; swipe left or right for more. \u{27F3} replaces a feed with what it lists now, so pin what you want to read later. Close it to carry on."),
       at = newsKey, act = { ges = "tap", want = "open" } },
-    { title = _("Tap the News tab"),
-      text = _("Articles you've opened are kept here, and left off your other shelves."),
+    { title = _("Tap the News shelf"),
+      text = _("Articles you've downloaded are kept here, and left off your other shelves."),
       at = function() return chipRect("stui_news") end, act = { ges = "tap" } },
     { title = _("How often, and how long"),
-      text = _("Settings → Home → News: your sources, how often to check for new items, and when old news deletes itself. ⟳ in the start menu always checks at once.") },
+      text = _("Settings → Home → News: your sources, which of them refresh by themselves and how often, a News shelf on home if you'd like one, and when downloaded articles delete themselves.") },
 }
 
 --- Every guide, where it's asked, and what it says when it asks. covered:
@@ -403,7 +393,7 @@ M.GUIDES = {
     { id = "book", name = _("Reading"), where = "book", steps = BOOK,
       ask = _("A few tips for reading: the toolbar, Quick Settings, selecting text, the start menu.") },
     { id = "news", name = _("News"), where = "home", steps = NEWS, covered = "home",
-      ask = _("News: headlines in the start menu, pin or delete them, and a News tab for what you've read.") },
+      ask = _("News: headlines in the start menu, pinning and refreshing, and where downloaded articles go.") },
 }
 
 local function guide(id) for _i, g in ipairs(M.GUIDES) do if g.id == id then return g end end end

@@ -17,7 +17,6 @@ local CACHE_KEY        = "hardcover_enrichment"
 local RATINGS_KEY      = "hardcover_ratings"
 local RATINGS_TIME_KEY = "hardcover_ratings_fetched_at"
 local REVIEWS_KEY      = "hardcover_reviews"
-local REVIEWS_TTL      = 24 * 60 * 60
 
 local _links
 local _external_links

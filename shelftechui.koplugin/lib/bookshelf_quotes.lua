@@ -14,8 +14,7 @@ API -- never by statting sibling .sdr paths):
 Refresh mode (micromodule_quote_of_day_refresh, its key kept from the module
 it came from): "daily" (default -- one pick per calendar day, stable across
 restarts) or "open" (a fresh pick each time the Kindle sleeps:
-Quotes.opened, which the sleep screen counts up). reroll() bumps a session
-nonce so "New quote" steps to a different pick without waiting for the date.
+Quotes.opened, which the sleep screen counts up).
 ]]
 local SafeText = require("lib/bookshelf_text_safe")
 
@@ -46,7 +45,7 @@ local MAX_CHARS  = 280 -- long quotes truncated on a word boundary
 --                          chapter, page_display }
 -- or false for "no highlights".
 local _cache    -- { key = <string>, data = <quote table> | false }
-local _nonce    = 0   -- session nonce; reroll() bumps it (in-memory only)
+local _nonce    = 0   -- session nonce (in-memory only)
 local _last_text      -- untruncated text of the last shown quote
 -- Per-book %quote token (issue #174): a separate cache so the token's random
 -- per-book pick is independent of the module's daily all-books pick. Keyed by
@@ -551,7 +550,7 @@ end
 
 -- Pick one quote from the collection.
 --   daily: deterministic seed (date + count) plus the session nonce -- stable
---     all day and across restarts; each reroll() steps to the NEXT quote.
+--     all day and across restarts.
 --   open: random per pick, skipping the last shown quote when alternatives
 --     exist, so consecutive menu opens differ.
 local function pickQuote(quotes)
@@ -652,13 +651,6 @@ end
 -- actions that act on the already-shown pick (open book / bookmark list).
 function Quotes.current()
     return _cache and _cache.data or nil
-end
-
--- Force a fresh pick on the next ofTheDay(): bump the nonce (keys into BOTH
--- modes' cache keys and shifts the daily seed) and drop the cache.
-function Quotes.reroll()
-    _nonce = _nonce + 1
-    _cache = nil
 end
 
 -- A RANDOM highlight from ONE book (the %quote token, issue #174). Cached by

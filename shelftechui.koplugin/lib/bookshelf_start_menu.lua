@@ -28,8 +28,9 @@ ribbon on it the same way, "📌 Pin │ 🗑 Delete": Pin (a thumbtack: kept
 through every deletion) or Unpin, and Delete (gone with its book, pinned or
 not); a tap elsewhere puts it away. A swipe left or right turns a page.
 🗑: delete all the news now (pinned items stay), and auto-delete: never, or
-after 1, 3, 7, 14 or 30 days ("news_keep_days"). ⟳ checks now (it's checked on its
-own when the page opens, every half hour at most); ☰ turns sources on and
+after 1, 3, 7, 14 or 30 days ("news_keep_days": downloaded books only, the feed
+untouched). ⟳ asks, then replaces the feed shown with what it lists now (feeds
+set to refresh by themselves are checked when the page opens); ☰ turns sources on and
 off, adds an RSS or Atom feed, removes one you added.
 Wrapped: a button in the foot, before ⏻: the year's Wrapped from 1 December
 (to the last day set), else last month's Recap (bos_wrapped.current); black
@@ -371,10 +372,7 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             self:hit(rsrc, function(p) StartMenu.sourcesMenu(p, rsrc, o) end)
             local rref = Geom:new{ x = rsrc.x - key - S(6), y = rsrc.y, w = key, h = hh }
             glyph(bb, "\u{F021}", rref, S(19), News._busy and Look.LIGHT or nil)
-            self:hit(rref, function(p)
-                News.refresh(function() if not p.closed then p:refresh("ui") end end, true)
-                p:refresh("ui")
-            end)
+            self:hit(rref, function(p) StartMenu.refreshAsk(p, o) end)
             local foot_h = S(52)
             local foot = r.y + r.h - S(12) - foot_h
             local bottom = foot - S(16)
@@ -576,7 +574,8 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
             local last = (starts[o.npg + 1] or (#items + 1)) - 1
             for i = starts[o.npg] or 1, math.min(#items, last) do
                 local it = items[i]
-                local done = it.state == "done"
+                -- (read: at the bottom, grayed)
+                local done = News.isRead(it)
                 -- (started, not finished: a black "Resume" ribbon on the right,
                 -- sticking out past the card's edge, folded round behind it)
                 local rib_w = 0
@@ -605,12 +604,25 @@ function StartMenu.open(bw, bottom_inset, _burger, context)
                 if it.date then meta[#meta + 1] = it.date end
                 if it.subjects and it.subjects ~= "" then meta[#meta + 1] = it.subjects end
                 local mx, my = nx + gut, iy + th - S(2)
+                -- (no whole article to download: it stays here, marked)
+                if it.headline then
+                    local ht = _("Headline Only")
+                    local hw = Look.textWidth(ht, 9, true) + S(14)
+                    local hh = S(20)
+                    local hy = my + math.floor((S(24) - hh) / 2)
+                    bb:paintRect(mx, hy, hw, hh, done and Look.GRAY or Look.INK)
+                    Look.label(bb, ht, mx, hy, hw, hh, 9, { color = WHITE, keep_case = true, bold = true, align = "center" })
+                    mx = mx + hw + S(8)
+                end
                 Look.label(bb, table.concat(meta, " \u{00B7} "), mx, my, nw - (mx - nx), S(24), 10,
                     { color = Look.GRAY, keep_case = true, face = mface })
                 local rect = Geom:new{ x = nx, y = iy, w = nw, h = heights[i] - S(6) }
+                -- (the page stays while it's fetched, and under a Headline
+                -- only sheet; it goes only when a book opens)
                 self:hit(rect, function(p)
-                    UIManager:close(p)
-                    UIManager:nextTick(function() News.open(it) end)
+                    News.open(it, function(opened)
+                        if opened then UIManager:close(p) elseif not p.closed then p:refresh("ui") end
+                    end)
                 end, function(p)
                     -- (held: its ribbons, Pin and Delete)
                     o.menu, o.menu_y = it, rect.y
@@ -742,6 +754,20 @@ function StartMenu.deleteItem(page, it)
 end
 
 --- The trash: delete all the news now (pinned items stay), and auto-delete.
+--- ⟳: the feed shown (or every feed) replaced by what it lists now, once
+--- you've said yes -- unpinned items it no longer lists go from it.
+function StartMenu.refreshAsk(page, o)
+    local News = require("bos_news")
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = _("This will delete the current feed. If you don't want to lose the current feed items, pin them before refreshing to read later."),
+        ok_text = _("Refresh"),
+        ok_callback = function()
+            News.refresh(function() if not page.closed then page:refresh("ui") end end, true, o.src and { o.src } or nil)
+            page:refresh("ui")
+        end,
+    })
+end
+
 function StartMenu.trashMenu(page, anchor, o)
     local News = require("bos_news")
     local Store = require("bos_settings_store")
@@ -765,9 +791,9 @@ function StartMenu.trashMenu(page, anchor, o)
             page:refresh("ui")
         end }
     end
-    pick(nil, _("Auto-delete: never"))
+    pick(nil, _("Keep downloads: always"))
     for _i, d in ipairs(News.KEEP_DAYS) do
-        pick(d, d == 1 and _("Auto-delete after a day") or T(_("Auto-delete after %1 days"), d))
+        pick(d, d == 1 and _("Delete downloads after a day") or T(_("Delete downloads after %1 days"), d))
     end
     UI.openList(items, anchor)
 end
@@ -780,8 +806,18 @@ function StartMenu.sourcesMenu(page, anchor, o)
         items[#items + 1] = { text = (s.on and "\u{2713}  " or "     ") .. s.name, callback = function()
             News.toggle(s.id)
             page:refresh("ui")
-            News.refresh(function() if not page.closed then page:refresh("ui") end end, true)
+            -- (switched on: its feed fetched now)
+            if not s.on then News.refresh(function() if not page.closed then page:refresh("ui") end end, true, { s.id }) end
         end }
+    end
+    -- (refreshed by itself when the page opens, or only with ⟳)
+    for _i, s in ipairs(News.sources()) do
+        if s.on then
+            local on = News.auto(s.id)
+            items[#items + 1] = { text = (on and "\u{2713}  " or "     ") .. T(_("Refresh %1 by itself"), s.short or s.name), callback = function()
+                News.setAuto(s.id, not on)
+            end }
+        end
     end
     items[#items + 1] = { text = _("Add a feed (RSS or Atom)…"), callback = function()
         local InputDialog = require("ui/widget/inputdialog")
@@ -798,7 +834,7 @@ function StartMenu.sourcesMenu(page, anchor, o)
                     if id then
                         o.src, o.npg = id, 1
                         page:refresh("ui")
-                        News.refresh(function() if not page.closed then page:refresh("ui") end end, true)
+                        News.refresh(function() if not page.closed then page:refresh("ui") end end, true, { id })
                     end
                 end },
             } },

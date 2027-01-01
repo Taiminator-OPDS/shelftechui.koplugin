@@ -12,20 +12,29 @@ ShelfTechUI → Home status bar (bos_controls). By default:
 A chip stays filled while its menu is open.
 
 In a book (StatusBar.Reader), the lines at the top and foot of the page, as
-on a Kindle, in place of KOReader's own status bar (its footer):
+on a Kindle, in place of KOReader's own status bars:
 
-    Author (Book)          12:53          Chapter   (author and book in turn)
+    Author (Book)          12:53          Chapter · 45 / 320 · ▭ 80%
     12 mins left in chapter                   43%
 
-(A book with no chapters of its own, its contents one line or none: the
-author alone, no chapter.) The names shrink a little to fit their half of
-the line, then are cut short. A tap on the foot (its own touch zone, before
-page turns) changes what its left side says: time left in the chapter,
-pages left in it, time left in the book, pages left in it, the page,
-nothing; a hold has the choices. The lines
-sit in the page's top and bottom margins. Only in books that flow (EPUB and
-the like): a PDF or comic page is left clear. Off (Settings → Reading →
-Kindle status bars), or while the Bookends plugin is there: KOReader's own.
+The top line IS KOReader's alt status bar, drawn here: it shows when the
+Alt Status Bar is on (the book's "status_line", 0 = on), with the items its
+menu has ticked (cre_header_*: title and author on the left, in turn when
+both are on; the clock in the middle; page number and count, percentage
+and battery after the chapter), and its auto refresh moves the clock.
+Crengine's own header is never drawn while this one is. The chapter's name
+is ShelfTechUI's own item ("reader_status_chapter"), KOReader having none.
+(A book with no chapters of its own: no chapter.) The names shrink a little
+to fit their half of the line, then are cut short.
+
+A tap on the foot (its own touch zone, before page turns) changes what its
+left side says: time left in the chapter, pages left in it, time left in
+the book, pages left in it, the page, nothing; a hold has those choices on
+a ribbon card. A hold on the top line has its own card: what it shows, and
+Hide (KOReader's Alt Status Bar toggle, in the bottom menu, brings it back).
+The lines sit in the page's top and bottom margins. Only in books that flow (EPUB and the
+like): a PDF or comic page is left clear. Off (Settings → Reading → Kindle
+status bars), or while the Bookends plugin is there: KOReader's own.
 --]]
 
 local Geom = require("ui/geometry")
@@ -423,9 +432,23 @@ function Reader.enabled(ui)
     return Store.get("reader_status") ~= false and not (ui and ui.bookends)
 end
 
---- KOReader's footer hidden while ours shows, and back when ours is off.
+--- The top line on: KOReader's Alt Status Bar, for this book.
+function Reader:topOn()
+    local c = self.ui.document and self.ui.document.configurable
+    return c and c.status_line == 0
+end
+
+--- One of KOReader's alt status bar items (cre_header_*) ticked.
+local function cre(key, default)
+    return G_reader_settings:readSetting("cre_header_" .. key, default) == 1
+end
+
+--- KOReader's footer hidden while ours shows, and back when ours is off;
+--- crengine's own header the same.
 function Reader:sync()
     self:margins()
+    local doc = self.ui.document
+    if doc.setStatusLineProp and doc.configurable then doc:setStatusLineProp(doc.configurable.status_line) end
     local footer = self.ui.view.footer
     if not footer or not footer.mode_list then return end
     if Reader.enabled(self.ui) then
@@ -452,10 +475,22 @@ function Reader:margins()
         doc.setPageMargins = function(d, l, t, r, b)
             if Reader.enabled(ui) then
                 local need = band()
-                if Store.get("reader_status_head") ~= false or Store.get("reader_status_clock") ~= false then t = math.max(t, need) end
+                if self:topOn() then t = math.max(t, need) end
                 b = math.max(b, need)
             end
             return orig(d, l, t, r, b)
+        end
+        -- (crengine's header kept off while ours draws the top line; its
+        -- on/off switched: the margins follow)
+        local orig_line = doc.setStatusLineProp
+        if orig_line then
+            doc.setStatusLineProp = function(d, prop)
+                orig_line(d, Reader.enabled(ui) and 1 or prop)
+                if not self._in_margins then
+                    self._in_margins = true
+                    UIManager:nextTick(function() self._in_margins = nil self:margins() self:refresh() end)
+                end
+            end
         end
     end
     if ui.typeset and ui.typeset.unscaled_margins then
@@ -491,19 +526,38 @@ function Reader:readout(page, total)
     return T(_("%1 left in chapter"), minutes(avg * (left + 1)))
 end
 
---- The book and its author, and the chapter.
+--- The left of the top line (the book, its author: as KOReader's alt
+--- status bar has them ticked) and the chapter (ShelfTechUI's own item).
 function Reader:head(page)
     local props = self.ui.doc_props or {}
-    local title = props.display_title or props.title or ""
-    local author = (props.authors or ""):gsub("\n.*", "")
-    -- (the author on odd pages, the book on even ones, as a printed book does)
-    -- (no chapters of its own, its contents one line or none: the author alone)
+    local title = cre("title", 1) and (props.display_title or props.title or "") or ""
+    local author = cre("author", 1) and (props.authors or ""):gsub("\n.*", "") or ""
+    -- (both: the author on odd pages, the book on even ones, as a printed
+    -- book does)
+    local book = (page % 2 == 1 and author ~= "") and author or (title ~= "" and title or author)
+    if Store.get("reader_status_chapter") == false then return book, "" end
     local toc = self.ui.toc
     local n = toc and toc.toc and #toc.toc or 0
     if toc and toc.fillToc and n == 0 then pcall(toc.fillToc, toc) n = toc.toc and #toc.toc or 0 end
-    if n <= 1 then return author ~= "" and author or title, "" end
-    local book = (page % 2 == 1 and author ~= "") and author or (title ~= "" and title or author)
+    if n <= 1 then return book, "" end
     return book, toc:getTocTitleByPage(page) or ""
+end
+
+--- The right of the top line after the chapter: page, count, percentage,
+--- battery, as KOReader's alt status bar has them ticked.
+function Reader:extras(page, total)
+    local t = {}
+    if cre("page_number", 1) and cre("page_count", 1) then t[#t + 1] = page .. " / " .. total
+    elseif cre("page_number", 1) then t[#t + 1] = tostring(page)
+    elseif cre("page_count", 1) then t[#t + 1] = tostring(total) end
+    if cre("reading_percent", 0) then t[#t + 1] = math.floor(100 * page / total) .. "%" end
+    local batt
+    if cre("battery", 1) then
+        local pd = Device.getPowerDevice and Device:getPowerDevice()
+        local ok, lvl = pcall(function() return pd and pd:getCapacity() end)
+        if ok and lvl then batt = lvl end
+    end
+    return table.concat(t, " \u{00B7} "), batt
 end
 
 function Reader:paintTo(bb, x, y)
@@ -543,16 +597,42 @@ function Reader:paintTo(bb, x, y)
         return sz.w
     end
     local room = W - ml - mr
-    -- the top: the author or the book, the time, the chapter
-    local clock = Store.get("reader_status_clock") ~= false
-        and require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")) or nil
-    local cw = clock and put(clock, "centre", true, room) or 0
-    if Store.get("reader_status_head") ~= false then
+    -- the top (KOReader's alt status bar, on): the author or the book, the
+    -- time, the chapter and the rest
+    if self:topOn() then
+        local clock = cre("clock", 1)
+            and require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")) or nil
+        local cw = clock and put(clock, "centre", true, room) or 0
         local book, chapter = self:head(page)
+        local more, batt = self:extras(page, total)
         local side = math.floor((room - cw) / 2) - S(20)
-        -- (no chapter, no clock: the name may have the whole line)
-        put(book, "left", true, chapter == "" and (clock and side or room) or side, true)
-        put(chapter, "right", true, side, true)
+        -- the battery: a small cell at the far right, its charge filled,
+        -- the percentage beside it when KOReader's says so
+        local bw = 0
+        if batt then
+            local pct = cre("battery_percent", 0) and (batt .. "%") or nil
+            local pw = pct and put(pct, "right", true, side) or 0
+            local cellw, cellh = S(26), S(13)
+            local bx = x + W - mr - pw - (pw > 0 and S(6) or 0) - cellw
+            local by = y + off + math.floor((lh - cellh) / 2)
+            bb:paintBorder(bx, by, cellw - S(3), cellh, math.max(1, S(1.5)), INK)
+            bb:paintRect(bx + cellw - S(3), by + math.floor(cellh / 3), S(3), math.ceil(cellh / 3), INK)
+            local fillw = math.floor((cellw - S(3) - 2 * S(3)) * batt / 100)
+            if fillw > 0 then bb:paintRect(bx + S(3), by + S(3), fillw, cellh - 2 * S(3), INK) end
+            bw = pw + (pw > 0 and S(6) or 0) + cellw + S(12)
+        end
+        local right = chapter
+        if more ~= "" then right = right ~= "" and (right .. " \u{00B7} " .. more) or more end
+        -- (nothing on one side: the other may have the line)
+        local lroom = (right == "" and bw == 0) and (clock and side or room) or side
+        local rroom = (book == "" and not clock) and (room - bw) or (side - bw)
+        if book ~= "" then put(book, "left", true, lroom, true) end
+        if right ~= "" then
+            local tw = TextWidget:new{ text = right, face = face(13), fgcolor = INK, max_width = rroom, truncate_with_ellipsis = true }
+            local sz = tw:getSize()
+            tw:paintTo(bb, x + W - mr - bw - sz.w, y + off + math.floor((lh - sz.h) / 2))
+            tw:free()
+        end
     end
     -- the foot: how far, and how much is left
     local pct = math.floor(100 * page / total)
@@ -572,44 +652,102 @@ function Reader:cycle()
     self:refresh()
 end
 
+--- The hold on the foot: a ribbon card with what its left side says.
 function Reader:menu(ges)
     local cur = Store.get("reader_status_readout") or "chapter"
     local names = { chapter = _("Time left in chapter"), chapter_pages = _("Pages left in chapter"),
         book = _("Time left in book"), book_pages = _("Pages left in book"), page = _("Page"), none = _("Nothing") }
-    local items = {}
+    local rows = {}
     for _i, k in ipairs(READOUTS) do
-        items[#items + 1] = { text = (k == cur and "\u{2713}  " or "     ") .. names[k], callback = function()
+        rows[#rows + 1] = { text = names[k], kind = "radio", on = k == cur, callback = function()
             Store.set("reader_status_readout", k ~= "chapter" and k or nil)
             self:refresh()
         end }
     end
-    local function flag(key, label)
-        local on = Store.get(key) ~= false
-        items[#items + 1] = { text = (on and "\u{2713}  " or "     ") .. label, callback = function()
-            Store.set(key, not on and nil or false)
-            self:margins()
-            self:refresh()
-        end }
-    end
-    flag("reader_status_clock", _("Clock at the top"))
-    flag("reader_status_head", _("Book and chapter at the top"))
     local p = ges and ges.pos
-    UI.openList(items, p and require("ui/geometry"):new{ x = p.x, y = p.y, w = 1, h = 1 } or nil)
+    UI.ribbonMenu{ title = _("Bottom line"), rows = rows, anchor = p and Geom:new{ x = p.x, y = p.y, w = 1, h = 1 } or nil }
+end
+
+--- KOReader's Alt Status Bar switched for this book, as its own toggle does.
+function Reader:setTop(on)
+    local ui = self.ui
+    ui.document.configurable.status_line = on and 0 or 1
+    ui:handleEvent(require("ui/event"):new("SetStatusLine", on and 0 or 1))
+end
+
+--- The hold on the top line: what it shows -- KOReader's alt status bar
+--- items (through its own module, so its menu and crengine agree), and the
+--- chapter -- and Hide.
+function Reader:topMenu(ges)
+    local L = self.ui.crelistener
+    local items = {
+        { _("Book title"), "title", "window.status.title" },
+        { _("Author"), "author", "window.status.author" },
+        { _("Clock"), "clock", "window.status.clock" },
+        { _("Page number"), "page_number", "window.status.pos.page.number" },
+        { _("Page count"), "page_count", "window.status.pos.page.count" },
+        { _("Reading percentage"), "reading_percent", "window.status.pos.percent" },
+        { _("Battery"), "battery", "window.status.battery" },
+        { _("Battery percentage"), "battery_percent", "window.status.battery.percent" },
+    }
+    local rows = {}
+    for i, it in ipairs(items) do
+        rows[#rows + 1] = { text = it[1], kind = "check", on = function() return L and L[it[2]] == 1 end,
+            callback = function()
+                if not L then return end
+                L[it[2]] = L[it[2]] == 1 and 0 or 1
+                L:setAndSave("cre_header_" .. it[2], it[3], L[it[2]])
+                self:refresh()
+            end }
+        if i == 2 then
+            rows[#rows + 1] = { text = _("Chapter"), kind = "check", on = function() return Store.get("reader_status_chapter") ~= false end,
+                callback = function()
+                    Store.set("reader_status_chapter", Store.get("reader_status_chapter") == false and nil or false)
+                    self:refresh()
+                end }
+        end
+    end
+    rows[#rows + 1] = { text = _("Hide the top line"), kind = "action", callback = function() self:setTop(false) end }
+    local p = ges and ges.pos
+    UI.ribbonMenu{ title = _("Top line"), rows = rows, anchor = p and Geom:new{ x = p.x, y = p.y, w = 1, h = 1 } or nil }
 end
 
 -- the clock changes once a minute
 function Reader:tick()
     local ReaderUI = package.loaded["apps/reader/readerui"]
     if not (ReaderUI and ReaderUI.instance == self.ui and self.ui.document) then self.ticking = false return end
-    if Reader.enabled(self.ui) and Store.get("reader_status_clock") ~= false
+    if Reader.enabled(self.ui) and self:topOn() and cre("clock", 1) and cre("auto_refresh", 1)
         and UIManager:getTopmostVisibleWidget() == self.ui then
         self:refresh()
     end
     UIManager:scheduleIn(61 - os.time() % 60, function() self:tick() end)
 end
 
+--- KOReader's "Status bar" menu, while ours stand in for its footer: only
+--- what still does something -- the Alt status bar (our top line) -- and a
+--- word on where the bottom line's choices are. Its footer settings would
+--- change a bar that isn't shown.
+local function trimFooterMenu()
+    local RF = require("apps/reader/modules/readerfooter")
+    if RF._stui_menu then return end
+    RF._stui_menu = true
+    local orig = RF.addToMainMenu
+    RF.addToMainMenu = function(self, menu_items)
+        orig(self, menu_items)
+        if not (Reader.enabled(self.ui) and self.ui.rolling and menu_items.status_bar) then return end
+        local keep = {}
+        if self.ui.crelistener then keep[1] = menu_items.status_bar.sub_item_table[1] end
+        keep[#keep + 1] = { text = _("Bottom line"), keep_menu_open = true, callback = function()
+            UIManager:show(require("ui/widget/infomessage"):new{ text =
+                _("ShelfTechUI's bottom line stands in for this status bar: hold it to choose what it says, and hold the top line for what that shows. Settings → Reading → Kindle status bars turns them off.") })
+        end }
+        menu_items.status_bar.sub_item_table = keep
+    end
+end
+
 --- A reader's status lines (once per book; nothing in a PDF or comic).
 function Reader.install(ui)
+    trimFooterMenu()
     if not (ui and ui.document and ui.view and ui.rolling) or ui.view.view_modules.stui_status then return end
     local r = setmetatable({ ui = ui }, Reader)
     ui.view:registerViewModule("stui_status", r)
@@ -619,6 +757,11 @@ function Reader.install(ui)
         local function zone()
             local h = math.max(band(), math.floor(Screen:getHeight() / 16)) / Screen:getHeight()
             return { ratio_x = 0, ratio_y = 1 - h, ratio_w = 1, ratio_h = h }
+        end
+        -- (the top line's band: a hold there, while it shows, has its card)
+        local function topzone()
+            local h = band() / Screen:getHeight()
+            return { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = h }
         end
         ui:registerTouchZones({
             { id = "stui_status_tap", ges = "tap", screen_zone = zone(),
@@ -635,7 +778,29 @@ function Reader.install(ui)
                   if mine and Reader.enabled(ui) then mine:menu(ges) return true end
               end,
               overrides = { "readerfooter_hold", "readerhighlight_hold" } },
+            { id = "stui_topline_hold", ges = "hold", screen_zone = topzone(),
+              handler = function(ges)
+                  local mine = ui.view.view_modules.stui_status
+                  if mine and Reader.enabled(ui) and mine:topOn() then mine:topMenu(ges) return true end
+              end,
+              overrides = { "readerhighlight_hold" } },
         })
+    end
+    -- (once: the top line as it was, before it followed KOReader's alt
+    -- status bar -- shown unless both its switches were off; then the same
+    -- for each book the first time it's opened)
+    if Store.get("reader_topline_was") == nil then
+        local was = not (Store.get("reader_status_head") == false and Store.get("reader_status_clock") == false)
+        if Store.get("reader_status_head") == false then Store.set("reader_status_chapter", false) end
+        Store.set("reader_topline_was", was)
+        Store.set("reader_status_head", nil)
+        Store.set("reader_status_clock", nil)
+        G_reader_settings:saveSetting("copt_status_line", was and 0 or 1)
+    end
+    local ds = ui.doc_settings
+    if ds and not ds:isTrue("stui_topline_set") then
+        r:setTop(Store.get("reader_topline_was") and true or false)
+        ds:saveSetting("stui_topline_set", true)
     end
     r:sync()
     r.ticking = true

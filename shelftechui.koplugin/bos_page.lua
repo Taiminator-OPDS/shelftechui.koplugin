@@ -15,8 +15,8 @@ and × at the right; a tap outside it closes it. The draw function is the
 same: self.pad is the body's left edge, and w its width, wherever the card
 sits.
 
-Helpers for page bodies: Page.coverRow (a row of covers on a line shelf),
-Page.chips (wrapped chips), Page.stars, Page.wrap (text in lines).
+Helpers for page bodies: Page.chips (wrapped chips), Page.stars, Page.wrap
+(text in lines).
 --]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -454,65 +454,6 @@ function Page.chips(bb, items, x, y, w, size, on)
         cx = cx + cw + gap
     end
     return rects, (cy - y) + h
-end
-
---- A row of covers on a line shelf. books: { filepath | cover_path, title, dashed }.
---- Returns rects per book and the height used.
-function Page.coverRow(bb, books, x, y, w, cw, opts)
-    opts = opts or {}
-    local ch = math.floor(cw * 1.5)
-    local gap = opts.gap or S(14)
-    local Cover = require("bos_cover")
-    local rects = {}
-    local cx = x + S(4)
-    for i, b in ipairs(books) do
-        if cx + cw > x + w then break end
-        if bb then
-            if b.dashed then
-                -- not on the device: a dashed outline
-                local d = math.max(2, S(2))
-                bb:paintRect(cx, y, cw, ch, WHITE)
-                for k = 0, cw, S(8) do
-                    bb:paintRect(cx + k, y, math.min(S(4), cw - k), d, BLACK)
-                    bb:paintRect(cx + k, y + ch - d, math.min(S(4), cw - k), d, BLACK)
-                end
-                for k = 0, ch, S(8) do
-                    bb:paintRect(cx, y + k, d, math.min(S(4), ch - k), BLACK)
-                    bb:paintRect(cx + cw - d, y + k, d, math.min(S(4), ch - k), BLACK)
-                end
-                if b.cover_path then
-                    local okI, bbi = pcall(function()
-                        local RenderImage = require("ui/renderimage")
-                        return RenderImage:renderImageFile(b.cover_path, false, cw - 4 * d, ch - 4 * d)
-                    end)
-                    if okI and bbi then
-                        bb:blitFrom(bbi, cx + 2 * d + math.floor((cw - 4 * d - bbi:getWidth()) / 2),
-                            y + 2 * d + math.floor((ch - 4 * d - bbi:getHeight()) / 2), 0, 0, bbi:getWidth(), bbi:getHeight())
-                        bbi:free()
-                    end
-                else
-                    Page.wrap(bb, b.title or "", require("bos_look").mono(9), cx + S(6), y + S(8), cw - S(12), 5, S(14))
-                end
-            else
-                Cover.paint(bb, b.filepath, cx, y, cw, ch, { shadow = S(3), title = b.title })
-            end
-            -- a recommendation that's on the device already
-            if b.owned then pcall(function() require("bos_online").paintBadge(bb, cx, y, cw, ch) end) end
-            if b.badge then
-                local bw = Look.textWidth(b.badge, 9) + S(10)
-                Look.box(bb, cx + cw - bw + S(6), y - S(6), bw, S(18), { fill = BLACK })
-                Look.label(bb, b.badge, cx + cw - bw + S(6), y - S(6), bw, S(18), 9, { align = "center", color = WHITE })
-            end
-        end
-        rects[i] = Geom:new{ x = cx, y = y, w = cw + S(3), h = ch + S(3) }
-        cx = cx + cw + gap
-    end
-    local sy = y + ch + S(8)
-    if bb and not opts.no_shelf then
-        Look.stripes(bb, x, sy, w, S(8))
-        bb:paintRect(x, sy + S(8), w, math.max(2, S(3)), BLACK)
-    end
-    return rects, ch + S(8) + (opts.no_shelf and 0 or S(12))
 end
 
 --- Tabs as words (the book cards' About · Reviews · Quotes, the reader's

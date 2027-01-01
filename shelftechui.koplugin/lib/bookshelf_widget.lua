@@ -93,15 +93,6 @@ local ROWS_MIN = 1
 -- soft/placeholder covers to correct-size decodes. Long enough to coalesce a
 -- burst of taps/pinches, short enough to feel immediate once you stop.
 local COVER_SETTLE_DELAY = 0.3
--- Landscape/widescreen: a fixed column count makes covers too tall, so there
--- the cover-size setting instead drives cover HEIGHT as a fraction of screen
--- height; columns fall out of that (shorter cover -> narrower -> more fit).
--- Keeps small/medium/large distinct when wide. Portrait still uses COVER_SIZE_COLS.
-local SHELF_HEIGHT_FRAC = {
-    small  = 0.25,
-    medium = 0.35,
-    large  = 0.45,
-}
 -- Count rows at ~natural cover height. Squashing covers vertically to cram an
 -- extra row also shrinks them horizontally (2:3 preserved), leaving empty
 -- space left/right of the shelf -- worse than a slightly bigger hero. So we
@@ -5827,8 +5818,8 @@ function BookshelfWidget:_navForward()
     self._fwd_keep = nil
 end
 
--- The dock's parts: its news cell (none when the start menu is off), and
--- what's left for the tabs.
+-- The dock's parts: its news cell (none when the start menu is off), the
+-- Settings cog at the other end (always), and what's left for the tabs.
 function BookshelfWidget:_dockNewsW()
     if self:_startMenuPosition() == "off" then return 0 end
     return _dockH() - Screen:scaleBySize(4)
@@ -5836,11 +5827,11 @@ end
 function BookshelfWidget:_dockChipsW(content_w)
     local cell = _dockH() - Screen:scaleBySize(4)
     local sep = Screen:scaleBySize(DOCK_SEP)
-    if self._divider_nav then   -- (in a folder: back and forward)
-        return content_w - 2 * Screen:scaleBySize(2) - 2 * (cell + sep)
+    if self._divider_nav then   -- (in a folder: back and forward, and the cog)
+        return content_w - 2 * Screen:scaleBySize(2) - 3 * (cell + sep)
     end
     local news = self:_dockNewsW()
-    return content_w - 2 * Screen:scaleBySize(2) - (news > 0 and news + sep or 0)
+    return content_w - 2 * Screen:scaleBySize(2) - (news > 0 and news + sep or 0) - (cell + sep)
 end
 
 -- _dockTabMenu(key) -- a hold on a tab in the dock: add a tab after it, put
@@ -6011,7 +6002,18 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
         function box:onTapKey() if enabled then fn() end return true end
         return box
     end
-    local back_key, fwd_key
+    local back_key, fwd_key, cog
+    do
+        -- (Settings: the newspaper's size, at the other end; in a folder too)
+        local cw, chh = _dockH() - px(4), dock_h - 2 * px(2)
+        local UI = require("bos_ui")
+        local g = TextWidget:new{ text = UI.GLYPH.cog, face = UI.symbolFace(UI.ptForPx(chh * 0.5)), fgcolor = ink }
+        cog = InputContainer:new{ dimen = Geom:new{ w = cw, h = chh },
+            CenterContainer:new{ dimen = Geom:new{ w = cw, h = chh }, g } }
+        cog.ges_events = { TapCog = { GestureRange:new{ ges = "tap", range = function() return cog.dimen end } } }
+        function cog:onTapCog() require("bos_settings").open() return true end
+        self._cog_dimen = cog.dimen
+    end
     if in_folder then
         back_key = key(-1, true, function() self:_navBack() end)
         fwd_key = key(1, self._fwd_trail and #self._fwd_trail > 0, function() self:_navForward() end)
@@ -6050,14 +6052,17 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
         bb:paintRect(x + px(3), y, sep_w - 2 * px(3), hh, ink)
     end
     local chips = self._chip_bar
-    -- (in order, a line between each two: the news key, the tabs, the news
-    -- key when it's set to the right)
+    -- (in order, a line between each two: the news key, the tabs, the cog;
+    -- the news key set to the right swaps ends with the cog)
     local seq = {}
+    local cog_left = menu_pos == "right" and not in_folder
     if back_key then seq[#seq + 1] = back_key end
     if news and menu_pos ~= "right" then seq[#seq + 1] = news end
+    if cog_left then seq[#seq + 1] = cog end
     if chips then seq[#seq + 1] = chips end
     if fwd_key then seq[#seq + 1] = fwd_key end
     if news and menu_pos == "right" then seq[#seq + 1] = news end
+    if not cog_left then seq[#seq + 1] = cog end
     for i, w in ipairs(seq) do
         if i > 1 then parts[#parts + 1] = Sep:new{} end
         parts[#parts + 1] = w
@@ -6076,6 +6081,7 @@ function BookshelfWidget:_buildFooterRow(content_w, total_pages, footer_h)
     local bw_ref = self
     self._dock_chips_x0 = px(2) + (back_key and (_dockH() - px(4) + px(DOCK_SEP))
         or ((news and menu_pos ~= "right") and (self:_dockNewsW() + px(DOCK_SEP)) or 0))
+        + (cog_left and (_dockH() - px(4) + px(DOCK_SEP)) or 0)
     function frame:paintTo(bb, x, y)
         local sz = self:getSize()
         bw_ref._dock_rect = Geom:new{ x = x, y = y, w = sz.w, h = sz.h }
@@ -9726,8 +9732,6 @@ function BookshelfWidget:_isShelfSwipe(ges)
     return local_y >= (d.PAD + d.hero_h)
 end
 
-local TALL_RATIO = 0.65   -- width/height below which the screen is "phone-tall"
-
 -- paintTo override: if screen dimensions changed since the last _rebuild()
 -- (e.g. the user rotated while the widget was already open), rebuild before
 -- painting so the widget tree matches the new coordinate space. Without this,
@@ -12364,24 +12368,6 @@ function BookshelfWidget:_settleCoversNow()
     UIManager:setDirty(self, "ui")
 end
 
--- Pinch / spread in LIST mode: the row density knob, which is list_font_scale.
---
--- Same gesture, same direction, the mode's own answer to "make these bigger":
--- covers have a column count, a table has a text size, and both move row height
--- with them. Rewriting bookshelf_columns from list mode would silently change
--- the grid the user comes back to, which is why this used to be a swallowed
--- no-op.
---
--- `delta` keeps _nudgeColumns's convention (-1 = spread = zoom in), so the sign
--- flips here: zooming in means MORE scale, where it meant FEWER columns.
---
--- Step of 10 to match the nudge dialog's coarse button. The fine +/-1 is for
--- someone dialling in a value they can see; a pinch is a gesture, and a step
--- too small to notice reads as the gesture not working.
-local LIST_SCALE_STEP = 10
-local LIST_SCALE_MIN  = 50
-local LIST_SCALE_MAX  = 300
-
 -- PINCH CHANGES THE ROW COUNT, and nothing else.
 --
 -- It used to snap the FONT SCALE to whatever produced one more or one fewer
@@ -12966,7 +12952,6 @@ function BookshelfWidget:_opdsFeedRef(tab)
     if not feed_url then return nil end
     return tab.source.id, feed_url
 end
-
 
 -- _opdsPrefsTab() -> the real CHIP behind the current view, or nil.
 --

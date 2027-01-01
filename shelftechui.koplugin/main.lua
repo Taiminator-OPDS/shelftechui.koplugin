@@ -71,7 +71,7 @@ do
     else logger.warn("ShelfTechUI: Glimpse did not load:", res) end
 end
 
--- Bookdrop, bundled (the book store, with its manga reader): its plugin
+-- Bookdrop, bundled (the book store): its plugin
 -- class, from bookdrop/ (its modules are required by name from there)
 local Bookdrop
 do
@@ -297,7 +297,9 @@ function BookshelfOS:init()
     pcall(function() require("bos_multisource").register() end)
     UIManager:nextTick(function() pcall(function()
         require("bos_recs").seed()
+        require("bos_news").offKOReaderNews()
         require("bos_news").moveOut()
+        require("bos_news").dropShort()
         require("bos_news").seed()
         require("bos_online").syncShelves()
         require("bos_online").dailyShelf()

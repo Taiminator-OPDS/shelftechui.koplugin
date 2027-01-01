@@ -963,6 +963,108 @@ function M.openList(items, anchor, on_close)
     return menu
 end
 
+--- A small menu as a card with a slim black ribbon (Look.ribbon), the guide
+--- card's look: spec.title (the ribbon), spec.rows = { { heading = text } |
+--- { text, kind = "radio" | "check" | "link" (›: another card) | "action",
+--- on = bool or fn, callback, stay } }, spec.anchor (where it was asked for: the card goes above it
+--- when it's in the lower half, else below). A radio row or a link closes
+--- (or an action) closes the card, then runs; a check row runs and stays, redrawn. A tap outside
+--- closes it. Rows 48dp, as Material asks. Returns the card.
+function M.ribbonMenu(spec)
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    local pad, rowh, headh = S(22), S(48), S(34)
+    local tsize = 12
+    local widest = Look.textWidth(spec.title:upper(), 9, true) + S(44)
+    for _i, r in ipairs(spec.rows) do
+        if r.text then widest = math.max(widest, Look.textWidth(r.text, tsize) + S(36) + S(28)) end
+        if r.heading then widest = math.max(widest, Look.textWidth(r.heading:upper(), 9, true)) end
+    end
+    local cw = math.min(W - 2 * S(16), math.max(S(300), widest + 2 * pad))
+    local ch = S(16) + S(30) + S(10)
+    for _i, r in ipairs(spec.rows) do ch = ch + (r.heading and headh or rowh) end
+    ch = math.min(ch + S(12), H - 2 * S(16))
+    local a = spec.anchor
+    local cx = math.max(S(16), math.min(W - cw - S(16) - Look.SHADOW, (a and a.x or W / 2) - S(40)))
+    local cy
+    if not a then cy = math.floor((H - ch) / 2)
+    elseif a.y > H / 2 then cy = math.max(S(16), a.y - S(20) - ch)
+    else cy = math.min(H - ch - S(16), a.y + (a.h or 0) + S(20)) end
+    local Card = InputContainer:extend{ name = "stui_ribbon_menu", covers_fullscreen = false }
+    function Card:init()
+        self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
+        self.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = self.dimen } } }
+        if Device:hasKeys() then self.key_events = { Close = { { "Back" } } } end
+    end
+    function Card:region() return Geom:new{ x = cx - S(12), y = cy - S(4), w = cw + S(12) + Look.SHADOW + S(4), h = ch + Look.SHADOW + S(8) } end
+    function Card:paintTo(bb)
+        self.hits = {}
+        local sh = Look.SHADOW
+        bb:paintRect(cx + sh, cy + sh, cw, ch, Look.INK)
+        bb:paintRect(cx, cy, cw, ch, WHITE)
+        bb:paintBorder(cx, cy, cw, ch, math.max(2, S(2)), Look.INK)
+        local y = cy + S(16)
+        y = y + Look.ribbon(bb, cx, y, spec.title) + S(10)
+        for _i, r in ipairs(spec.rows) do
+            if y + (r.heading and headh or rowh) > cy + ch then break end
+            if r.heading then
+                Look.label(bb, r.heading:upper(), cx + pad, y + S(8), cw - 2 * pad, headh - S(8), 9,
+                    { color = Look.GRAY, keep_case = true, bold = true })
+                y = y + headh
+            else
+                local on = r.on
+                if type(on) == "function" then on = on() end
+                local ix, iy, isz = cx + pad, y + math.floor((rowh - S(20)) / 2), S(20)
+                if r.kind == "radio" then
+                    bb:paintCircle(ix + isz / 2, iy + isz / 2, isz / 2, Look.INK, math.max(2, S(2)))
+                    if on then bb:paintCircle(ix + isz / 2, iy + isz / 2, isz / 2 - S(5), Look.INK) end
+                elseif r.kind == "check" then
+                    if on then
+                        bb:paintRoundedRect(ix, iy, isz, isz, Look.INK, S(4))
+                        Look.label(bb, "\u{2713}", ix, iy, isz, isz, 11, { color = WHITE, align = "center", keep_case = true, bold = true })
+                    else
+                        -- (a rounded square's outline, in every theme)
+                        local lw = math.max(2, S(2))
+                        bb:paintRoundedRect(ix, iy, isz, isz, Look.INK, S(4))
+                        bb:paintRoundedRect(ix + lw, iy + lw, isz - 2 * lw, isz - 2 * lw, WHITE, math.max(1, S(4) - lw))
+                    end
+                end
+                local tx = (r.kind == "link" or r.kind == "action") and ix or ix + isz + S(16)
+                Look.label(bb, r.text, tx, y, cx + cw - pad - tx - (r.kind == "link" and S(24) or 0), rowh, tsize, { keep_case = true, bold = false })
+                if r.kind == "link" then Look.label(bb, "\u{203A}", cx + cw - pad - S(20), y, S(20), rowh, 16, { keep_case = true, align = "center" }) end
+                table.insert(self.hits, { rect = Geom:new{ x = cx, y = y, w = cw, h = rowh }, row = r })
+                y = y + rowh
+            end
+        end
+    end
+    function Card:onTap(_, ges)
+        local p = ges.pos
+        if not (p.x >= cx and p.x < cx + cw and p.y >= cy and p.y < cy + ch) then UIManager:close(self) return true end
+        for _i, h in ipairs(self.hits or {}) do
+            local r = h.rect
+            if p.x >= r.x and p.x < r.x + r.w and p.y >= r.y and p.y < r.y + r.h then
+                if h.row.kind == "check" or h.row.stay then
+                    pcall(h.row.callback)
+                    UIManager:setDirty(self, "ui", self:region())
+                else
+                    UIManager:close(self)
+                    UIManager:nextTick(function() pcall(h.row.callback) end)
+                end
+                return true
+            end
+        end
+        return true
+    end
+    function Card:onClose() UIManager:close(self) return true end
+    function Card:onShow() UIManager:setDirty(self, "ui", self:region()) return true end
+    function Card:onCloseWidget()
+        UIManager:setDirty(nil, "ui", self:region())
+        if spec.on_close then UIManager:nextTick(spec.on_close) end
+    end
+    local it = Card:new{}
+    UIManager:show(it)
+    return it
+end
+
 --- A touch answered at once, as a phone does: what was tapped flips to
 --- black for a moment (a fast refresh of just that spot), then `fn` runs on
 --- the next tick and `restore` (if given) redraws the spot. Big areas (a

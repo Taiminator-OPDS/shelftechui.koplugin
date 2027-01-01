@@ -601,6 +601,24 @@ end
 --- Round a widget's corners to the theme's (a strip whose cells fill to its
 --- edge, which a FrameContainer's radius can't cut): what was under each
 --- corner comes back outside the arc, then the outline is drawn rounded.
+--- A card's slim black ribbon: from left of the card's edge (x) in, its end
+--- notched, folding under where it passes the edge; the text in white
+--- capitals. Returns its height.
+function L.ribbon(bb, x, y, text)
+    local WHITE = Blitbuffer.COLOR_WHITE
+    local rh, nd, over = S(30), S(8), S(10)
+    text = text:upper()
+    local rw = L.textWidth(text, 9, true) + S(44)
+    bb:paintRect(x - over, y, rw, rh, L.INK)
+    for yy = 0, rh - 1 do
+        local cut = nd - math.floor(math.abs(yy - (rh - 1) / 2) * 2 * nd / rh)
+        if cut > 0 then bb:paintRect(x - over + rw - cut, y + yy, cut, 1, WHITE) end
+    end
+    for k = 0, over - 1 do bb:paintRect(x - k - 1, y + rh + k, k + 1, 1, L.INK) end
+    L.label(bb, text, x + S(22), y, rw - S(44), rh, 9, { color = WHITE, keep_case = true, bold = true })
+    return rh
+end
+
 function L.rounded(widget, line, color, radius)
     local r = radius or L.RADIUS
     if r <= 0 then return widget end

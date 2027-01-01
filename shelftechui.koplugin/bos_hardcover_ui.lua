@@ -14,7 +14,6 @@ its numbers are Insights', the readers you follow are a key on home's bar.
   M.openBook(book, file) a book, in the book window
   M.openForFile(book)    the window of a book of yours on Hardcover: the one
                          it's linked to, else found and linked
-  M.rateDialog(title, cur, done)   five stars, by halves
   M.settings()           Hardcover's settings
 --]]
 
@@ -36,7 +35,6 @@ local S = Look.S
 local BLACK = Blitbuffer.COLOR_BLACK
 
 local M = {}
-
 
 local STATUS_NAME = { [1] = _("Want to read"), [2] = _("Reading"), [3] = _("Read"), [4] = _("Paused"), [5] = _("Did not finish") }
 
@@ -565,50 +563,6 @@ function M.sync(done)
 end
 
 -- ---------------------------------------------------------------- five stars
-
---- Your rating, by halves: [−] ★★★★☆ 4 [+], No rating, Save.
-function M.rateDialog(title, current, done)
-    local ButtonDialog = require("ui/widget/buttondialog")
-    local value = current or 0
-    local dlg
-    local function show()
-        if dlg then UIManager:close(dlg) end
-        -- (five places, spaced: in the theme's fonts the stars come from a
-        -- fallback font, wider than a letter, and touching ones overlapped)
-        local stars = _("No rating")
-        if value > 0 then
-            local cells = {}
-            for i = 1, 5 do
-                cells[i] = value >= i and "\u{2605}" or (value >= i - 0.5 and "\u{00BD}" or "\u{2606}")
-            end
-            stars = table.concat(cells, "  ") .. "   " .. (string.format("%.1f", value):gsub("%.0$", ""))
-        end
-        dlg = ButtonDialog:new{
-            title = title,
-            title_align = "center",
-            buttons = {
-                {
-                    { text = "\u{2212}", enabled = value > 0, callback = function() value = math.max(0, value - 0.5) show() end },
-                    { text = stars, enabled = false },
-                    { text = "+", enabled = value < 5, callback = function() value = math.min(5, value + 0.5) show() end },
-                },
-                {
-                    { text = "1", callback = function() value = 1 show() end },
-                    { text = "2", callback = function() value = 2 show() end },
-                    { text = "3", callback = function() value = 3 show() end },
-                    { text = "4", callback = function() value = 4 show() end },
-                    { text = "5", callback = function() value = 5 show() end },
-                },
-                {
-                    { text = _("Cancel"), callback = function() UIManager:close(dlg) end },
-                    { text = _("Save"), is_enter_default = true, callback = function() UIManager:close(dlg) done(value) end },
-                },
-            },
-        }
-        UIManager:show(dlg)
-    end
-    show()
-end
 
 -- ---------------------------------------------------------------- a book
 

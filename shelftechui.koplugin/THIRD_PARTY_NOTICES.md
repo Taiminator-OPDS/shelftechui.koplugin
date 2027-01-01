@@ -46,7 +46,7 @@ Trademarks
 
 Glimpse (glimpse/) is Glimpse by Erik Fanki, a viewer for the maps, family trees and other reference images in a book, restyled in the retro look and with its self-updater removed (it would replace the bundled copy). Glimpse is licensed under the GNU Affero General Public License v3, the same license as ShelfTechUI (see LICENSE).
 
-Bookdrop (bookdrop/) is the Bookdrop store plugin, distributed under the GNU Affero General Public License v3 (see bookdrop/NOTICE and bookdrop/LICENSE-AGPL-3.0). It contains a Z-Library client ported from zlibrary.koplugin (https://github.com/ZlibraryKO/zlibrary.koplugin, AGPL-3.0) and bundles the RakuYomi manga plugin (https://github.com/tachibana-shin/rakuyomi, AGPL-3.0) under bookdrop/manga/. RakuYomi's server binary is not shipped: Bookdrop downloads the build for your device the first time the manga reader is opened. ShelfTechUI's changes: its style module follows ShelfTechUI's theme, and 30 of RakuYomi's translations are left out (the 15 kept are languages ShelfTechUI ships).
+Bookdrop (bookdrop/) is the Bookdrop store plugin, distributed under the GNU Affero General Public License v3 (see bookdrop/NOTICE and bookdrop/LICENSE-AGPL-3.0). It contains a Z-Library client ported from zlibrary.koplugin (https://github.com/ZlibraryKO/zlibrary.koplugin, AGPL-3.0).
 
 Transfer (bos_transfer.lua, transfer/) takes over from the FilebrowserPlus plugin by Neeraj Patel, itself derived from KOReader's filebrowser.koplugin (GNU AGPL v3). It runs the File Browser web server (https://filebrowser.org), Copyright the File Browser Contributors, licensed under the Apache License 2.0; the binary in transfer/ is unmodified (see transfer/NOTICE).
 

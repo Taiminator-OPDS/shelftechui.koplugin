@@ -1,9 +1,6 @@
 --[[
 Daily things for home (Aleph ideas B7, B8, B9):
 
-  showQuote(q)     the highlight of the day (Bookshelf's quote module), whole,
-                   in a sheet: the passage, your note, the book, and OPEN IN
-                   BOOK · NEW QUOTE
   wordOfDay()      a word you looked up (KOReader's Vocabulary builder), a new
                    one each day: { word, context, book }
   showWord(w)      the word in a sheet, with its sentence and LOOK UP
@@ -34,7 +31,13 @@ local M = {}
 -- ---------------------------------------------------------------- a sheet
 
 --- A retro sheet over the lower part of the screen. spec: caption, title,
---- body (italic serif), note, sub, buttons = { { text, callback, dark } }
+--- body (italic serif), note, sub, buttons = { { text, callback, dark, stay } }
+--- (stay: the sheet stays open), dim (what's behind it grayed, so the sheet
+--- stands alone), on_close (run once it's gone, after a button's callback),
+--- progress = fn() -> fraction (0..1, or nil: not known), text: a bar under
+--- the title, redrawn every half second (not known: a block sweeping
+--- across), modal (a tap outside does nothing; × runs close instead, when
+--- given). Returns the sheet.
 local function sheet(spec)
     local Sheet = InputContainer:extend{ name = "stui_daily_sheet" }
     local W, H = Screen:getWidth(), Screen:getHeight()
@@ -50,6 +53,7 @@ local function sheet(spec)
         if spec.body then h = h + Page.wrap(nil, spec.body, Page.serif(15, false, true), 0, 0, iw, 14, S(24)) + S(10) end
         if spec.note then h = h + Page.wrap(nil, spec.note, Page.serif(14), 0, 0, iw - S(70), 5, S(22)) + S(26) end
         if spec.sub then h = h + S(24) end
+        if spec.progress then h = h + S(22) + S(32) end
         h = h + S(16) + S(40) + S(16)
         self.h = math.min(h, H - S(60))
         self.rect = Geom:new{ x = S(14), y = H - self.h - S(14) - Look.SHADOW, w = w, h = self.h }
@@ -57,6 +61,10 @@ local function sheet(spec)
     function Sheet:paintTo(bb)
         local r = self.rect
         self.hits = {}
+        -- (once, when the whole screen is drawn: a bar's redraw grays nothing
+        -- again, or the screen would go black)
+        if spec.dim and not self.ticking then bb:darkenRect(0, 0, W, H, 0.45) end
+        self.ticking = nil
         Look.box(bb, r.x, r.y, r.w, r.h, { shadow = Look.SHADOW })
         local strip = S(30)
         Look.stripes(bb, r.x + Look.LINE, r.y + Look.LINE + S(3), r.w - 2 * Look.LINE, strip - S(6))
@@ -85,67 +93,91 @@ local function sheet(spec)
             Page.wrap(bb, spec.note, Page.serif(14), x + S(64), y + S(6), iw - S(70), 3, S(22))
             y = y + nh + S(10)
         end
-        if spec.sub then Look.label(bb, spec.sub, x, y, iw, S(20), 10, { color = Look.GRAY }) end
+        if spec.sub then Look.label(bb, spec.sub, x, y, iw, S(20), 10, { color = Look.GRAY }) y = y + S(24) end
+        if spec.progress then
+            -- (an outlined track; known: filled that far; not known: a block
+            -- sweeping across, a step each redraw)
+            local frac, text = spec.progress()
+            local bh = S(22)
+            self.bar_rect = Geom:new{ x = x - S(2), y = y + S(4) - S(2), w = iw + S(4), h = bh + S(32) }
+            bb:paintRect(x, y + S(4), iw, bh, WHITE)
+            Look.box(bb, x, y + S(4), iw, bh)
+            -- (the fill inset evenly, its corners the track's)
+            local pad = Look.LINE + S(3)
+            local inner, ih = iw - 2 * pad, bh - 2 * pad
+            local fx, fy = x + pad, y + S(4) + pad
+            if frac then
+                local fw = math.floor(inner * math.max(0, math.min(1, frac)))
+                if fw >= ih then Look.box(bb, fx, fy, fw, ih, { border = 0, fill = BLACK }) end
+            else
+                self.sweep = ((self.sweep or -1) + 1) % 5
+                local seg = math.floor(inner / 4)
+                Look.box(bb, fx + math.floor((inner - seg) * self.sweep / 4), fy, seg, ih, { border = 0, fill = BLACK })
+            end
+            if text then Look.label(bb, text, x, y + bh + S(8), iw, S(20), 10, { keep_case = true }) end
+        end
         local bx = x
         for _i, b in ipairs(spec.buttons or {}) do
             local bw = Look.textWidth(require("bos_look").case(b.text), 11) + S(24)
             local rr = Look.button(bb, bx, foot, bw, S(40), b.text, { on = b.dark, size = 11 })
-            table.insert(self.hits, { rect = rr, fn = b.callback })
+            table.insert(self.hits, { rect = rr, fn = b.callback, stay = b.stay })
             bx = bx + bw + S(14)
         end
     end
     function Sheet:onSheetTap(_, ges)
-        if Page.inside(ges.pos, self.close_rect) or not Page.inside(ges.pos, self.rect) then
+        if Page.inside(ges.pos, self.close_rect) and spec.close then spec.close() return true end
+        if Page.inside(ges.pos, self.close_rect) or (not spec.modal and not Page.inside(ges.pos, self.rect)) then
             UIManager:close(self)
             return true
         end
         for _i, h in ipairs(self.hits or {}) do
             if Page.inside(ges.pos, h.rect) then
+                if h.stay then pcall(h.fn) return true end
+                self.action = h.fn
                 UIManager:close(self)
-                UIManager:nextTick(function()
-                    local ok, err = pcall(h.fn)
-                    if not ok then logger.warn("ShelfTechUI: sheet action failed:", err) end
-                end)
                 return true
             end
         end
         return true
     end
-    function Sheet:onClose() UIManager:close(self) return true end
-    function Sheet:region() return Geom:new{ x = 0, y = self.rect.y - S(4), w = W, h = H - self.rect.y + S(4) } end
-    function Sheet:onShow() UIManager:setDirty(self, "ui", self:region()) return true end
-    function Sheet:onCloseWidget() UIManager:setDirty(nil, "ui", self:region()) end
-    UIManager:show(Sheet:new{})
+    function Sheet:onClose()
+        if spec.close then spec.close() else UIManager:close(self) end
+        return true
+    end
+    function Sheet:region()
+        if spec.dim then return Geom:new{ x = 0, y = 0, w = W, h = H } end
+        return Geom:new{ x = 0, y = self.rect.y - S(4), w = W, h = H - self.rect.y + S(4) }
+    end
+    function Sheet:onShow()
+        UIManager:setDirty(self, "ui", self:region())
+        if spec.progress then
+            self.tick = function()
+                if self.bar_rect then self.ticking = true UIManager:setDirty(self, "ui", self.bar_rect) end
+                UIManager:scheduleIn(0.5, self.tick)
+            end
+            UIManager:scheduleIn(0.5, self.tick)
+        end
+        return true
+    end
+    function Sheet:onCloseWidget()
+        if self.tick then UIManager:unschedule(self.tick) end
+        UIManager:setDirty(nil, "ui", self:region())
+        local fn = self.action
+        UIManager:nextTick(function()
+            if fn then
+                local ok, err = pcall(fn)
+                if not ok then logger.warn("ShelfTechUI: sheet action failed:", err) end
+            end
+            if spec.on_close then pcall(spec.on_close) end
+        end)
+    end
+    local it = Sheet:new{}
+    UIManager:show(it)
+    return it
 end
 M.sheet = sheet
 
 -- ---------------------------------------------------------------- B7: the highlight of the day
-
-function M.showQuote(q, ctx)
-    local parts = {}
-    if q.title and q.title ~= "" then table.insert(parts, q.title) end
-    if q.author and q.author ~= "" then table.insert(parts, q.author) end
-    local buttons = {}
-    if q.filepath then
-        table.insert(buttons, { text = _("Open in book"), dark = true, callback = function()
-            local function goto(ui)
-                pcall(function()
-                    ui.link:addCurrentLocationToStack()
-                    ui.bookmark:gotoBookmark(q.page, q.pos0)
-                end)
-            end
-            local bw = ctx and ctx.bw
-            if bw and bw._openBook then bw:_openBook({ filepath = q.filepath }, goto)
-            else require("apps/reader/readerui"):showReader(q.filepath, nil, nil, nil, goto) end
-        end })
-    end
-    table.insert(buttons, { text = _("New quote"), callback = function()
-        pcall(function() require("lib/bookshelf_quotes").reroll() end)
-        pcall(function() require("bos_home").refresh() end)
-    end })
-    sheet{ caption = _("Highlight of the day"), title = table.concat(parts, " · "), body = q.text, note = q.note,
-        buttons = buttons }
-end
 
 --- The quote on the sleep screen: KOReader's own screen, with a card added
 --- to it as it goes up (under a cover or a picture; on white, alone, when
@@ -291,7 +323,6 @@ function M.quoteItems()
 end
 
 -- ---------------------------------------------------------------- B8: a word of the day
-
 
 function M.showWord(w)
     if not w then return end

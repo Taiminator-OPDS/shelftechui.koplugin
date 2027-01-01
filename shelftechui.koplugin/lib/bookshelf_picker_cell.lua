@@ -24,9 +24,7 @@ local Geom            = require("ui/geometry")
 local TextWidget      = require("lib/bookshelf_colour_text")
 local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
-local Device          = require("device")
 local Space           = require("lib/bookshelf_space")
-local Screen          = Device.screen
 
 local _ = require("lib/bookshelf_i18n").gettext
 

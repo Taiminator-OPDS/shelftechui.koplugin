@@ -75,7 +75,7 @@ local UI = require("bos_ui")
 
 local Screen = Device.screen
 local S = Look.S
-local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
+local WHITE = Blitbuffer.COLOR_WHITE
 
 local M = {}
 
@@ -1558,12 +1558,13 @@ function Store:download(v, acq)
         bd.on_downloaded = nil
         if self.closed then return false end
         self:bookChanged(v)
-        local ConfirmBox = require("ui/widget/confirmbox")
-        UIManager:show(ConfirmBox:new{
-            text = T(_("%1 is on your device.\n\nRead it now?"), book.title),
-            ok_text = _("Read now"), cancel_text = _("Later"),
-            ok_callback = function() self:read(path) end,
-        })
+        -- (the download's own sheet, over the store)
+        require("bos_daily").sheet{ caption = _("Downloaded"), title = book.title, dim = true,
+            sub = _("On your device. Read it now?"),
+            buttons = {
+                { text = _("Read now"), dark = true, callback = function() self:read(path) end },
+                { text = _("Later"), callback = function() end },
+            } }
         return true
     end
     bd:downloadBook(book, acq)
@@ -1665,7 +1666,7 @@ function Store:paintTo(bb, x, y)
     end
 end
 
---- The nav row ([⌂] ‹  Store › Results … [☰]: the store's settings, Manga…)
+--- The nav row ([⌂] ‹  Store › Results … [☰]: the store's settings…)
 --- and the search field under it.
 function Store:paintBar(bb)
     local Page = require("bos_page")
@@ -1725,10 +1726,6 @@ end
 function Store:settings()
     self:hideKeyboard()
     local items = {}
-    local bd = bookdrop()
-    if bd and bd.openManga then
-        table.insert(items, { text = _("Manga"), callback = function() bd:openManga() end })
-    end
     -- the store's settings -- libraries (add, remove, order), formats,
     -- language, recommendations -- are Settings' (Discover → Store); then
     -- home and Hardcover (UI.appMenu: the same menu in each)

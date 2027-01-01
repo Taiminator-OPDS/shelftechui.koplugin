@@ -23,7 +23,6 @@ local Widget = require("ui/widget/widget")
 
 local UI = require("bos_ui")
 local S = UI.S
-local Screen = Device.screen
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
 local GRAY = Blitbuffer.COLOR_GRAY_9
 local HAIR = Blitbuffer.COLOR_LIGHT_GRAY

@@ -17,7 +17,6 @@ local TextWidget      = require("lib/bookshelf_colour_text")
 local Widget          = require("ui/widget/widget")
 local GestureRange    = require("ui/gesturerange")
 local Geom            = require("ui/geometry")
-local Screen          = require("device").screen
 local Size            = require("ui/size")
 local BFont           = require("lib/bookshelf_fonts")
 local SpineWidget     = require("lib/bookshelf_spine_widget")

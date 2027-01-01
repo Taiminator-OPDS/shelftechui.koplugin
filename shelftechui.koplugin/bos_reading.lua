@@ -150,8 +150,6 @@ end
 
 -- ---------------------------------------------------------------- also reading
 
-local also = { key = nil, list = {} }
-
 local function titleOf(file, ds)
     local props = ds and ds:readSetting("doc_props")
     local t = props and (props.display_title or props.title)

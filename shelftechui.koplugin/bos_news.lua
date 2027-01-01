@@ -1,38 +1,53 @@
 --[[
-News: any RSS or Atom feed, read as books (presets: commentary on the
-Supreme Court of Canada). The start
-menu's news page shows them (lib/bookshelf_start_menu).
+News: any RSS or Atom feed, read as books (presets: TheCourt.ca, on the
+Supreme Court of Canada, and Slaw, the legal magazine). The start menu's
+news page shows them (lib/bookshelf_start_menu).
 
 Sources (Store "news_sources", a list): { id, name, short, kind, url, on }
   kind "rss"       any RSS or Atom feed: an item opens as a book of its page
                    (its <article> only: M.articleOf), else
-                   of the feed's own text. Presets can say more:
-                   only = text a title must have; feedtext = the book from
-                   the feed's full text (content:encoded), no page fetched.
+                   of the feed's own text. A preset can say feedtext: the
+                   book from the feed's full text (content:encoded) first,
+                   the page only when it has none.
   The presets (M.PRESETS) can be switched off but not removed; feeds you add
   can be removed.
-State (koreader/settings/stui_news.lua): per source its items (newest first,
-  60 at most), when it was last checked and what went wrong (a site that
-  asks for a browser check says so: "challenge").
-Books go to <home>/News/<source>/ and are opened with KOReader's reader.
+State (koreader/settings/stui_news.lua): per source its items (as its feed
+  lists them, and the pinned ones), when it was last checked and what went
+  wrong (a site that asks for a browser check says so: "challenge").
+Books go to KOReader's own folder (stui_news/<source>/), out of the library.
 
   M.sources()             the sources, presets first
   M.items(id)             items of one source, or of every source on (nil);
-                          finished ones last, each with .state ("done",
-                          "reading": from its book's progress)
+                          pinned ones first, read ones (M.isRead) last, each
+                          with .state ("done", "reading": from its book's
+                          progress)
   M.unread()              how many items haven't been opened
-  M.refresh(done, force)  checks the feeds in the background (not more than
-                          every 30 minutes unless forced); done(changed)
-  M.open(item, done)      makes the book if need be, then opens it
+  M.refresh(done, force, ids)  each feed replaced by what it lists now: the
+                          items it no longer lists go unless pinned (the
+                          feed only: downloaded books stay, auto-delete's). Forced: the feeds in ids (or all on),
+                          now; else only the feeds set to refresh by
+                          themselves (M.auto), when "news_every" says;
+                          done(changed)
+  M.auto(id), M.setAuto(id, on)  a feed refreshed by itself, or only by hand
+  M.open(item, done)      makes the book if need be, then opens it:
+                          done(true) just before it opens, done(false) when
+                          it doesn't (a Headline only item: once its sheet
+                          closes); an
+                          item whose site gives no whole article (a teaser,
+                          a video's caption, "read more") gets no book: it
+                          stays in the feed as Headline only (.headline)
   M.addFeed(url, name), M.remove(id), M.toggle(id)
+  M.itemOf(file)          the item a news book was made for
+  M.offKOReaderNews()     KOReader's own News downloader kept off
   M.pin(item, on)         a pinned item is never deleted
   M.hide(item)            one item deleted, not to come back (a pinned one
                           stays: only deleting its book in the library takes it)
   M.purge()               deletes every item but the pinned ones (and the
                           books made from them); a deleted item doesn't come
                           back while the feed still lists it ("gone")
-  M.autoPurge()           deletes items older than Store "news_keep_days"
-                          (nil: never), pinned ones kept; run at each check
+  M.autoPurge()           deletes the downloaded books (files in the news
+                          folder) older than Store "news_keep_days" (nil:
+                          never), pinned items' kept; the feed untouched
   M.KEEP_DAYS             the choices for it
   M.status(id)            "checked 5:42 PM", "checking…", or what went wrong
 --]]
@@ -45,22 +60,29 @@ local M = {}
 M.PRESETS = {
     { id = "thecourt", name = _("TheCourt.ca (Osgoode)"), short = "TheCourt", kind = "rss",
       url = "https://www.yorku.ca/osgoode/thecourt/feed/" },
-    { id = "supremeadv", name = _("Supreme Advocacy (Slaw)"), short = "Slaw", kind = "rss",
-      url = "https://www.slaw.ca/category/today/summaries-sunday/feed/", only = "Supreme", feedtext = true },
+    -- (the whole magazine; its feed carries every article's text)
+    { id = "supremeadv", name = _("Slaw"), short = "Slaw", kind = "rss",
+      url = "https://www.slaw.ca/feed/", feedtext = true },
 }
 
 M.UA = "Mozilla/5.0 (Linux; Kindle) KOReader ShelfTechUI"
-local KEEP = 60
--- How often the feeds are looked at when the News page opens (Store
--- "news_every", minutes; 0: every time it opens; -1: only with ⟳).
-M.EVERY = { 0, 30, 60, 180, 360, 1440, -1 }
+-- How often feeds set to refresh by themselves (Store "news_auto") are
+-- looked at when the News page opens (Store "news_every", minutes; 0: every
+-- time it opens). Other feeds: only with ⟳.
+M.EVERY = { 0, 30, 60, 180, 360, 1440 }
 M.KEEP_DAYS = { 1, 3, 7, 14, 30 }
 
 local function Store() return require("bos_settings_store") end
 function M.every()
     local m = Store().get("news_every")
-    if m == nil then m = 30 end
+    if m == nil or m < 0 then m = 30 end
     return m
+end
+function M.auto(id) return (Store().get("news_auto") or {})[id] == true end
+function M.setAuto(id, on)
+    local a = Store().get("news_auto") or {}
+    a[id] = on or nil
+    Store().set("news_auto", next(a) and a or nil)
 end
 
 -- ------------------------------------------------------------------ state
@@ -82,7 +104,7 @@ function M.sources()
     local out = {}
     for _i, p in ipairs(M.PRESETS) do
         out[#out + 1] = { id = p.id, name = p.name, short = p.short, kind = p.kind, url = p.url,
-            only = p.only, feedtext = p.feedtext, preset = true, on = not off[p.id] }
+            feedtext = p.feedtext, preset = true, on = not off[p.id] }
     end
     for _i, c in ipairs(custom) do
         out[#out + 1] = { id = c.id, name = c.name, short = c.short or c.name, kind = "rss", url = c.url,
@@ -117,8 +139,14 @@ local function progress(it)
     return state
 end
 
---- Items, newest first; those finished at the bottom. Each has .state:
---- "done", "reading" or nil.
+--- Read: finished, or opened and not still being read (a Headline only
+--- item looked at, say).
+function M.isRead(it)
+    return it.state == "done" or (it.read == true and it.state ~= "reading")
+end
+
+--- Items: pinned ones at the top, then newest first with those read at the
+--- bottom. Each has .state: "done", "reading" or nil.
 function M.items(id)
     local all = get("items") or {}
     local out = {}
@@ -132,7 +160,8 @@ function M.items(id)
         end
     end
     table.sort(out, function(a, b)
-        local da, db = a.state == "done", b.state == "done"
+        if (a.pinned or false) ~= (b.pinned or false) then return a.pinned == true end
+        local da, db = M.isRead(a), M.isRead(b)
         if da ~= db then return db end
         if (a.date or "") ~= (b.date or "") then return (a.date or "") > (b.date or "") end
         return (a.seen or 0) > (b.seen or 0)
@@ -156,8 +185,19 @@ function M.status(id)
     if e == "challenge" then return _("its site wants a browser check")
     elseif e == "offline" then return _("not connected")
     elseif e then return T(_("couldn't check (%1)"), e) end
-    local t = get("checked")
-    return t and T(_("checked %1"), os.date("%H:%M", t)) or _("not checked yet")
+    local t = id and (get("checked_at") or {})[id] or get("checked")
+    local s = t and T(_("checked %1"), os.date("%H:%M", t)) or _("not checked yet")
+    -- (all feeds: one that couldn't be checked, named)
+    if not id then
+        for _i, src in ipairs(M.sources()) do
+            local w = src.on and errs[src.id]
+            if w then
+                local what = w == "challenge" and _("wants a browser check") or T(_("couldn't check (%1)"), w)
+                return s .. " \u{00B7} " .. (src.short or src.name) .. " " .. what
+            end
+        end
+    end
+    return s
 end
 
 -- ------------------------------------------------------------------ feeds
@@ -173,6 +213,14 @@ local function plain(s)
     s = s:gsub("<br%s*/?>", "\n"):gsub("<[^>]+>", "")
     return (unent(s):gsub("[ \t\r]+", " "):gsub("\n%s*", "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
 end
+-- A whole article: this much text at least, and well past the feed's own
+-- summary (a teaser, a video's caption or a "read more" is a line or two).
+M.FULL = 900
+local function full(html, item)
+    local n = #plain(html or "")
+    return n >= M.FULL and n > 2 * #plain(item and item.text or "")
+end
+
 local function tag(block, name)
     local v = block:match("<" .. name .. "[^>]*>(.-)</" .. name .. ">")
     return v and plain(v) or nil
@@ -257,17 +305,22 @@ end
 
 -- ------------------------------------------------------------------ checking
 
-function M.refresh(done, force)
+function M.refresh(done, force, ids)
     if M._busy then return end
-    if not force then
-        local m = M.every()
-        if m < 0 or (get("checked") or 0) > os.time() - m * 60 then return end
+    local want
+    if ids then want = {} for _i, id in ipairs(ids) do want[id] = true end end
+    local at = get("checked_at") or {}
+    local due = os.time() - M.every() * 60
+    local function pick(s)
+        if not s.on then return false end
+        if force then return not want or want[s.id] end
+        return M.auto(s.id) and (at[s.id] or 0) <= due
     end
     local NetworkMgr = require("ui/network/manager")
     if not NetworkMgr:isOnline() then
         if force then
-            local errs = {}
-            for _i, s in ipairs(M.sources()) do errs[s.id] = "offline" end
+            local errs = get("errors") or {}
+            for _i, s in ipairs(M.sources()) do if pick(s) then errs[s.id] = "offline" end end
             put("errors", errs)
             if done then done(true) end
         end
@@ -275,53 +328,48 @@ function M.refresh(done, force)
     end
     -- (Delete all used to keep what it deleted from coming back: let it)
     if not get("gone2") then put("gone", nil) put("gone2", true) end
+    -- (auto-delete used to keep what it deleted from coming back while the
+    -- feed listed it, unread or not: those let go -- they went many at a
+    -- time; one deleted by hand stays gone)
+    if not get("gone3") then
+        local gone, at = get("gone") or {}, {}
+        for _l, t in pairs(gone) do at[t] = (at[t] or 0) + 1 end
+        for l, t in pairs(gone) do if at[t] >= 3 then gone[l] = nil end end
+        put("gone", gone)
+        put("gone3", true)
+    end
     local todo = {}
-    for _i, s in ipairs(M.sources()) do if s.on then todo[#todo + 1] = { id = s.id, url = s.url, only = s.only } end end
+    for _i, s in ipairs(M.sources()) do if pick(s) then todo[#todo + 1] = { id = s.id, url = s.url } end end
     if #todo == 0 then return end
     M._busy = true
-    require("bos_store").Async.run(function()
-        local res = {}
-        for _i, s in ipairs(todo) do
-            local body, code = M._get(s.url)
-            local why = M.problem(body, code)
-            local ok, items = false, nil
-            if not why then ok, items = pcall(M.parse, body) end
-            if ok and s.only then
-                local keep = {}
-                for _j, it in ipairs(items) do if it.title:find(s.only, 1, true) then keep[#keep + 1] = it end end
-                items = keep
-            end
-            res[s.id] = { err = why or (not ok and "feed") or nil, items = ok and items or nil, title = body and body:match("<title[^>]*>(.-)</title>") }
-        end
-        return res
-    end, function(ok, res)
+    -- each feed in a background job of its own, side by side: a slow or big
+    -- one (a whole news site's) runs out of time alone, and says so
+    local res, left = {}, #todo
+    local function merged()
         M._busy = false
-        if not ok or type(res) ~= "table" then if done then done(false) end return end
-        local all, errs = get("items") or {}, {}
+        local all, errs = get("items") or {}, get("errors") or {}
+        local gone = get("gone") or {}
         local now = os.time()
         for id, r in pairs(res) do
             errs[id] = r.err
             if r.items then
+                -- (the feed as it is now; what it no longer lists goes unless
+                -- pinned -- the feed only: its book, if any, stays)
                 local old, keep = {}, {}
-                local gone = get("gone") or {}
                 for _i, it in ipairs(all[id] or {}) do old[it.link] = it end
                 for _i, it in ipairs(r.items) do
                     local o = old[it.link]
-                    if o then it.read, it.file, it.seen, it.pinned = o.read, o.file, o.seen, o.pinned end
+                    if o then it.read, it.file, it.seen, it.pinned, it.headline, it.covered, it.brief = o.read, o.file, o.seen, o.pinned, o.headline, o.covered, o.brief end
                     it.seen = it.seen or now
-                    if not gone[it.link] then keep[#keep + 1] = it end
+                    if not gone[it.link] or it.pinned then keep[#keep + 1] = it end
                     old[it.link] = nil
                 end
-                -- (what the feed no longer lists stays, newest first, to KEEP;
-                -- but not from another site, as when a source moves)
-                local host = function(u) return (u or ""):match("^%a+://([^/]+)") end
-                local here = host(r.items[1] and r.items[1].link)
                 for _l, it in pairs(old) do
-                    if not here or host(it.link) == here then keep[#keep + 1] = it end
+                    if it.pinned then keep[#keep + 1] = it end
                 end
                 table.sort(keep, function(a, b) return (a.date or "") > (b.date or "") end)
-                while #keep > KEEP do table.remove(keep) end
                 all[id] = keep
+                at[id] = now
             end
         end
         -- (items of a source that's gone, ONCA's for one: dropped)
@@ -331,9 +379,24 @@ function M.refresh(done, force)
         put("items", all)
         put("errors", errs)
         put("checked", now)
+        put("checked_at", at)
         M.autoPurge()
+        pcall(function() require("lib/bookshelf_book_repository").invalidateBookCache("news") end)
         if done then done(true) end
-    end, 60)
+    end
+    for _i, s in ipairs(todo) do
+        require("bos_store").Async.run(function()
+            local body, code = M._get(s.url)
+            local why = M.problem(body, code)
+            local ok, items = false, nil
+            if not why then ok, items = pcall(M.parse, body) end
+            return { err = why or (not ok and "feed") or nil, items = ok and items or nil }
+        end, function(ok, r)
+            res[s.id] = ok and type(r) == "table" and r or { err = (r == "timed out") and "timed out" or "background" }
+            left = left - 1
+            if left == 0 then merged() end
+        end, 90)
+    end
 end
 
 -- ------------------------------------------------------------------ sources
@@ -583,41 +646,75 @@ function M.collect(files)
     end)
 end
 
---- Once: the News collection (with the news books already here), a NEWS
---- shelf after For you, and the other shelves leaving news out.
-function M.seed()
-    if Store().get("news_shelf_seeded") then return end
-    local files = {}
-    for _id, list in pairs(get("items") or {}) do
-        for _i, it in ipairs(list) do
-            if it.file and lfs.attributes(it.file, "mode") == "file" then files[it.file] = true end
-        end
+--- KOReader's News downloader kept from loading (KOReader's own "disabled"
+--- mark, Plugin management's): this News does its job, and it filled the
+--- library with books. A KOReader update brings its files back, so it's
+--- marked on every start. Developer settings → "Turn off KOReader's News
+--- downloader" off (Store "koreader_news_off" false): it's left to load.
+function M.offKOReaderNews()
+    local off = Store().get("koreader_news_off") ~= false
+    local d = G_reader_settings:readSetting("plugins_disabled") or {}
+    if (d.newsdownloader == true) ~= off then
+        d.newsdownloader = off or nil
+        G_reader_settings:saveSetting("plugins_disabled", d)
     end
-    M.collect(files)
-    local ok, err = pcall(function()
-        local TabModel = require("lib/bookshelf_tab_model")
-        local tabs, have = TabModel.load(), false
-        for _i, t in ipairs(tabs) do
-            if t.id == "stui_news" then have = true
-            else
-                t.filter = t.filter or {}
-                t.filter.collections_not = t.filter.collections_not or {}
-                t.filter.collections_not[M.COLL] = true
+end
+
+--- Once: the News collection (with the news books already here), kept off
+--- every other shelf. The News shelf on home is your choice (M.setTab); the
+--- one earlier versions put there by themselves taken away, once.
+function M.seed()
+    if not Store().get("news_shelf_seeded") then
+        local files = {}
+        for _id, list in pairs(get("items") or {}) do
+            for _i, it in ipairs(list) do
+                if it.file and lfs.attributes(it.file, "mode") == "file" then files[it.file] = true end
             end
         end
-        if not have then
-            local shelf = { id = "stui_news", label = _("News"), icon = "\u{EA94}",
-                source = { kind = "collection", id = M.COLL }, filter = {},
-                sort_priority = { { key = "date_added", reverse = true } }, view_mode = "covers", enabled = true }
-            local after
-            for _i, t in ipairs(tabs) do if t.id == "stui_foryou" then after = t.id end end
-            after = after or (tabs[#tabs] and tabs[#tabs].id)
-            if after then TabModel.insertAfter(tabs, after, shelf) else tabs[#tabs + 1] = shelf end
-        end
-        TabModel.save(tabs)
-    end)
-    if not ok then require("logger").warn("ShelfTechUI: News shelf not added:", err) end
-    Store().set("news_shelf_seeded", true)
+        M.collect(files)
+        local ok, err = pcall(function()
+            local TabModel = require("lib/bookshelf_tab_model")
+            local tabs = TabModel.load()
+            for _i, t in ipairs(tabs) do
+                if t.id ~= "stui_news" then
+                    t.filter = t.filter or {}
+                    t.filter.collections_not = t.filter.collections_not or {}
+                    t.filter.collections_not[M.COLL] = true
+                end
+            end
+            TabModel.save(tabs)
+        end)
+        if not ok then require("logger").warn("ShelfTechUI: News kept off the shelves failed:", err) end
+        Store().set("news_shelf_seeded", true)
+    end
+    if not Store().get("news_tab_optional") then
+        if M.hasTab() then M.setTab(false) end
+        Store().set("news_tab_optional", true)
+    end
+end
+
+--- Whether home has the News shelf.
+function M.hasTab()
+    return require("lib/bookshelf_tab_model").getById("stui_news") ~= nil
+end
+
+--- The News shelf on home added (after For you, or last) or taken away.
+function M.setTab(on)
+    local TabModel = require("lib/bookshelf_tab_model")
+    local tabs = TabModel.load()
+    if on then
+        if TabModel.getById("stui_news") then return end
+        local shelf = { id = "stui_news", label = _("News"), icon = "\u{EA94}",
+            source = { kind = "collection", id = M.COLL }, filter = {},
+            sort_priority = { { key = "date_added", reverse = true } }, view_mode = "covers", enabled = true }
+        local after
+        for _i, t in ipairs(tabs) do if t.id == "stui_foryou" then after = t.id end end
+        after = after or (tabs[#tabs] and tabs[#tabs].id)
+        if after then TabModel.insertAfter(tabs, after, shelf) else tabs[#tabs + 1] = shelf end
+    else
+        TabModel.removeTree(tabs, "stui_news")
+    end
+    TabModel.save(tabs)
 end
 
 -- HTML balanced for a book's XHTML (unclosed tags closed), else as it was.
@@ -645,26 +742,54 @@ end
 --- forms, menus or styling; nil when there's little text in it.
 function M.articleOf(page)
     page = page:gsub("<script.-</script>", ""):gsub("<style.-</style>", ""):gsub("<!%-%-.-%-%->", "")
-    local a = page:find("<article[%s>]") or page:find("<main[%s>]") or page:find("<body[%s>]")
-    if not a then return nil end
-    local tagname = page:match("^<(%a+)", a)
-    -- (its own closing tag: nested ones of the same kind counted)
-    local depth, at, stop = 0, a, #page + 1
-    while true do
-        local i, j, close = page:find("<(/?)" .. tagname .. "[%s>]", at)
-        if not i then break end
-        depth = depth + (close == "/" and -1 or 1)
-        if depth == 0 then stop = i break end
-        at = j + 1
+    -- (a tag's own block: nested ones of the same kind counted)
+    local function block(a)
+        local tagname = page:match("^<(%a+)", a)
+        local depth, at, stop = 0, a, #page + 1
+        while true do
+            local i, j, close = page:find("<(/?)" .. tagname .. "[%s>]", at)
+            if not i then break end
+            depth = depth + (close == "/" and -1 or 1)
+            if depth == 0 then stop = i break end
+            at = j + 1
+        end
+        return page:sub(a, stop - 1)
     end
-    local s = page:sub(a, stop - 1)
+    local function paras(b)
+        local n = 0
+        for p in b:gmatch("<p[%s>].-</p>") do n = n + #plain(p) end
+        return n
+    end
+    -- the <article> with the most paragraph text (a page's first can be a
+    -- teaser or a related story), else the <main>, else the body when it
+    -- holds much more than either
+    local best, most = nil, 0
+    local at = 1
+    while true do
+        local a = page:find("<article[%s>]", at)
+        if not a then break end
+        local b = block(a)
+        local n = paras(b)
+        if n > most then best, most = b, n end
+        at = a + 8
+    end
+    for _i, t in ipairs({ "main", "body" }) do
+        local a = page:find("<" .. t .. "[%s>]")
+        if a then
+            local b = block(a)
+            local n = paras(b)
+            if n > (best and most * 1.5 or most) then best, most = b, n end
+        end
+    end
+    if not best then return nil end
+    local s = best
     for _i, t in ipairs({ "script", "style", "noscript", "svg", "form", "nav", "header", "footer", "aside",
             "figure", "button", "iframe", "select" }) do
         s = s:gsub("<" .. t .. "[%s>].-</" .. t .. ">", "")
     end
     s = s:gsub("<img[^>]*>", ""):gsub("<input[^>]*>", "")
     s = s:gsub("<a [^>]*>(.-)</a>", "%1"):gsub("</?div[^>]*>", "\n"):gsub("</?span[^>]*>", "")
-        :gsub("</?section[^>]*>", "\n"):gsub("<article[^>]*>", "")
+        :gsub("</?section[^>]*>", "\n"):gsub("</?article[^>]*>", ""):gsub("</?main[^>]*>", ""):gsub("</?body[^>]*>", "")
     s = s:gsub("(<%a+%d?)%s[^>]*>", "%1>")
     s = s:gsub("<p>%s*</p>", "")
     if #plain(s) < 400 then return nil end
@@ -731,35 +856,32 @@ function M.build(item, src, dir)
     local name = item.title or "item"
     if item.cite and item.cite ~= "" then name = name .. " - " .. (item.cite:match("^[^·]+") or ""):gsub("%s+$", "") end
     local path = dir .. "/" .. safe(name):sub(1, 150) .. ".epub"
-    local why
-    if src.feedtext then
-        -- the feed's own full text (no page fetched)
-        local feed, code = M._get(src.url)
-        why = M.problem(feed, code)
-        local html = not why and M.feedText(feed, item.link)
-        if html then
-            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name },
-                balance(head(item) .. html), { { level = 1, id = "t", text = item.title or "" } })
-            if ok then return path end
-        end
-    else
-        -- the page: its article (or its main part), text only
-        local page, code = M._get(item.link)
-        why = M.problem(page, code)
-        local art = not why and M.articleOf(page)
-        if art then
-            local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name },
-                balance(head(item) .. art), { { level = 1, id = "t", text = item.title or "" } })
-            if ok then return path end
-        end
+    local function write(html)
+        return M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name },
+            balance(head(item) .. html), { { level = 1, id = "t", text = item.title or "" } }) and path
     end
-    if item.text and item.text ~= "" then
-        local body = head(item) .. "<p>" .. xmlEsc(item.text):gsub("\n", "</p><p>") .. "</p>"
-        local ok = M.writeEpub(path, { title = item.title, author = src.name, date = item.date, id = item.link, masthead = src.short or src.name }, body,
-            { { level = 1, id = "t", text = item.title or "" } })
-        if ok then return path end
+    local why, best = nil, nil
+    -- (the page's article, or the feed's own full text: whichever comes
+    -- first for this source; a short one kept to show)
+    local function page()
+        local body, code = M._get(item.link)
+        why = M.problem(body, code)
+        return not why and M.articleOf(body) or nil
     end
-    return nil, why or "page"
+    local function feed()
+        local body, code = M._get(src.url)
+        return not M.problem(body, code) and M.feedText(body, item.link) or nil
+    end
+    for _i, try in ipairs(src.feedtext and { feed, page } or { page, feed }) do
+        local html = try()
+        if html and full(html, item) and write(html) then return path end
+        -- (its paragraphs kept apart: a list of one-line decisions reads as one)
+        local text = html and plain((html:gsub("</p>", "</p>\n"))) or ""
+        if #text > #(best or "") then best = text end
+    end
+    -- (only a headline and a line or two: no book)
+    if why == "challenge" or why == "offline" then return nil, why end
+    return nil, "short", best
 end
 
 --- An item opened (read), or marked read or not by hand.
@@ -771,9 +893,21 @@ function M.markRead(item, read)
             it.read = read or nil
             it.file = item.file or it.file
             it.covered = item.covered or it.covered
+            it.headline = item.headline
+            it.brief = item.brief or it.brief
         end
     end
     put("items", all)
+end
+
+--- The item a news book was made for (its source in .src), or nil.
+function M.itemOf(file)
+    if not (file and file:find(root(), 1, true) == 1) then return nil end
+    for id, list in pairs(get("items") or {}) do
+        for _i, it in ipairs(list) do
+            if it.file == file then it.src = id return it end
+        end
+    end
 end
 
 --- An item pinned (kept through every deletion) or not.
@@ -784,6 +918,13 @@ function M.pin(item, on)
     end
     item.pinned = on or nil
     put("items", all)
+end
+
+-- A news book (and what KOReader keeps for it) deleted.
+local function unbook(path)
+    pcall(function() require("docsettings"):open(path):purge() end)
+    pcall(function() require("readcollection"):removeItem(path) end)
+    os.remove(path)
 end
 
 -- Items dropped (not pinned ones), with their books. remember: they're
@@ -798,11 +939,7 @@ local function drop(pick, remember)
             if not it.pinned and pick(it) then
                 n = n + 1
                 if remember then gone[it.link] = now end
-                if it.file then
-                    pcall(function() require("docsettings"):open(it.file):purge() end)
-                    pcall(function() require("readcollection"):removeItem(it.file) end)
-                    os.remove(it.file)
-                end
+                if it.file then unbook(it.file) end
             else
                 keep[#keep + 1] = it
             end
@@ -813,6 +950,40 @@ local function drop(pick, remember)
     put("items", all)
     put("gone", gone)
     return n
+end
+
+--- Books made of a feed's summary only (a line or two): gone,
+--- their items kept in the feed as Headline only. Pinned ones stay. Once.
+function M.dropShort()
+    if Store().get("news_short_checked") then return end
+    local lfs = require("libs/libkoreader-lfs")
+    local Reader = require("ffi/archiver").Reader
+    local all = get("items") or {}
+    local changed = false
+    for _id, list in pairs(all) do
+        for _i, it in ipairs(list) do
+            if it.file and not it.pinned and lfs.attributes(it.file, "mode") == "file" then
+                local r = Reader:new()
+                local html
+                if r:open(it.file) then
+                    for e in r:iterate() do
+                        if e.path == "OEBPS/text.html" then html = r:extractToMemory(e.path) break end
+                    end
+                    r:close()
+                end
+                -- (the heading's in it too: the title and date)
+                if html and #plain(html) - #plain(it.title or "") < M.FULL then
+                    unbook(it.file)
+                    it.file, it.covered, it.headline, changed = nil, nil, true, true
+                end
+            end
+        end
+    end
+    if changed then
+        put("items", all)
+        pcall(function() require("lib/bookshelf_book_repository").invalidateBookCache("news") end)
+    end
+    Store().set("news_short_checked", true)
 end
 
 --- One item hidden for good: gone, with its book (not a pinned one: 0).
@@ -828,12 +999,44 @@ function M.purge()
     return n
 end
 
---- Deletes what's older than the auto-delete setting (pinned ones kept).
+--- The downloaded books (files in the news folder) older than the
+--- auto-delete setting deleted, pinned items' kept; the feed isn't touched
+--- (an item whose book went can be fetched again). How many went.
 function M.autoPurge()
     local days = Store().get("news_keep_days")
     if not days then return 0 end
+    local lfs = require("libs/libkoreader-lfs")
     local cut = os.time() - days * 86400
-    return drop(function(it) return (it.seen or 0) < cut end, true)
+    local all = get("items") or {}
+    local pinned, byfile = {}, {}
+    for _id, list in pairs(all) do
+        for _i, it in ipairs(list) do
+            if it.file then byfile[it.file] = it if it.pinned then pinned[it.file] = true end end
+        end
+    end
+    local n = 0
+    local base = root()
+    if lfs.attributes(base, "mode") ~= "directory" then return 0 end
+    for d in lfs.dir(base) do
+        local dir = base .. "/" .. d
+        if d ~= "." and d ~= ".." and lfs.attributes(dir, "mode") == "directory" then
+            for f in lfs.dir(dir) do
+                local path = dir .. "/" .. f
+                if f:match("%.epub$") and not pinned[path]
+                        and (lfs.attributes(path, "modification") or os.time()) < cut then
+                    unbook(path)
+                    local it = byfile[path]
+                    if it then it.file, it.covered = nil, nil end
+                    n = n + 1
+                end
+            end
+        end
+    end
+    if n > 0 then
+        put("items", all)
+        pcall(function() require("lib/bookshelf_book_repository").invalidateBookCache("news") end)
+    end
+    return n
 end
 
 local function show(file)
@@ -877,8 +1080,31 @@ function M.coverOld(max)
     return changed
 end
 
+--- A headline-only item in a sheet (the quote's): its title, what text
+--- there is, where it's from, and Pin; what's behind it grayed. after: run
+--- once it's closed (the News page under it, redrawn).
+function M.showHeadline(item, after)
+    local src = byId(item.src)
+    local sub = {}
+    if src then sub[#sub + 1] = src.short or src.name end
+    if item.date then sub[#sub + 1] = item.date end
+    local body = item.brief or (item.text and item.text ~= "" and plain(item.text)) or nil
+    require("bos_daily").sheet{ caption = _("Headline only"), title = item.title, body = body,
+        sub = table.concat(sub, " \u{00B7} "), dim = true, on_close = after,
+        buttons = {
+            { text = item.pinned and _("Unpin") or _("Pin"), dark = true, callback = function() M.pin(item, not item.pinned) end },
+            { text = _("Close"), callback = function() end },
+        } }
+end
+
 function M.open(item, done)
     local lfs = require("libs/libkoreader-lfs")
+    -- (a headline only, known: its sheet, nothing fetched)
+    if item.headline and not item.file then
+        item.read = true
+        M.markRead(item)
+        return M.showHeadline(item, function() if done then done(false) end end)
+    end
     if item.file and lfs.attributes(item.file, "mode") == "file" then
         item.read = true
         M.markRead(item)
@@ -894,14 +1120,24 @@ function M.open(item, done)
     require("bos_store").Async.run(function() return { M.build(item, src, dir) } end, function(ok, r)
         UIManager:close(msg)
         local path, why = ok and r and r[1], ok and r and r[2] or "background"
+        if not path and why == "short" then
+            item.headline, item.brief = true, r[3]
+            M.markRead(item, item.read or false)
+            M.showHeadline(item, function() if done then done(false) end end)
+            return
+        end
         if not path then
-            local text = why == "challenge" and _("The court's site asked for a browser check, so this decision can't be fetched from the Kindle. Read it on a computer.")
-                or T(_("Couldn't get it (%1)."), tostring(why))
+            local text
+            if why == "challenge" then
+                text = _("The site asked for a browser check, so this can't be fetched from the Kindle. Read it on a computer.")
+            else
+                text = T(_("Couldn't get it (%1)."), tostring(why))
+            end
             UIManager:show(require("ui/widget/infomessage"):new{ text = text })
             if done then done(false) end
             return
         end
-        item.file, item.read, item.covered = path, true, true
+        item.file, item.read, item.covered, item.headline = path, true, true, nil
         M.markRead(item)
         if done then done(true) end
         show(path)

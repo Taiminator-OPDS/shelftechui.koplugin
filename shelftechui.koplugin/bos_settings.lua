@@ -19,7 +19,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local TouchMenu = require("ui/widget/touchmenu")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
-local T = require("ffi/util").template
 local _ = require("gettext")
 
 local PLUGIN_DIR = (debug.getinfo(1, "S").source:gsub("^@(.*)/[^/]*$", "%1"))

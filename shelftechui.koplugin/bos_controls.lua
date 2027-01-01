@@ -267,8 +267,9 @@ local CATALOGUE = {
                  qs = _("Use the Kindle as a USB drive: KOReader closes, and opens again when you eject it.") },
     },
     {
-        -- always at the end of home's bar (mainstay): not one to remove there
-        id = "settings", name = _("Settings"), glyph = UI.GLYPH.cog, mainstay = "home",
+        -- (home's own Settings key is the cog in the dock; on the bar, only
+        -- if you add it)
+        id = "settings", name = _("Settings"), glyph = UI.GLYPH.cog,
         available = function() return true end,
         home = { tap = function() require("bos_settings").open() end },
         qs = { tap = function() require("bos_settings").open() end, closes = true },
@@ -627,7 +628,7 @@ local function holdKey(surface) return surface .. "_holds" end
 function Controls.candidates(surface)
     local list = {}
     for _i, c in ipairs(CATALOGUE) do
-        if c[surface] and c.mainstay ~= surface then table.insert(list, c) end
+        if c[surface] then table.insert(list, c) end
     end
     for _i, d in ipairs(Controls.customs()) do table.insert(list, buildCustom(d)) end
     return list
@@ -655,14 +656,7 @@ function Controls.toggle(surface, id)
     for _i, x in ipairs(ids) do
         if x == id then found = true else table.insert(out, x) end
     end
-    if not found then
-        -- new ones go before ⚙ when it's last, so Settings stays at the end
-        if out[#out] == "settings" and id ~= "settings" then
-            table.insert(out, #out, id)
-        else
-            table.insert(out, id)
-        end
-    end
+    if not found then table.insert(out, id) end
     Controls.setIds(surface, out)
 end
 
@@ -671,13 +665,10 @@ function Controls.shown(surface)
     local list = {}
     for _i, id in ipairs(Controls.ids(surface)) do
         local c = Controls.get(id)
-        if c and c[surface] and c.mainstay ~= surface then
+        if c and c[surface] then
             local ok, avail = pcall(c.available)
             if ok and avail then table.insert(list, c) end
         end
-    end
-    for _i, c in ipairs(CATALOGUE) do
-        if c.mainstay == surface then table.insert(list, c) end
     end
     return list
 end

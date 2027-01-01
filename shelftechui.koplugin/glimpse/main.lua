@@ -54,17 +54,7 @@ local T = require("ffi/util").template
 local Screen = Device.screen
 
 
-
 local _PLUGIN_DIR = (debug.getinfo(1, "S").source or ""):match("@?(.*)/[^/]*$") or "."
-
-
-
-
-
-
-
-
-
 
 
 do
@@ -102,8 +92,6 @@ end
 local SCOPE_KEY = "glimpse_scope"
 
 
-
-
 local FILTER_KEY = "glimpse_filter"
 
 local ENABLED_KEY = "glimpse_enabled"
@@ -133,8 +121,6 @@ local GESTURE_SWIPE_KEY = "glimpse_gesture_swipe"
 local GESTURE_PINCH_KEY = "glimpse_gesture_pinch"
 
 
-
-
 local function _prefAlign()
     local v = G_reader_settings:readSetting(PREF_ALIGN_KEY)
     if v == "left" or v == "right" then return v end
@@ -148,7 +134,6 @@ local function _portraitPos()
 end
 
 
-
 local function _resolvePlacement()
     local pref = _prefAlign()
     if Screen:getWidth() > Screen:getHeight() then return pref end
@@ -158,13 +143,9 @@ local function _resolvePlacement()
 end
 
 
-
-
 local function _miniMode()
     return G_reader_settings:isTrue(MINI_MODE_KEY)
 end
-
-
 
 
 local function _miniPos()
@@ -177,8 +158,6 @@ local function _miniPos()
     end
     return x, y
 end
-
-
 
 
 local DEFAULT_MAX_ZOOM = 2.0
@@ -198,11 +177,6 @@ local function _isPresetZoom(mult)
     end
     return false
 end
-
-
-
-
-
 
 
 local QUICK_ACTIONS_KEY = "glimpse_quick_actions"
@@ -230,7 +204,6 @@ local function _quick_enabled(key)
 end
 
 
-
 local function _any_quick_enabled()
     for _, d in ipairs(QUICK_ACTIONS) do
         if _quick_enabled(d.key) then return true end
@@ -255,14 +228,6 @@ local function _quick_label(key)
 end
 
 
-
-
-
-
-
-
-
-
 local SHADOW_BAYER8 = {
     { 0, 32,  8, 40,  2, 34, 10, 42},
     {48, 16, 56, 24, 50, 18, 58, 26},
@@ -273,9 +238,6 @@ local SHADOW_BAYER8 = {
     {15, 47,  7, 39, 13, 45,  5, 37},
     {63, 31, 55, 23, 61, 29, 53, 21},
 }
-
-
-
 
 
 local function paint_dot(bb, cx, cy, r, fg, bg)
@@ -290,10 +252,6 @@ local function paint_dot(bb, cx, cy, r, fg, bg)
         end
     end
 end
-
-
-
-
 
 
 local _bm_dot_cache = {}
@@ -311,8 +269,6 @@ local function bookmark_dot_stencil(box_w, box_h, v)
     local dst = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
 
 
-
-
     for yy = 0, h - 1 do
         for xx = 0, w - 1 do
             local a = src:getPixel(xx, yy):getAlpha()
@@ -325,11 +281,6 @@ local function bookmark_dot_stencil(box_w, box_h, v)
     _bm_dot_cache[key] = dst
     return dst
 end
-
-
-
-
-
 
 
 local GlimpseDots = Widget:extend{
@@ -393,12 +344,6 @@ function GlimpseEllipsis:paintTo(bb, x, y)
 end
 
 
-
-
-
-
-
-
 local function make_rounded_stencil(w, h, r, stroke, fill, outline)
     local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
     local no_fill = fill == nil
@@ -419,9 +364,6 @@ local function make_rounded_stencil(w, h, r, stroke, fill, outline)
         end
         return bb
     end
-
-
-
 
 
     local iL, iR, iT, iB = r, w - r, r, h - r
@@ -466,10 +408,6 @@ local function make_rounded_stencil(w, h, r, stroke, fill, outline)
 end
 
 
-
-
-
-
 local function make_corner_stencil(w, h, r, corners, stroke, fill, outline, sides)
     local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
     local no_fill = fill == nil
@@ -491,13 +429,10 @@ local function make_corner_stencil(w, h, r, corners, stroke, fill, outline, side
     end
 
 
-
-
     local side_t = (not sides) or sides.t
     local side_b = (not sides) or sides.b
     local side_l = (not sides) or sides.l
     local side_r = (not sides) or sides.r
-
 
 
     local function arc_center(px, py)
@@ -548,17 +483,6 @@ local function make_corner_stencil(w, h, r, corners, stroke, fill, outline, side
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
 local INVERT_FILL_MIN = 0xF0
 local function invert_stencil_fill(bb, stencil, x, y, w, h, y0, y1)
     for yy = y0 or 0, (y1 or h) - 1 do
@@ -573,15 +497,6 @@ local function invert_stencil_fill(bb, stencil, x, y, w, h, y0, y1)
 end
 
 
-
-
-
-
-
-
-
-
-
 local _shadow_cache = {}
 local function drop_shadow_bb(w, h, r, blur, dy, opacity, night, dither)
     local value = night and 0xFF or 0x00
@@ -590,10 +505,6 @@ local function drop_shadow_bb(w, h, r, blur, dy, opacity, night, dither)
     if _shadow_cache[key] then return _shadow_cache[key] end
     local sw, sh = w + 2 * blur, h + 2 * blur + dy
     local bb = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BBRGB32)
-
-
-
-
 
 
     local inL, inR = blur + r, blur + w - r
@@ -609,12 +520,6 @@ local function drop_shadow_bb(w, h, r, blur, dy, opacity, night, dither)
 
             cov = cov * cov * (3 - 2 * cov)
             if dither then
-
-
-
-
-
-
 
 
                 local level = opacity * cov * 255
@@ -643,8 +548,6 @@ local function drop_shadow_bb(w, h, r, blur, dy, opacity, night, dither)
     _shadow_cache[key] = bb
     return bb
 end
-
-
 
 
 -- The retro Bookshelf look: a hard shadow, square, down and to the right
@@ -676,15 +579,6 @@ local function paint_drop_shadow(bb, x, y, w, h, r, blur, dy, day_op, night_op, 
 end
 
 
-
-
-
-
-
-
-
-
-
 local CHROME_OUTLINE = Screen:scaleBySize(2)
 local _outline_cache = {}
 local function paint_chrome_outline(bb, x, y, w, h, r, corners, sides)
@@ -707,10 +601,6 @@ local function paint_chrome_outline(bb, x, y, w, h, r, corners, sides)
 end
 
 
-
-
-
-
 local GlimpsePill = WidgetContainer:extend{
     inner = nil,
     padding_h = Screen:scaleBySize(9),
@@ -723,10 +613,7 @@ local GlimpsePill = WidgetContainer:extend{
     square_bottom = false,
 
 
-
     inner_dy = 0,
-
-
 
 
     fixed_height = false,
@@ -777,10 +664,6 @@ function GlimpsePill:free(...)
     end
     WidgetContainer.free(self, ...)
 end
-
-
-
-
 
 
 local GlimpseBadge = Widget:extend{
@@ -842,10 +725,6 @@ function GlimpseBadge:free()
 end
 
 
-
-
-
-
 local GlimpseDimVeil = Widget:extend{
     cells = nil,
     except = nil,
@@ -865,9 +744,6 @@ function GlimpseDimVeil:paintTo(bb, x, y)
 end
 
 
-
-
-
 local GlimpseMoreButton = Widget:extend{
     size = Screen:scaleBySize(42),
     radius = 0,
@@ -876,7 +752,6 @@ local GlimpseMoreButton = Widget:extend{
     icon_size = Screen:scaleBySize(18),
     disabled = nil,
     disabled_gray = 0xB4,
-
 
 
     outline = false,
@@ -925,7 +800,6 @@ function GlimpseMoreButton:paintTo(bb, x, y)
     if not self._bg_bb then
 
 
-
         self._bg_key = bgkey
         self._bg_bb = make_corner_stencil(self.size, self.size,
             self.radius, cc, self.stroke, 0xFF,
@@ -970,8 +844,6 @@ function GlimpseMoreButton:paintTo(bb, x, y)
     if self.inverted then
 
 
-
-
         invert_stencil_fill(bb, self._bg_bb, x, y, self.size, self.size)
     end
 end
@@ -988,12 +860,6 @@ function GlimpseMoreButton:free()
 end
 
 
-
-
-
-
-
-
 local GlimpseZoomControl = Widget:extend{
     width = GlimpseMoreButton.size,
 
@@ -1005,14 +871,12 @@ local GlimpseZoomControl = Widget:extend{
     divider_gray = 0xDB,
 
 
-
     divider_gray_night = 0xC4,
     disabled_gray = 0xCC,
     fit_disabled = false,
     minus_disabled = false,
     plus_disabled = false,
     inverted_zone = nil,
-
 
 
     no_fit = false,
@@ -1024,7 +888,6 @@ local GlimpseZoomControl = Widget:extend{
     square_right = false,
 
     merge_bottom = false,
-
 
 
     square_side = nil,
@@ -1158,10 +1021,6 @@ function GlimpseZoomControl:free()
 end
 
 
-
-
-
-
 local GlimpseDragGrip = Widget:extend{
     size = Screen:scaleBySize(24),
 
@@ -1194,16 +1053,6 @@ end
 function GlimpseDragGrip:free()
     if self._icon_bb then self._icon_bb:free(); self._icon_bb = nil end
 end
-
-
-
-
-
-
-
-
-
-
 
 
 local function rotate_bb_quadrant(src, deg)
@@ -1242,8 +1091,6 @@ local GlimpseMiniMap = Widget:extend{
     max_aspect = 1.0,
 
 
-
-
     box_w = nil, box_h = nil,
     corners = nil,
     thumb = nil,
@@ -1259,7 +1106,6 @@ local GlimpseMiniMap = Widget:extend{
 function GlimpseMiniMap:getSize()
     return Geom:new{ w = self.box_w, h = self.box_h }
 end
-
 
 
 function GlimpseMiniMap:_viewportRect()
@@ -1285,7 +1131,6 @@ function GlimpseMiniMap:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = w, h = h }
 
 
-
     local paper = 0xFF
     local ink = 0x00
 
@@ -1301,10 +1146,6 @@ function GlimpseMiniMap:paintTo(bb, x, y)
             self.border, paper, paper)
         self._ring = make_corner_stencil(w, h, self.radius, self.corners,
             self.border, nil, ink)
-
-
-
-
 
 
         local bright = self._base:copy()
@@ -1345,15 +1186,12 @@ function GlimpseMiniMap:paintTo(bb, x, y)
     if self.outline then
 
 
-
         paint_chrome_outline(bb, x, y, w, h, self.radius, self.corners,
             self.outline_sides)
     elseif not self.no_shadow then
         paint_drop_shadow(bb, x, y, w, h, self.radius,
             Screen:scaleBySize(2), Screen:scaleBySize(2), 0.3, 0.5)
     end
-
-
 
 
     local temp = self._idim:copy()
@@ -1364,7 +1202,6 @@ function GlimpseMiniMap:paintTo(bb, x, y)
         local cw = math.min(rx + rw, w) - cx
         local ch = math.min(ry + rh, h) - cy
         local t = self.rect_border
-
 
 
         local r = math.min(self.rect_radius,
@@ -1428,11 +1265,6 @@ function GlimpseMiniMap:free()
 end
 
 
-
-
-
-
-
 local GlimpseCaption = Widget:extend{
     text = "",
     max_width = 0,
@@ -1445,7 +1277,6 @@ local GlimpseCaption = Widget:extend{
 
 function GlimpseCaption:init()
     local face = Font:getFace("cfont", 12)
-
 
 
     local text_cap = self.max_width - 2 * self.pad_h
@@ -1475,9 +1306,6 @@ function GlimpseCaption:getSize()
 end
 
 
-
-
-
 function GlimpseCaption:_buildBg(w, h)
     self._bg_bb = make_rounded_stencil(w, h, self.radius, self.stroke,
         0xFF, self.border_gray)
@@ -1496,10 +1324,6 @@ function GlimpseCaption:free()
     if self._text then self._text:free() end
     if self._bg_bb then self._bg_bb:free(); self._bg_bb = nil end
 end
-
-
-
-
 
 
 local GlimpseBookmarkPill = Widget:extend{
@@ -1568,9 +1392,6 @@ function GlimpseBookmarkPill:free()
 end
 
 
-
-
-
 local GlimpseTextButton = Widget:extend{
     text = "",
     bold = false,
@@ -1608,7 +1429,6 @@ end
 function GlimpseTextButton:getSize()
     return Geom:new{ w = self._w, h = self.height }
 end
-
 
 
 function GlimpseTextButton:setWidth(w)
@@ -1660,13 +1480,6 @@ function GlimpseTextButton:free()
 end
 
 
-
-
-
-
-
-
-
 local GlimpseTabSwitcher = Widget:extend{
     segments = nil,
     active = 1,
@@ -1713,9 +1526,6 @@ function GlimpseTabSwitcher:init()
 end
 
 
-
-
-
 function GlimpseTabSwitcher:setWidth(w)
     w = math.max(w or 0, self._nat_w)
     self._seg_w = math.floor((w - 2 * self.pad) / 2)
@@ -1760,11 +1570,6 @@ function GlimpseTabSwitcher:free()
 end
 
 
-
-
-
-
-
 local GlimpseMenuRow = Widget:extend{
     text = "",
     icon_bb = nil,
@@ -1774,10 +1579,6 @@ local GlimpseMenuRow = Widget:extend{
     icon_col = 0,
     icon_size = Screen:scaleBySize(18),
     pad_left = Screen:scaleBySize(16),
-
-
-
-
 
 
     dimmed = false,
@@ -1823,12 +1624,6 @@ function GlimpseMenuRow:free()
 end
 
 
-
-
-
-
-
-
 local GlimpseCard = WidgetContainer:extend{
     radius = 0,
     stroke = Screen:scaleBySize(2),
@@ -1859,8 +1654,6 @@ function GlimpseCard:paintTo(bb, x, y)
     end
 
 
-
-
     paint_drop_shadow(bb, x, y, sz.w, sz.h, self.radius,
         self.shadow_blur, self.shadow_dy, 0.3, 0.5, true)
     bb:alphablitFrom(self._fill_bb, x, y, 0, 0, sz.w, sz.h)
@@ -1875,9 +1668,6 @@ function GlimpseCard:free(full)
 end
 
 
-
-
-
 local _menu_icon_cache = {}
 local function menu_icon(path, size, dimmed)
     local key = path .. ":" .. size .. (dimmed and ":dim" or "")
@@ -1887,7 +1677,6 @@ local function menu_icon(path, size, dimmed)
             path, size, size)
         ibb = (ok and r) or false
         if ibb and dimmed then
-
 
 
             local gray = Blitbuffer.COLOR_GRAY:getColorRGB32()
@@ -1905,10 +1694,6 @@ local function menu_icon(path, size, dimmed)
     end
     return ibb or nil
 end
-
-
-
-
 
 
 local GlimpsePopupMenu = InputContainer:extend{
@@ -2032,11 +1817,6 @@ function GlimpsePopupMenu:init()
 end
 
 
-
-
-
-
-
 GlimpsePopupMenu.shadow_pad = GlimpseCard.shadow_blur + GlimpseCard.shadow_dy
 
 function GlimpsePopupMenu:refreshRegion()
@@ -2063,15 +1843,11 @@ function GlimpsePopupMenu:onTap(_, ges)
         if row.dimen and ges.pos:intersectWith(row.dimen) then
 
 
-
             if row._dimmed then
                 if row._dimmed_cb then row._dimmed_cb() end
                 return true
             end
             if row._check_get then
-
-
-
 
 
                 if row._callback then row._callback() end
@@ -2100,8 +1876,6 @@ function GlimpsePopupMenu:onClose()
 end
 
 
-
-
 function GlimpsePopupMenu:onSetRotationMode(rotation)
     if self.on_rotate and rotation ~= nil
             and rotation ~= Screen:getRotationMode() then
@@ -2118,35 +1892,12 @@ function GlimpsePopupMenu:onCloseWidget()
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 local GlimpseZoomImage = ImageWidget:extend{
     _crop_x = nil,
     _crop_y = nil,
     _src_bb = nil,
     _src_disposable = nil,
 }
-
-
-
-
-
-
 
 
 local ZOOM_GRID = 64
@@ -2157,8 +1908,6 @@ function GlimpseZoomImage:_render()
     local w, h = self.width, self.height
     local src = self._src_bb
     if not src then
-
-
 
 
         self.scale_factor = 1
@@ -2179,7 +1928,6 @@ function GlimpseZoomImage:_render()
     elseif scale == nil then
         scale = 1
     end
-
 
 
     local p
@@ -2243,7 +1991,6 @@ function GlimpseZoomImage:_render()
         sh = math.min(sh, src_h - sy0)
 
 
-
         local sub = src:viewport(sx0, sy0, sw, sh)
         self._bb = RenderImage:scaleBlitBuffer(sub,
             math.max(1, math.floor(sw * scale)),
@@ -2256,8 +2003,6 @@ function GlimpseZoomImage:_render()
 end
 
 
-
-
 function GlimpseZoomImage:_cropCovers()
     if not (self._bb and self._crop_x) then return false end
     local cw, ch = self._bb:getWidth(), self._bb:getHeight()
@@ -2268,8 +2013,6 @@ function GlimpseZoomImage:_cropCovers()
     return x0 >= self._crop_x and y0 >= self._crop_y
         and x1 <= self._crop_x + cw and y1 <= self._crop_y + ch
 end
-
-
 
 
 function GlimpseZoomImage:_dropRender()
@@ -2295,7 +2038,6 @@ function GlimpseZoomImage:paintTo(bb, x, y)
     if not self:_cropCovers() then
 
 
-
         self:_dropRender()
         self:getSize()
     end
@@ -2309,27 +2051,10 @@ function GlimpseZoomImage:paintTo(bb, x, y)
 end
 
 
-
-
-
 function GlimpseZoomImage:getScaleFactorExtrema()
     local minf = ImageWidget.getScaleFactorExtrema(self)
     return minf, math.huge
 end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 local GlimpseViewer = ImageViewer:extend{
@@ -2365,12 +2090,7 @@ local GlimpseViewer = ImageViewer:extend{
     gallery_cols = 3,
 
 
-
     with_title_bar = false,
-
-
-
-
 
 
     panel_ratio = 505 / 630,
@@ -2387,18 +2107,12 @@ local GlimpseViewer = ImageViewer:extend{
     image_padding = Screen:scaleBySize(2),
 
 
-
-
     mini_ratio = 0.5,
     mini_radius = 0,
 
 
-
-
-
     mini_shadow = math.floor(Screen:scaleBySize(10) * 1.55 + 0.5),
     mini_shadow_bias = 0.13,
-
 
 
     mini_shadow_night = 1.6,
@@ -2406,15 +2120,7 @@ local GlimpseViewer = ImageViewer:extend{
     mini_map_max_w = Screen:scaleBySize(61),
 
 
-
     alpha = 0.25,
-
-
-
-
-
-
-
 
 
     disable_double_tap = true,
@@ -2426,14 +2132,6 @@ function GlimpseViewer:init()
     self:_buildMoreButton()
     self:update()
 end
-
-
-
-
-
-
-
-
 
 
 function GlimpseViewer:onShow()
@@ -2449,24 +2147,7 @@ function GlimpseViewer:_prefFor(i)
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
 function GlimpseViewer:_resolveGeometry()
-
-
-
-
-
-
 
 
     self._place = _resolvePlacement()
@@ -2474,10 +2155,6 @@ function GlimpseViewer:_resolveGeometry()
     self._on_right = self._place == "right"
     self._inner = ({ left = "right", right = "left",
                      top = "bottom", bottom = "top" })[self._place]
-
-
-
-
 
 
     self._mini = _miniMode() and not self._gallery_mode
@@ -2505,16 +2182,12 @@ function GlimpseViewer:_resolveGeometry()
         self._panel_h = Screen:getHeight() - 2 * self.panel_vgap
 
 
-
-
         self.width = self._panel_w - self.panel_border
         self.height = self._panel_h - 2 * self.panel_border
     end
 end
 
 function GlimpseViewer:update()
-
-
 
 
     if self._zooming and not self._gallery_mode
@@ -2524,29 +2197,15 @@ function GlimpseViewer:update()
     self:_clean_image_wg()
 
 
-
-
     if self._more_frame and self._more_is_gallery == _any_quick_enabled() then
         self._more_frame:free()
         self:_buildMoreButton()
     end
 
 
-
-
-
-
     local orig_dimen = self.main_frame.dimen and self.main_frame.dimen:copy()
 
     self:_resolveGeometry()
-
-
-
-
-
-
-
-
 
 
     local mfd = self.main_frame.dimen
@@ -2568,9 +2227,6 @@ function GlimpseViewer:update()
     self:_buildPill()
 
 
-
-
-
     local image_layer = FrameContainer:new{
         background = Blitbuffer.COLOR_WHITE,
         bordersize = 0,
@@ -2584,20 +2240,12 @@ function GlimpseViewer:update()
     }
 
 
-
-
     self._overlay = overlay
     self._image_layer = image_layer
 
 
-
-
-
     local image_area_w = self._mini and self.width
         or (self.width - self.image_right_gap)
-
-
-
 
 
     local btn_inset = self._mini and 0
@@ -2606,13 +2254,8 @@ function GlimpseViewer:update()
     local btn_gap = self._mini and 0 or Screen:scaleBySize(10)
 
 
-
-
     local show_zc = (not self._gallery_mode)
         and G_reader_settings:isTrue(ZOOMCTL_KEY)
-
-
-
 
 
     if self._nav_prev_frame then self._nav_prev_frame:free() end
@@ -2625,8 +2268,6 @@ function GlimpseViewer:update()
     local cur = self._images_list_cur or 1
     local nb = self._images_list_nb or 1
     if self._gallery_mode then
-
-
 
 
         nav = true
@@ -2662,10 +2303,7 @@ function GlimpseViewer:update()
     end
 
 
-
-
     if self._gallery_mode then
-
 
 
         self._close_frame = GlimpseMoreButton:new{
@@ -2693,15 +2331,10 @@ function GlimpseViewer:update()
             if self._mini then
 
 
-
-
-
                 more_x = more_x + self.panel_border
                 more_y = more_y + self.panel_border
             end
         end
-
-
 
 
         self._more_frame.outline = self._mini or false
@@ -2716,21 +2349,10 @@ function GlimpseViewer:update()
     elseif self._more_frame then
 
 
-
-
         self._more_frame.overlap_offset = nil
         self._more_frame.dimen = nil
     end
     if self._pill_frame then
-
-
-
-
-
-
-
-
-
 
 
         local pill_is_button = self._gallery_mode
@@ -2738,7 +2360,6 @@ function GlimpseViewer:update()
                 and not G_reader_settings:isTrue(ZOOMCTL_KEY))
         local bottom_inset
         if self._mini then
-
 
 
             bottom_inset = -self.panel_border
@@ -2765,11 +2386,9 @@ function GlimpseViewer:update()
         end
 
 
-
         if self._gallery_mode then
             local pill_left = self._nav_prev_frame
                 and (left_bound + btn_gap) or left_bound
-
 
 
             if self._pill_frame.setWidth then
@@ -2788,8 +2407,6 @@ function GlimpseViewer:update()
             if self._mini then
 
 
-
-
                 pill_x = math.floor((self.width - pill_size.w) / 2)
                 pill_x = math.min(pill_x, right_bound - pill_size.w)
                 pill_x = math.max(pill_x, 0)
@@ -2801,7 +2418,6 @@ function GlimpseViewer:update()
         end
         table.insert(overlay, self._pill_frame)
     end
-
 
 
     if self._zoomctl_frame and not show_zc then
@@ -2848,10 +2464,7 @@ function GlimpseViewer:update()
         end
 
 
-
         zc.outline = self._mini or false
-
-
 
 
         zc.square_right = self._mini or false
@@ -2859,7 +2472,6 @@ function GlimpseViewer:update()
         zc.merge_bottom = false
         if self._mini and self._more_frame and self._more_frame.overlap_offset then
             zy = zy + self.panel_border
-
 
 
             zc.merge_bottom = true
@@ -2870,7 +2482,6 @@ function GlimpseViewer:update()
         zc.overlap_offset = { zx, zy }
         table.insert(overlay, zc)
     end
-
 
 
     if self._bookmark_pill_wg then
@@ -2902,7 +2513,6 @@ function GlimpseViewer:update()
     end
 
 
-
     if self._caption_wg then
         self._caption_wg:free()
         self._caption_wg = nil
@@ -2928,11 +2538,6 @@ function GlimpseViewer:update()
     end
 
 
-
-
-
-
-
     if self._on_right then
         for _, wdg in ipairs(overlay) do
             local off = wdg.overlap_offset
@@ -2946,20 +2551,11 @@ function GlimpseViewer:update()
         end
 
 
-
-
-
         local pf, nf = self._nav_prev_frame, self._nav_next_frame
         if pf and pf.overlap_offset and nf and nf.overlap_offset then
             pf.overlap_offset, nf.overlap_offset = nf.overlap_offset, pf.overlap_offset
         end
     end
-
-
-
-
-
-
 
 
     if self._grip_frame then
@@ -2980,16 +2576,10 @@ function GlimpseViewer:update()
     self.frame_elements:resetLayout()
 
 
-
-
-
-
-
     self.main_frame.background = nil
     self.main_frame.radius = nil
     self.main_frame.bordersize = 0
     self.main_frame.padding = 0
-
 
 
     local b = self.panel_border
@@ -3012,12 +2602,9 @@ function GlimpseViewer:update()
     end
 
 
-
-
     self[1].align = nil
     local SW, SH = Screen:getWidth(), Screen:getHeight()
     if self._mini then
-
 
 
         local rx, ry = _miniPos()
@@ -3050,29 +2637,13 @@ function GlimpseViewer:update()
     end
 
 
-
-
-
-
-
     local wfm_mode = Device:hasKaleidoWfm() and "partial" or "ui"
     local fast = self._fast_refresh
     self._fast_refresh = nil
 
 
-
-
-
-
-
-
-
-
-
-
     local flash_switch = self._flash_switch
     self._flash_switch = nil
-
 
 
     if flash_switch and not fast
@@ -3080,11 +2651,6 @@ function GlimpseViewer:update()
         wfm_mode = "full"
     end
     self.dithered = not fast
-
-
-
-
-
 
 
     local switching = self._switching
@@ -3103,18 +2669,9 @@ function GlimpseViewer:update()
     end
 
 
-
-
-
-
-
     local full_band = self._full_band_refresh
     self._full_band_refresh = nil
     if full_band then
-
-
-
-
 
 
         UIManager:setDirty(self, function()
@@ -3126,19 +2683,12 @@ function GlimpseViewer:update()
     end
 
 
-
-
-
-
-
     self._skip_shadow_paint = true
     local alpha = self.alpha
 
 
     self.alpha = false
     UIManager:setDirty(self, function()
-
-
 
 
         if not self.main_frame.dimen then return end
@@ -3148,24 +2698,9 @@ function GlimpseViewer:update()
 end
 
 
-
-
-
-
-
-
-
-
-
 function GlimpseViewer:_cornerRadius()
     return self._mini and self.mini_radius or self.panel_radius
 end
-
-
-
-
-
-
 
 
 function GlimpseViewer:_miniShadowReach()
@@ -3180,21 +2715,13 @@ function GlimpseViewer:_miniShadowPad()
 end
 
 
-
-
-
 function GlimpseViewer:_miniShadowOffset()
     return math.floor(self:_miniShadowReach() * self.mini_shadow_bias + 0.5)
 end
 
 
-
-
-
-
 function GlimpseViewer:_paintMiniCard(bb, x, y)
     local w, h = self._panel_w, self._panel_h
-
 
 
     local night = Screen.night_mode
@@ -3204,11 +2731,6 @@ function GlimpseViewer:_paintMiniCard(bb, x, y)
     local skey = tostring(night) .. tostring(render_inv) .. "mini"
     local shadow_disabled = G_reader_settings:isTrue(SHADOW_KEY)
     local s = self:_miniShadowReach()
-
-
-
-
-
 
 
     local soff = self:_miniShadowOffset()
@@ -3225,17 +2747,8 @@ function GlimpseViewer:_paintMiniCard(bb, x, y)
         local peak = night and 1.0 or 0.8
 
 
-
-
-
-
         local hw, hh = w / 2, h / 2
         local rr = math.min(self.mini_radius, hw, hh)
-
-
-
-
-
 
 
         -- the retro look: a hard shadow, offset down and right, in two rects
@@ -3250,8 +2763,6 @@ function GlimpseViewer:_paintMiniCard(bb, x, y)
     if not skip_shadow and not shadow_disabled then
         bb:alphablitFrom(self._mini_shadow_bb, x - pad, y - pad, 0, 0, sw_, sh_)
     end
-
-
 
 
     local r = self:_cornerRadius()
@@ -3325,11 +2836,6 @@ function GlimpseViewer:_paintMiniCard(bb, x, y)
 end
 
 
-
-
-
-
-
 function GlimpseViewer:_paintMiniBorder(bb, x, y)
     if not self._mini then return end
     local w, h = self._panel_w, self._panel_h
@@ -3343,12 +2849,6 @@ function GlimpseViewer:_paintMiniBorder(bb, x, y)
 
 
     local mid_w, mid_h = w - 2 * r, h - 2 * r
-
-
-
-
-
-
 
 
     local key = table.concat({ mid_w, mid_h, bw, edge,
@@ -3392,25 +2892,8 @@ function GlimpseViewer:_paintPanel(bb, x, y)
     local on_right = self._on_right
 
 
-
-
-
-
-
-
-
-
-
-
-
     local night = Screen.night_mode
     local inv = bb.getInverse and bb:getInverse() == 1
-
-
-
-
-
-
 
 
     local render_inv = inv
@@ -3423,10 +2906,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
     local shadow_disabled = G_reader_settings:isTrue(SHADOW_KEY)
 
 
-
-
-
-
     local shadow_h = h + 2 * self.panel_vgap
 
 
@@ -3434,11 +2913,7 @@ function GlimpseViewer:_paintPanel(bb, x, y)
     local speak = night and 1.0 or 0.5
 
 
-
     local swidth = night and math.floor(self.shadow_width * 1.5 + 0.5) or self.shadow_width
-
-
-
 
 
     local mirror_far = self._on_right or self._place == "bottom"
@@ -3453,33 +2928,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
         self._shadow_night = skey
         self._shadow_bb = Blitbuffer.new(exp_bw, exp_bh,
             Blitbuffer.TYPE_BBRGB32)
-        local function origFrac(tt)
-            if night then
-
-
-
-
-                return tt < 0.5 and (1 - 0.8 * tt)
-                    or 0.6 * (1 - (tt - 0.5) * 2) ^ 2
-            else
-                return 1 - tt
-            end
-        end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
         -- the retro look: a solid band just past the panel's edge, painted
@@ -3502,10 +2950,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
     if not skip_shadow and not shadow_disabled then
 
 
-
-
-
-
         local ov = self.shadow_overlap
         if self._horizontal then
             local sy = (self._place == "top") and (y + h - ov)
@@ -3516,12 +2960,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
             bb:alphablitFrom(self._shadow_bb, sx, y, 0, 0, swidth, shadow_h)
         end
     end
-
-
-
-
-
-
 
 
     local cr = self.panel_radius
@@ -3563,15 +3001,10 @@ function GlimpseViewer:_paintPanel(bb, x, y)
         self._panel_bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
 
 
-
-
-
-
         local body = render_inv and 0x00 or 0xFF
         local edge = render_inv and 0xFF or 0x00
         local c_body = Blitbuffer.ColorRGB32(body, body, body, 0xFF)
         local c_edge = Blitbuffer.ColorRGB32(edge, edge, edge, 0xFF)
-
 
 
         local bw = night and math.max(2, Screen:scaleBySize(1))
@@ -3592,9 +3025,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
         if self._place ~= "left" then
             self._panel_bb:paintRectRGB32(0, 0, bw, h, c_edge)
         end
-
-
-
 
 
         local corners
@@ -3627,10 +3057,6 @@ function GlimpseViewer:_paintPanel(bb, x, y)
     bb:alphablitFrom(self._panel_bb, x, py, 0, 0, w, h)
     self:_saveCorners(bb, x, py)
 end
-
-
-
-
 
 
 function GlimpseViewer:_cornerGeom(x, py)
@@ -3667,13 +3093,6 @@ function GlimpseViewer:_cornerGeom(x, py)
 end
 
 
-
-
-
-
-
-
-
 function GlimpseViewer:_saveCorners(bb, x, py)
     local r, bw = self:_cornerRadius(), self.panel_border
     local geo = self:_cornerGeom(x, py)
@@ -3690,11 +3109,6 @@ function GlimpseViewer:_saveCorners(bb, x, py)
         end
         self._corner_r = r
     end
-
-
-
-
-
 
 
     local ring = self.image_padding
@@ -3735,9 +3149,6 @@ function GlimpseViewer:_restoreCorners(bb, x, y)
 end
 
 
-
-
-
 function GlimpseViewer:_growForShadow(d)
     if G_reader_settings:isTrue(SHADOW_KEY) then return d end
     if self._mini then
@@ -3764,9 +3175,6 @@ function GlimpseViewer:_growForShadow(d)
     end
     return d
 end
-
-
-
 
 
 function GlimpseViewer:onSetRotationMode(rotation)
@@ -3831,31 +3239,8 @@ function GlimpseViewer:onCloseWidget()
     self:_resetHiRes()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
     ImageViewer.onCloseWidget(self)
     table.remove(UIManager._refresh_func_stack)
-
-
-
-
-
-
-
-
-
-
 
 
     UIManager:setDirty(nil, function()
@@ -3864,18 +3249,11 @@ function GlimpseViewer:onCloseWidget()
         if not self.main_frame.dimen then return end
 
 
-
         local d = self:_growForShadow(self.main_frame.dimen:copy())
-
-
-
-
 
 
         return "full", d, true
     end)
-
-
 
 
     if self._reader_refresh_count ~= nil then
@@ -3886,17 +3264,12 @@ function GlimpseViewer:onCloseWidget()
 end
 
 
-
 function GlimpseViewer:_new_image_wg()
 
 
     local avail_w = self.width
     local max_image_h = self.img_container_h - self.image_padding * 2
     local max_image_w = avail_w - self.image_padding * 2
-
-
-
-
 
 
     local wg_scale = self.scale_factor
@@ -3907,12 +3280,6 @@ function GlimpseViewer:_new_image_wg()
             wg_scale = fit
         end
     elseif wg_scale > 1 then
-
-
-
-
-
-
 
 
         local hi = self:_getHiRes()
@@ -3936,17 +3303,6 @@ function GlimpseViewer:_new_image_wg()
         center_y_ratio = self._center_y_ratio,
 
 
-
-
-
-
-
-
-
-
-
-
-
         original_in_nightmode = false,
     }
     self.image_container = CenterContainer:new{
@@ -3956,21 +3312,11 @@ function GlimpseViewer:_new_image_wg()
 end
 
 
-
-
-
-
-
-
-
 function GlimpseViewer:_updateImageOnly()
     if not (self._image_layer and self._image_layer.dimen and self._overlay) then
         self._zooming = nil
         return self:update()
     end
-
-
-
 
 
     if self:_isOverFit() ~= self._chrome_over_fit then
@@ -3997,10 +3343,6 @@ function GlimpseViewer:_updateImageOnly()
 end
 
 
-
-
-
-
 function GlimpseViewer:_getHiRes()
     if not self.hires_decode then return nil end
     if self._hi_bb == false then return nil end
@@ -4018,8 +3360,6 @@ function GlimpseViewer:_getHiRes()
 end
 
 
-
-
 function GlimpseViewer:_resetHiRes()
     if self._hi_bb and self._hi_bb ~= false and self._hi_bb.free then
         self._hi_bb:free()
@@ -4028,9 +3368,7 @@ function GlimpseViewer:_resetHiRes()
 end
 
 
-
 function GlimpseViewer:_buildPill()
-
 
 
     self._chrome_over_fit = self:_isOverFit()
@@ -4040,8 +3378,6 @@ function GlimpseViewer:_buildPill()
     end
     self._pill_dots = nil
     if self._gallery_mode then
-
-
 
 
         if self:_hasIgnoredTab() then
@@ -4064,10 +3400,6 @@ function GlimpseViewer:_buildPill()
         if not self._mini and not G_reader_settings:isTrue(ZOOMCTL_KEY) then
 
 
-
-
-
-
             self._pill_frame = GlimpseTextButton:new{
                 text = _("Reset"),
                 bold = true,
@@ -4080,13 +3412,10 @@ function GlimpseViewer:_buildPill()
     local nb = self._images_list_nb
 
 
-
-
     local pill_square = self._mini or false
     local pill_h = self._mini
         and (Screen:scaleBySize(14) + 2 * GlimpsePill.stroke) or nil
     local pill_dy = self._mini and Screen:scaleBySize(1) or nil
-
 
 
     local dot_r = GlimpseDots.dot_r
@@ -4128,13 +3457,6 @@ function GlimpseViewer:_buildPill()
     else
 
 
-
-
-
-
-
-
-
         local counter_inverted = not self._mini
         self._pill_frame = GlimpsePill:new{
             inverted = counter_inverted,
@@ -4152,9 +3474,6 @@ function GlimpseViewer:_buildPill()
         }
     end
 end
-
-
-
 
 
 function GlimpseViewer:_pillAvailWidth()
@@ -4181,25 +3500,12 @@ end
 function GlimpseViewer:_buildMoreButton()
 
 
-
-
     self._more_is_gallery = not _any_quick_enabled()
     self._more_frame = GlimpseMoreButton:new{
         icon = self._more_is_gallery
             and (_PLUGIN_DIR .. "/assets/gallery.svg") or nil,
     }
 end
-
-
-
-
-
-
-
-
-
-
-
 
 
 function GlimpseViewer:_tabList()
@@ -4216,7 +3522,6 @@ function GlimpseViewer:_ignoredCount()
 end
 
 
-
 function GlimpseViewer:_hasIgnoredTab()
     return self:_ignoredCount() > 0
 end
@@ -4230,12 +3535,6 @@ function GlimpseViewer:_switchGalleryTab(tab)
 end
 
 
-
-
-
-
-
-
 function GlimpseViewer:_refreshWholeScreen()
     UIManager:setDirty("all", "full", Geom:new{
         x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() })
@@ -4244,7 +3543,6 @@ end
 function GlimpseViewer:_enterGallery(page, tab)
     self._gallery_mode = true
     self._gallery_tab = tab or self.primary_tab or "shown"
-
 
 
     self:_resolveGeometry()
@@ -4266,15 +3564,12 @@ end
 function GlimpseViewer:_exitGallery(idx)
 
 
-
-
     if not idx and self._gallery_is_root then
         self:onClose()
         return
     end
     self._gallery_mode = false
     if idx then self._gallery_is_root = false end
-
 
 
     self._full_band_refresh = true
@@ -4313,9 +3608,6 @@ function GlimpseViewer:_galleryHit(pos)
     end
     return nil
 end
-
-
-
 
 
 function GlimpseViewer:_openMoveMenu(cell, pos)
@@ -4363,8 +3655,6 @@ function GlimpseViewer:_openMoveMenu(cell, pos)
         pad_right = Screen:scaleBySize(12),
 
 
-
-
         anchor = function()
             local w = menu.movable and menu.movable.dimen
                 and menu.movable.dimen.w or 0
@@ -4391,13 +3681,8 @@ function GlimpseViewer:_openMoveMenu(cell, pos)
 end
 
 
-
-
-
-
 function GlimpseViewer:_galleryLayout()
     local tab = self._gallery_tab or "shown"
-
 
 
     if self._gallery_layout_w ~= self.width then
@@ -4429,9 +3714,6 @@ function GlimpseViewer:_galleryLayout()
         local iw = meta and (meta.width or meta.attr_width)
         local ih = meta and (meta.height or meta.attr_height)
         if not (iw and ih and iw > 0 and ih > 0) then iw, ih = 1, 1 end
-
-
-
 
 
         local scale = math.min(thumb_w / iw, 1)
@@ -4467,11 +3749,6 @@ function GlimpseViewer:_galleryLayout()
 end
 
 
-
-
-
-
-
 function GlimpseViewer:_headMetrics()
     if self._head_metrics then return self._head_metrics end
     local t = TextWidget:new{
@@ -4489,11 +3766,6 @@ function GlimpseViewer:_headMetrics()
     }
     return self._head_metrics
 end
-
-
-
-
-
 
 
 function GlimpseViewer:_galleryMetrics()
@@ -4523,11 +3795,6 @@ function GlimpseViewer:_galleryGo(delta)
         self:update()
     end
 end
-
-
-
-
-
 
 
 function GlimpseViewer:_thumb(i, w, h)
@@ -4563,11 +3830,9 @@ function GlimpseViewer:_thumb(i, w, h)
     end
 
 
-
     self._thumb_bbs[ckey] = { bb = bb, w = w, h = h }
     return bb
 end
-
 
 
 function GlimpseViewer:_onBookmarkThumbReady(path)
@@ -4586,10 +3851,6 @@ function GlimpseViewer:_onBookmarkThumbReady(path)
         end
     end
     if self._gallery_mode then
-
-
-
-
 
 
         if not self._bm_repaint_scheduled then
@@ -4616,8 +3877,6 @@ function GlimpseViewer:_onBookmarkThumbReady(path)
 end
 
 
-
-
 function GlimpseViewer:_buildGallery()
     local layout = self:_galleryLayout()
     local pages = #layout.pages
@@ -4626,8 +3885,6 @@ function GlimpseViewer:_buildGallery()
     local grid = OverlapGroup:new{
         dimen = Geom:new{ w = self.width, h = self.img_container_h },
     }
-
-
 
 
     if self._gallery_head_wgs then
@@ -4654,7 +3911,6 @@ function GlimpseViewer:_buildGallery()
     local th1 = title_wg:getSize().h
     title_wg.overlap_offset = { m.pad, band_top }
     addHead(title_wg)
-
 
 
     local _list, tab_metas = self:_tabList()
@@ -4707,21 +3963,13 @@ function GlimpseViewer:_buildGallery()
         if bb then
 
 
-
-
-
-
             local is_spotlight = self._dim_except_idx == c.idx
             local bsize = is_spotlight
                 and Screen:scaleBySize(2) or Screen:scaleBySize(1)
             local fpad = Screen:scaleBySize(2)
 
 
-
             local frame_w = bb:getWidth() + 2 * bsize + 2 * fpad
-
-
-
 
 
             local cell = LeftContainer:new{
@@ -4745,7 +3993,6 @@ function GlimpseViewer:_buildGallery()
             table.insert(grid, cell)
             table.insert(self._gallery_cells,
                 { x = c.x, y = c.y, w = c.w, h = c.h, idx = c.idx })
-
 
 
             if not on_ignored_tab then
@@ -4787,27 +4034,18 @@ function GlimpseViewer:_buildGallery()
 end
 
 
-
-
 function GlimpseViewer:_hasQuickActions()
     return true
 end
 
 
-
-
-
-
 function GlimpseViewer:_showMoreMenu()
-
-
 
 
     local items = {}
     local cur_meta = self.image_metas
         and self.image_metas[self._images_list_cur or 1]
     local cur_is_bookmark = cur_meta and cur_meta.is_bookmark
-
 
 
     if _quick_enabled("hide") then
@@ -4871,7 +4109,6 @@ function GlimpseViewer:_showMoreMenu()
             callback = function() self:_showInBook() end,
         }
     end
-
 
 
     local mini_on = self._mini or false
@@ -4942,9 +4179,6 @@ function GlimpseViewer:_showMoreMenu()
     if _quick_enabled("minimode") then
 
 
-
-
-
         local compact = G_reader_settings:isTrue(MINI_MODE_KEY)
         items[#items + 1] = {
             text = compact and _("Switch to Large") or _("Switch to Compact"),
@@ -4953,7 +4187,6 @@ function GlimpseViewer:_showMoreMenu()
             callback = function() self:_toggleMiniMode() end,
         }
     end
-
 
 
     local gallery_item = {
@@ -4973,15 +4206,7 @@ function GlimpseViewer:_showMoreMenu()
         on_rotate = function(rot) self:onSetRotationMode(rot) end,
 
 
-
-
-
-
-
-
         anchor = function()
-
-
 
 
             if self._place == "top" then return end
@@ -4992,12 +4217,8 @@ function GlimpseViewer:_showMoreMenu()
             local gap = Screen:scaleBySize(10)
 
 
-
-
             local x
             if self._mini then
-
-
 
 
                 x = d.x - gap - w
@@ -5009,8 +4230,6 @@ function GlimpseViewer:_showMoreMenu()
             return Geom:new{ x = x, y = d.y - gap, w = 0, h = d.h }, true
         end,
     }
-
-
 
 
     menu._restore_region = function()
@@ -5027,8 +4246,6 @@ function GlimpseViewer:_showMoreMenu()
 end
 
 
-
-
 function GlimpseViewer:_showInBook()
     local meta = self.image_metas and self.image_metas[self._images_list_cur or 1]
     if meta and self.on_show_in_book then
@@ -5036,8 +4253,6 @@ function GlimpseViewer:_showInBook()
         self.on_show_in_book(meta)
     end
 end
-
-
 
 
 function GlimpseViewer:_rotateCurrent()
@@ -5084,7 +4299,6 @@ function GlimpseViewer:_toggleInvert()
 end
 
 
-
 function GlimpseViewer:_togglePrevNext()
     G_reader_settings:saveSetting(NAV_BUTTONS_KEY,
         not G_reader_settings:isTrue(NAV_BUTTONS_KEY))
@@ -5104,11 +4318,6 @@ function GlimpseViewer:_toggleMiniMap()
 end
 
 
-
-
-
-
-
 function GlimpseViewer:_toggleMiniMode()
     G_reader_settings:saveSetting(MINI_MODE_KEY,
         not G_reader_settings:isTrue(MINI_MODE_KEY))
@@ -5118,14 +4327,10 @@ function GlimpseViewer:_toggleMiniMode()
     self._center_x_ratio, self._center_y_ratio = 0.5, 0.5
 
 
-
     self._full_band_refresh = true
     self:update()
     self:_refreshWholeScreen()
 end
-
-
-
 
 
 function GlimpseViewer:_zoomStep(dir)
@@ -5147,20 +4352,9 @@ function GlimpseViewer:_toggleCaptions()
 end
 
 
-
-
-
 function GlimpseViewer:_toggleBookmarks()
     if self.on_toggle_bookmarks then self.on_toggle_bookmarks() end
 end
-
-
-
-
-
-
-
-
 
 
 function GlimpseViewer:_gestureOn(key)
@@ -5182,11 +4376,6 @@ function GlimpseViewer:_checkDoubleTap(ges)
         self:onGlimpseDoubleTap(nil, ges)
     end
 end
-
-
-
-
-
 
 
 function GlimpseViewer:onGlimpseDoubleTap(_, ges)
@@ -5219,17 +4408,6 @@ function GlimpseViewer:onGlimpseDoubleTap(_, ges)
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
 function GlimpseViewer:_reapplyCardFrame()
     if not self._mini then return end
     local mf = self.main_frame
@@ -5253,7 +4431,6 @@ function GlimpseViewer:_flashButton(frame, action)
 end
 
 
-
 function GlimpseViewer:_flashZoomZone(zone, action)
     local zc = self._zoomctl_frame
     if not zc or not zc.dimen then action(); return end
@@ -5265,8 +4442,6 @@ function GlimpseViewer:_flashZoomZone(zone, action)
     UIManager:yieldToEPDC()
     action()
 end
-
-
 
 
 function GlimpseViewer:_inTopMenuZone(pos)
@@ -5281,19 +4456,7 @@ function GlimpseViewer:_inTopMenuZone(pos)
 end
 
 
-
-
-
 function GlimpseViewer:onTap(_, ges)
-
-
-
-
-
-
-
-
-
 
 
     if self.on_show_menu and G_reader_settings:nilOrTrue(TOP_MENU_KEY)
@@ -5302,8 +4465,6 @@ function GlimpseViewer:onTap(_, ges)
         self.on_show_menu()
         return true
     end
-
-
 
 
     local grip = self:_gripHitRect()
@@ -5332,7 +4493,6 @@ function GlimpseViewer:onTap(_, ges)
         else
 
 
-
             local d = self._more_frame.dimen
             self._more_frame.inverted = true
             UIManager:widgetRepaint(self._more_frame, d.x, d.y)
@@ -5358,7 +4518,6 @@ function GlimpseViewer:onTap(_, ges)
         end)
         return true
     end
-
 
 
     if self._zoomctl_frame and self._zoomctl_frame.dimen
@@ -5417,14 +4576,12 @@ function GlimpseViewer:onTap(_, ges)
         end
 
 
-
         local cell = self:_galleryHit(ges.pos)
         if cell and self._gallery_tab == (self.primary_tab or "shown") then
             self:_exitGallery(cell.idx)
         end
         return true
     end
-
 
 
     if self._pill_dots and self._pill_frame and self._pill_frame.dimen then
@@ -5449,7 +4606,6 @@ function GlimpseViewer:onTap(_, ges)
     if self.scale_factor ~= 0 then
 
 
-
         if self._pill_frame and self._pill_frame.dimen
            and ges.pos:intersectWith(self._pill_frame.dimen) then
             self.scale_factor = 0
@@ -5463,7 +4619,6 @@ function GlimpseViewer:onTap(_, ges)
     self:_checkDoubleTap(ges)
     return true
 end
-
 
 
 function GlimpseViewer:onShowNextImage()
@@ -5508,9 +4663,7 @@ function GlimpseViewer:switchToImageNum(image_num)
     self:_resetHiRes()
 
 
-
     self._flash_switch = true
-
 
 
     self._switching = true
@@ -5521,13 +4674,6 @@ function GlimpseViewer:switchToImageNum(image_num)
     end
     self:_prefetchNeighbors()
 end
-
-
-
-
-
-
-
 
 
 function GlimpseViewer:_prefetchNeighbors()
@@ -5556,15 +4702,7 @@ function GlimpseViewer:_prefetchNeighbors()
 end
 
 
-
-
-
-
 function GlimpseViewer:onSwipe(arg, ges)
-
-
-
-
 
 
     if self._mini and ges and ges.pos and self:_startCardDrag(ges.pos) then
@@ -5588,7 +4726,6 @@ function GlimpseViewer:onSwipe(arg, ges)
     if self.scale_factor == 0 then
 
 
-
         local d = ges.direction
         if self._images_list and (d == "west" or d == "east")
                 and self:_gestureOn(GESTURE_SWIPE_KEY) then
@@ -5606,15 +4743,9 @@ function GlimpseViewer:onSwipe(arg, ges)
 end
 
 
-
-
-
-
 function GlimpseViewer:onMultiSwipe(_, ges)
     return true
 end
-
-
 
 
 function GlimpseViewer:onSpread(arg, ges)
@@ -5626,9 +4757,6 @@ function GlimpseViewer:onPinch(arg, ges)
     if not self:_gestureOn(GESTURE_PINCH_KEY) then return true end
     return ImageViewer.onPinch(self, arg, ges)
 end
-
-
-
 
 
 function GlimpseViewer:onHold(_, ges)
@@ -5644,12 +4772,6 @@ function GlimpseViewer:onHold(_, ges)
 end
 
 
-
-
-
-
-
-
 function GlimpseViewer:_gripHitRect()
     local d = self._mini and self._grip_frame and self._grip_frame.dimen
     if not d then return nil end
@@ -5660,9 +4782,6 @@ function GlimpseViewer:_gripHitRect()
         w = d.w + pad + out, h = d.h + out + pad,
     }
 end
-
-
-
 
 
 function GlimpseViewer:_startCardDrag(pos)
@@ -5682,9 +4801,6 @@ function GlimpseViewer:_startCardDrag(pos)
 end
 
 
-
-
-
 function GlimpseViewer:_commitCardDrag(dx, dy)
     self._dragging = false
     local SW, SH = Screen:getWidth(), Screen:getHeight()
@@ -5701,9 +4817,6 @@ function GlimpseViewer:_commitCardDrag(dx, dy)
     })
 
 
-
-
-
     local old = self.main_frame.dimen and self.main_frame.dimen:copy()
     self._full_band_refresh = true
     self:update()
@@ -5714,11 +4827,6 @@ function GlimpseViewer:_commitCardDrag(dx, dy)
         UIManager:setDirty("all", "ui", region)
     end
 end
-
-
-
-
-
 
 
 function GlimpseViewer:onHoldRelease(_, ges)
@@ -5741,12 +4849,7 @@ function GlimpseViewer:onHoldRelease(_, ges)
 end
 
 
-
-
-
-
 function GlimpseViewer:_repaintOverlayFast(mode)
-
 
 
     local ov, il = self._overlay, self._image_layer
@@ -5755,7 +4858,6 @@ function GlimpseViewer:_repaintOverlayFast(mode)
     if il.dimen then
         ox, oy, region = il.dimen.x, il.dimen.y, il.dimen
     else
-
 
 
         local mf = self.main_frame
@@ -5769,9 +4871,6 @@ function GlimpseViewer:_repaintOverlayFast(mode)
     UIManager:widgetRepaint(ov, ox, oy)
 
 
-
-
-
     local mf = self.main_frame
     if self._mini then
         self:_reapplyCardFrame()
@@ -5783,19 +4882,6 @@ function GlimpseViewer:_repaintOverlayFast(mode)
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 function GlimpseViewer:onPan(arg, ges)
     if ges and ges.mousewheel_direction and ges.mousewheel_direction ~= 0 then
         if ges.mousewheel_direction > 0 then
@@ -5805,9 +4891,6 @@ function GlimpseViewer:onPan(arg, ges)
         end
         return true
     end
-
-
-
 
 
     if self._mini and ges and ges.pos and ges.relative then
@@ -5841,20 +4924,11 @@ function GlimpseViewer:onPanRelease(arg, ges)
 end
 
 
-
-
-
-
-
-
-
-
 function GlimpseViewer:_isOverFit()
     if self.scale_factor == 0 then return false end
     local fit = self._fit_scale_factor or self:_computeFitScaleFactor() or 1
     return self.scale_factor > fit + 0.001
 end
-
 
 
 function GlimpseViewer:_isAtMax()
@@ -5863,9 +4937,6 @@ function GlimpseViewer:_isAtMax()
     if not maxs then return false end
     return self.scale_factor >= maxs - 0.001
 end
-
-
-
 
 
 function GlimpseViewer:_computeFitScaleFactor()
@@ -5877,18 +4948,11 @@ function GlimpseViewer:_computeFitScaleFactor()
         end
 
 
-
-
-
-
-
-
         return math.min(1.5,
             (self.width - self.image_padding * 2) / iw,
             (self.img_container_h - self.image_padding * 2) / ih)
     end
 end
-
 
 
 function GlimpseViewer:_displayedImageSize()
@@ -5900,8 +4964,6 @@ function GlimpseViewer:_displayedImageSize()
     end
     return iw, ih
 end
-
-
 
 
 function GlimpseViewer:_minimapThumb(disp_w, disp_h)
@@ -5925,13 +4987,6 @@ function GlimpseViewer:_minimapThumb(disp_w, disp_h)
 end
 
 
-
-
-
-
-
-
-
 function GlimpseViewer:_buildMiniMap()
     local overlay = self._overlay
     if not overlay then return end
@@ -5946,7 +5001,6 @@ function GlimpseViewer:_buildMiniMap()
         self._minimap_frame:free()
         self._minimap_frame = nil
     end
-
 
 
     if self._zoomctl_frame then
@@ -5973,14 +5027,8 @@ function GlimpseViewer:_buildMiniMap()
     local zc = self._zoomctl_frame
 
 
-
-
-
-
     local box_h = self._mini and math.floor(self.height / 3)
         or (show_zc and zc and zc:getSize().h) or GlimpseZoomControl.height
-
-
 
 
     local inner_h = box_h - 2 * border
@@ -5999,7 +5047,6 @@ function GlimpseViewer:_buildMiniMap()
     end
 
 
-
     max_inner = math.min(max_inner, math.floor(inner_h * GlimpseMiniMap.max_aspect + 0.5))
     if disp_w > max_inner and max_inner > 0 then
         disp_w = max_inner
@@ -6007,7 +5054,6 @@ function GlimpseViewer:_buildMiniMap()
     end
     local box_w = disp_w + 2 * border
     if self._mini then
-
 
 
         inner_h = disp_h
@@ -6035,16 +5081,10 @@ function GlimpseViewer:_buildMiniMap()
     if self._mini then
 
 
-
-
-
-
-
         mx = -self.panel_border
         my = self.height - box_h + self.panel_border
         mm.corners = { tl = false, bl = false, br = false, tr = true }
     elseif show_zc and zc and zc.overlap_offset then
-
 
 
         local zoff = zc.overlap_offset
@@ -6075,10 +5115,6 @@ function GlimpseViewer:_buildMiniMap()
             local asz = anchor:getSize()
 
 
-
-
-
-
             if anchor.overlap_offset[1] + asz.w / 2 < self.width / 2 then
                 mx = anchor.overlap_offset[1]
             else
@@ -6096,8 +5132,6 @@ function GlimpseViewer:_buildMiniMap()
     self._minimap_frame = mm
     table.insert(overlay, mm)
 end
-
-
 
 
 function GlimpseViewer:_recenterTo(cx, cy)
@@ -6137,7 +5171,6 @@ function GlimpseViewer:_refreshScaleFactor()
         if not fit or fit <= 0 then
 
 
-
             fit = self:_computeFitScaleFactor()
         end
         if fit and fit > 0 then
@@ -6153,8 +5186,6 @@ function GlimpseViewer:_applyNewScaleFactor(new_factor)
     self._fast_refresh = true
 
 
-
-
     self._zooming = true
     if self._image_wg then
 
@@ -6164,11 +5195,9 @@ function GlimpseViewer:_applyNewScaleFactor(new_factor)
     if not fit then
 
 
-
         fit = self:_computeFitScaleFactor()
         self._fit_scale_factor = fit
     end
-
 
 
     local ceil = self:_maxScale()
@@ -6187,11 +5216,6 @@ function GlimpseViewer:_applyNewScaleFactor(new_factor)
 end
 
 
-
-
-
-
-
 function GlimpseViewer:_nativeScale()
     local lo = self.image
     if not lo or not lo.getWidth then return nil end
@@ -6204,17 +5228,8 @@ function GlimpseViewer:_nativeScale()
 end
 
 
-
-
-
-
-
-
-
 function GlimpseViewer:_maxScale()
     local nat = self:_nativeScale()
-
-
 
 
     local ceil = nat and nat * _maxZoomMult()
@@ -6227,11 +5242,6 @@ function GlimpseViewer:_maxScale()
     end
     return ceil
 end
-
-
-
-
-
 
 
 function GlimpseViewer:panBy(x, y)
@@ -6303,10 +5313,6 @@ function GlimpseViewer:_hideCurrentImage()
 end
 
 
-
-
-
-
 function GlimpseViewer:_removeCurrentBookmark()
     local cur = self._images_list_cur
     local meta = self.image_metas and self.image_metas[cur]
@@ -6346,10 +5352,8 @@ function GlimpseViewer:_removeCurrentBookmark()
 end
 
 
-
 local Glimpse = WidgetContainer:extend{
     name = "glimpse",
-
 
 
     is_doc_only = false,
@@ -6375,7 +5379,6 @@ end
 function Glimpse:onGlimpseShow()
 
 
-
     if not G_reader_settings:nilOrTrue(ENABLED_KEY) then return true end
     self:showViewer()
     return true
@@ -6385,11 +5388,6 @@ function Glimpse:onCloseDocument()
 
     self:_bbCacheFree()
 end
-
-
-
-
-
 
 
 Glimpse.BB_CACHE_MAX = 3
@@ -6434,13 +5432,6 @@ function Glimpse:_bbCacheFree()
 end
 
 
-
-
-
-
-
-
-
 function Glimpse:isScopeLocked()
     return self:_docFormat() == "mobi"
 end
@@ -6466,9 +5457,6 @@ function Glimpse:_hiddenPaths()
 end
 
 
-
-
-
 function Glimpse:_forcedPaths()
     return (self.ui.doc_settings and
             self.ui.doc_settings:readSetting("glimpse_forced")) or {}
@@ -6490,26 +5478,8 @@ function Glimpse:_setImgPref(path, key, value)
     self.ui.doc_settings:saveSetting("glimpse_img_prefs", all)
 
 
-
-
     self.ui.doc_settings:flush()
 end
-
-function Glimpse:_hiddenCount()
-    local n = 0
-    for _ in pairs(self:_hiddenPaths()) do n = n + 1 end
-    return n
-end
-
-
-
-
-
-
-
-
-
-
 
 
 function Glimpse:_metaPageNumber(meta)
@@ -6530,9 +5500,6 @@ function Glimpse:_metaPageNumber(meta)
     local ok, page = pcall(function() return doc:getPageFromXPointer(xp) end)
     return (ok and page) or 0
 end
-
-
-
 
 
 function Glimpse:_collectBookmarkMetas()
@@ -6571,10 +5538,6 @@ function Glimpse:_collectBookmarkMetas()
 end
 
 
-
-
-
-
 function Glimpse:_removeBookmark(meta)
     local ann = self.ui and self.ui.annotation
     local bm = self.ui and self.ui.bookmark
@@ -6585,9 +5548,6 @@ function Glimpse:_removeBookmark(meta)
         local a = ann.annotations[i]
         if not a.drawer and a.page == meta.xpointer then
             bm:removeItem(a, i)
-
-
-
 
 
             local dogear = self.ui and self.ui.view and self.ui.view.dogear
@@ -6604,7 +5564,6 @@ function Glimpse:_removeBookmark(meta)
 end
 
 
-
 function Glimpse:_bookmarkPlaceholder(im)
     local w = math.max(2, math.floor((im.width or Screen:getWidth()) / 3))
     local h = math.max(2, math.floor((im.height or Screen:getHeight()) / 3))
@@ -6618,19 +5577,11 @@ function Glimpse:_bookmarkThumb(im)
 end
 
 
-
 function Glimpse:_bmThumbSize()
     local ratio = GlimpseViewer.panel_ratio or 1
     local w = math.max(1, math.floor(Screen:getWidth() * ratio))
     return w, Screen:getHeight()
 end
-
-
-
-
-
-
-
 
 
 function Glimpse:_bmDiskDir()
@@ -6662,8 +5613,6 @@ function Glimpse:_bmDiskPath(im, w, h)
 end
 
 
-
-
 function Glimpse:_loadBookmarkThumbFromDisk(im)
     local w, h = self:_bmThumbSize()
     local path = self:_bmDiskPath(im, w, h)
@@ -6678,15 +5627,12 @@ function Glimpse:_loadBookmarkThumbFromDisk(im)
 end
 
 
-
 function Glimpse:_saveBookmarkThumbToDisk(im, bb, w, h)
     local path = self:_bmDiskPath(im, w, h)
     if not path then return end
     local item = TileCacheItem:new{ bb = bb }
     pcall(function() item:dump(path) end)
 end
-
-
 
 
 function Glimpse:_pruneBookmarkDiskCache()
@@ -6715,10 +5661,6 @@ function Glimpse:_pruneBookmarkDiskCache()
 end
 
 
-
-
-
-
 function Glimpse:_suppressDogear()
     local dogear = self.ui and self.ui.view and self.ui.view.dogear
     if dogear and not self._dogear_orig_paint then
@@ -6736,18 +5678,11 @@ function Glimpse:_restoreDogear()
 end
 
 
-
-
-
-
-
 function Glimpse:_requestBookmarkThumb(im)
     if not (im and im.is_bookmark and im.page) then return end
     self._bm_cache = self._bm_cache or {}
     self._bm_pending = self._bm_pending or {}
     if self._bm_cache[im.path] or self._bm_pending[im.path] then return end
-
-
 
 
     local disk_bb = self:_loadBookmarkThumbFromDisk(im)
@@ -6762,15 +5697,7 @@ function Glimpse:_requestBookmarkThumb(im)
     self._bm_pending[im.path] = true
 
 
-
-
-
-
     local w, h = self:_bmThumbSize()
-
-
-
-
 
 
     local is_async = false
@@ -6793,7 +5720,6 @@ function Glimpse:_requestBookmarkThumb(im)
 end
 
 
-
 function Glimpse:_freeBookmarkThumbs()
     self:_restoreDogear()
     local thumb = self.ui and self.ui.thumbnail
@@ -6810,13 +5736,6 @@ function Glimpse:_freeBookmarkThumbs()
 end
 
 
-
-
-
-
-
-
-
 function Glimpse:_docFormat()
     local doc = self.ui and self.ui.document
     if not doc or not doc.file then return nil end
@@ -6828,8 +5747,6 @@ function Glimpse:_docFormat()
 end
 
 
-
-
 function Glimpse:_mobiCoverSize()
     local doc = self.ui and self.ui.document
     local cre = doc and doc._document
@@ -6839,8 +5756,6 @@ function Glimpse:_mobiCoverSize()
     pcall(function() require("ffi").C.free(data) end)
     return size
 end
-
-
 
 
 function Glimpse:_fb2Text()
@@ -6873,8 +5788,6 @@ function Glimpse:_supportedReason()
     end
     return true
 end
-
-
 
 
 function Glimpse:_makeReader()
@@ -6920,9 +5833,6 @@ function Glimpse:_makeReader()
 end
 
 
-
-
-
 function Glimpse:_currentSpineIndex()
     local doc = self.ui.document
     if type(doc.getXPointer) ~= "function" then return nil end
@@ -6940,7 +5850,6 @@ function Glimpse:_currentSpineIndex()
 end
 
 
-
 function Glimpse:_chapterXPointer(spine_index)
     if not spine_index or spine_index < 1 then return nil end
     if self:_docFormat() == "fb2" then
@@ -6950,21 +5859,13 @@ function Glimpse:_chapterXPointer(spine_index)
 end
 
 
-
 function Glimpse:_cachePath()
-
-
-
-
 
 
     local dir = DocSettings:getSidecarDir(self.ui.document.file)
     lfs.mkdir(dir)
     return dir .. "/glimpse.scan.lua"
 end
-
-
-
 
 
 function Glimpse:_getScan(force, cache_only)
@@ -7028,13 +5929,6 @@ function Glimpse:_getScan(force, cache_only)
 end
 
 
-
-
-
-
-
-
-
 local function _flatten_on_white(bb)
     if not bb then return bb end
     local ok, btype = pcall(function() return bb:getType() end)
@@ -7082,10 +5976,6 @@ function Glimpse:_render(read_file, im)
 end
 
 
-
-
-
-
 function Glimpse:showViewer(whole_book_once)
 
 
@@ -7097,17 +5987,12 @@ function Glimpse:showViewer(whole_book_once)
     if not ok then
 
 
-
         if not (why == "unsupported"
                 and G_reader_settings:isTrue(SUPPRESS_UNSUPPORTED_KEY)) then
             UIManager:show(InfoMessage:new{ text = msg })
         end
         return
     end
-
-
-
-
 
 
     local scan = self:_getScan(false, true)
@@ -7117,7 +6002,6 @@ function Glimpse:showViewer(whole_book_once)
         UIManager:forceRePaint()
         scan = self:_getScan()
         UIManager:close(info)
-
 
 
         UIManager:forceRePaint()
@@ -7141,12 +6025,6 @@ function Glimpse:showViewer(whole_book_once)
     local hidden = self:_hiddenPaths()
 
 
-
-
-
-
-
-
     local shown_metas, ignored_metas = {}, {}
     for _, im in ipairs(scan.images) do
         local is_shown = (kept_paths[im.path] or forced[im.path])
@@ -7157,8 +6035,6 @@ function Glimpse:showViewer(whole_book_once)
             ignored_metas[#ignored_metas + 1] = im
         end
     end
-
-
 
 
     local scope_hidden = 0
@@ -7178,10 +6054,6 @@ function Glimpse:showViewer(whole_book_once)
             ignored_metas = clip(ignored_metas)
         end
     end
-
-
-
-
 
 
     if G_reader_settings:isTrue(BOOKMARKS_KEY) then
@@ -7204,12 +6076,6 @@ function Glimpse:showViewer(whole_book_once)
     end
 
 
-
-
-
-
-
-
     local want_ignored_primary = self._review_ignored
         or (self._pending_gallery ~= nil)
     local primary_tab = "shown"
@@ -7219,9 +6085,6 @@ function Glimpse:showViewer(whole_book_once)
     local imgs = (primary_tab == "shown") and shown_metas or ignored_metas
 
     if #imgs == 0 then
-
-
-
 
 
         if self:getScope() == "read_so_far" and not whole_book_once
@@ -7261,32 +6124,11 @@ function Glimpse:showViewer(whole_book_once)
     self._review_ignored = nil
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     local read_file, close_reader = self:_makeReader()
-
-
-
-
-
-
 
 
     local cap_w = 2 * math.floor(Screen:getWidth() * GlimpseViewer.panel_ratio)
     local cap_h = 2 * Screen:getHeight()
-
 
 
     local function decode(im, hires)
@@ -7311,25 +6153,16 @@ function Glimpse:showViewer(whole_book_once)
     end
 
 
-
-
     local function make_list(metas)
         local list = { image_disposable = true }
         for i, im in ipairs(metas) do
             if im.is_bookmark then
 
 
-
-
-
-
                 list[i] = function()
                     local bb = self:_bookmarkThumb(im)
                     if bb then return bb:copy() end
                     self:_requestBookmarkThumb(im)
-
-
-
 
 
                     bb = self:_bookmarkThumb(im)
@@ -7340,8 +6173,6 @@ function Glimpse:showViewer(whole_book_once)
             list[i] = function()
                 local night = Screen.night_mode
                 local checked = G_reader_settings:isTrue(INVERT_KEY)
-
-
 
 
                 local key = im.path .. "|" .. tostring(night) .. tostring(checked)
@@ -7361,7 +6192,6 @@ function Glimpse:showViewer(whole_book_once)
     local shown_render = make_list(shown_metas)
     local ignored_render = make_list(ignored_metas)
     local images_list = (primary_tab == "shown") and shown_render or ignored_render
-
 
 
     local hires_decode = function(index)
@@ -7387,8 +6217,6 @@ function Glimpse:showViewer(whole_book_once)
             end
         end
     end
-
-
 
 
     local effective_scope = (self:getScope() == "read_so_far"
@@ -7442,10 +6270,6 @@ function Glimpse:showViewer(whole_book_once)
             end
 
 
-
-
-
-
             local target = self:_chapterXPointer(meta.spine_index)
             if not target then return end
             local doc = self.ui.document
@@ -7475,16 +6299,12 @@ function Glimpse:showViewer(whole_book_once)
         end,
 
 
-
         on_show_menu = function()
             self.ui:handleEvent(Event:new("ShowMenu"))
         end,
         scope = effective_scope,
         scope_locked = self:isScopeLocked(),
         scope_lock_reason = self:scopeLockReason(),
-
-
-
 
 
         on_toggle_scope = function()
@@ -7502,7 +6322,6 @@ function Glimpse:showViewer(whole_book_once)
         end,
 
 
-
         on_toggle_bookmarks = function()
             local now_on = G_reader_settings:isTrue(BOOKMARKS_KEY)
             G_reader_settings:saveSetting(BOOKMARKS_KEY, not now_on)
@@ -7518,7 +6337,6 @@ function Glimpse:showViewer(whole_book_once)
         on_choose_layout = function()
             self:_showLayoutDialog()
         end,
-
 
 
         on_ignore = function(meta, tab, page)
@@ -7547,8 +6365,6 @@ function Glimpse:showViewer(whole_book_once)
         end,
 
 
-
-
         on_remove_bookmark = function(meta, from_gallery, tab, page)
             self:_removeBookmark(meta)
             if from_gallery then
@@ -7562,9 +6378,6 @@ function Glimpse:showViewer(whole_book_once)
         end,
     }
     self._viewer = viewer
-
-
-
 
 
     local orig_close_widget = viewer.onCloseWidget
@@ -7587,8 +6400,6 @@ function Glimpse:showViewer(whole_book_once)
     end
 
 
-
-
     if start > 1 then
         viewer:switchToImageNum(start)
     end
@@ -7601,13 +6412,6 @@ function Glimpse:showViewer(whole_book_once)
         viewer._center_y_ratio = view.cy or 0.5
         viewer:update()
     end
-
-
-
-
-
-
-
 
 
     viewer._gallery_is_root = (primary_tab == "ignored")
@@ -7627,29 +6431,16 @@ function Glimpse:showViewer(whole_book_once)
     viewer._suppress_refresh = nil
 
 
-
-
-
-
-
     viewer.alpha = false
-
-
-
 
 
     viewer._reader_refresh_count = UIManager.refresh_count
     UIManager.refresh_count = 0
 
 
-
-
-
-
     local SW, SH = Screen:getWidth(), Screen:getHeight()
     local open_region
     if viewer._mini then
-
 
 
         open_region = Geom:new{ x = viewer._mini_x or 0, y = viewer._mini_y or 0,
@@ -7669,18 +6460,6 @@ function Glimpse:showViewer(whole_book_once)
 end
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 function Glimpse:addToMainMenu(menu_items)
     menu_items.glimpse = {
         text = _("Glimpse"),
@@ -7690,20 +6469,6 @@ function Glimpse:addToMainMenu(menu_items)
         end,
     }
 end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 function Glimpse:_glimpseGestures()
@@ -7749,12 +6514,6 @@ function Glimpse:_gestureLabel()
     end
     return T(_("Gesture to open: %1"), table.concat(found, ", "))
 end
-
-
-
-
-
-
 
 
 local _LAYOUT_DIR = _PLUGIN_DIR .. "/assets/layout/"
@@ -7845,9 +6604,6 @@ function GlimpseLayoutPreview:paintTo(bb, x, y)
 end
 
 
-
-
-
 local GlimpseLayoutDialog = FocusManager:extend{
     pos = nil,
     align = nil,
@@ -7877,10 +6633,6 @@ function GlimpseLayoutDialog:init()
         self.preview.align = self.align_table.checked_button.provider
         UIManager:setDirty(self, function() return "ui", self.preview.dimen end)
     end
-
-
-
-
 
 
     local radio_gap = Size.padding.large * 2
@@ -7970,8 +6722,6 @@ function GlimpseLayoutDialog:init()
     self:mergeLayoutInVertical(buttons)
 
 
-
-
     local card_pad = Size.padding.large
     local card_w = self.width - 2 * card_pad
     local preview_card = FrameContainer:new{
@@ -8031,8 +6781,6 @@ function GlimpseLayoutDialog:onClose()
 end
 
 
-
-
 function Glimpse:_showLayoutDialog()
     UIManager:show(GlimpseLayoutDialog:new{
         pos = _portraitPos(),
@@ -8053,17 +6801,11 @@ function Glimpse:_showLayoutDialog()
             if _resolvePlacement() == old_place then return end
 
 
-
-
-
-
             self._viewer:onClose()
             self:showViewer()
         end,
     })
 end
-
-
 
 
 function Glimpse:_panelSizeItem(compact, text)
@@ -8110,7 +6852,6 @@ function Glimpse:_menuItems()
         {
 
 
-
             text = _("Enable Glimpse"),
             help_text = _("Master switch. When off, the bound gesture and the Open Glimpse entry do nothing – a quick way to silence Glimpse without unbinding its gesture."),
             checked_func = function()
@@ -8121,7 +6862,6 @@ function Glimpse:_menuItems()
             end,
         },
         {
-
 
 
             text_func = function() return self:_gestureLabel() end,
@@ -8145,7 +6885,6 @@ function Glimpse:_menuItems()
 
                 UIManager:scheduleIn(0.3, function()
                     self:showViewer()
-
 
 
                     if self._viewer and not self:_hasGesture()
@@ -8217,8 +6956,6 @@ function Glimpse:_menuItems()
                     text = _("Gestures"),
 
 
-
-
                     help_text = _("These apply to the large panel. The compact panel always keeps swipe, pinch and double-tap on, because it hides the navigation buttons and the reset button."),
                     sub_item_table = {
                         {
@@ -8269,8 +7006,6 @@ function Glimpse:_menuItems()
                     callback = function() self:_showLayoutDialog() end,
                 },
                 {
-
-
 
 
                     text_func = function()
@@ -8325,9 +7060,6 @@ function Glimpse:_menuItems()
                             callback = function(touchmenu_instance)
                                 local SpinWidget = require("ui/widget/spinwidget")
                                 UIManager:show(SpinWidget:new{
-
-
-
 
 
                                     title_text = T(_("Maximum zoom: %1%"),
